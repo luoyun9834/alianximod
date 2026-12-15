@@ -11,6 +11,7 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,11 +22,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.UUID;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 public class FireBurstEffect implements TechniqueEffect {
+    private static final String TECHNIQUE_ID = "fire_burst";
     private static final int BURN_SECONDS = 4;
     static final double BURST_RADIUS = 3.0;
 
@@ -61,13 +64,17 @@ public class FireBurstEffect implements TechniqueEffect {
         spec.burstOnImpact = true;
         spec.visual = 4;
         spec.modelScale = 1.8F;
-        spec.listenerFactory = () -> burstListener(serverLevel, player, cast, trigger, triggered, burstRadius);
+        UUID rootCastId = TrainingDamage.castId();
+        float directDamage = TrainingDamage.directAmount(cast.getDamage());
+        spec.listenerFactory = () -> burstListener(serverLevel, player, cast, trigger, triggered, burstRadius,
+                rootCastId, directDamage);
         TechniqueHitSpec.spawn(serverLevel, player, spec);
     }
 
     private static TechniqueHitSpec.HitListener burstListener(ServerLevel serverLevel, ServerPlayer player,
                                                               TechniqueCastContext cast, Consumer<Vec3> trigger,
-                                                              AtomicBoolean triggered, double burstRadius) {
+                                                              AtomicBoolean triggered, double burstRadius,
+                                                              UUID rootCastId, float directDamage) {
         AtomicBoolean burst = new AtomicBoolean(false);
         return new TechniqueHitSpec.HitListener() {
             @Override
@@ -91,7 +98,12 @@ public class FireBurstEffect implements TechniqueEffect {
                     if (HarmPolicy.denies(player, victim)) {
                         continue;
                     }
-                    TechniqueHits.hurtRoot(victim, player, cast.getDamage());
+                    TechniqueHits.bindAttribution(player.getUUID(), TECHNIQUE_ID, "fire", directDamage);
+                    try (TrainingDamage.Scope castScope = TrainingDamage.cast(rootCastId)) {
+                        TechniqueHits.hurtRoot(victim, player, cast.getDamage());
+                    } finally {
+                        TechniqueHits.clearAttribution();
+                    }
                     victim.setSecondsOnFire(BURN_SECONDS);
                 }
                 serverLevel.sendParticles(ParticleTypes.EXPLOSION, burstPoint.x, burstPoint.y, burstPoint.z, 1, 0.0, 0.0, 0.0, 0.0);

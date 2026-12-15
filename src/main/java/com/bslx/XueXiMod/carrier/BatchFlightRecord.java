@@ -22,11 +22,17 @@ public final class BatchFlightRecord {
     public HitClock hitClock;
     public UUID rootCastId;
     public UUID ownerIdentifier;
+    public UUID trainingCastId;
+    public String trainingTechniqueId = "";
+    public String trainingElement = "auto";
+    public float trainingDirectDamage;
     public boolean resourceCommit;
     public ResourceEnchantLoad resourceLoad = ResourceEnchantLoad.EMPTY;
     public int bodyScaledBase;
     public int legacyFixedPoints;
     public boolean breakGround;
+    /** 出生时从当前施法帧冻结的几何倍率。延迟接地只读它。 */
+    public float breakVolumeScale = 1.0F;
     public float damage;
     public TideMarkSuccess tide = TideMarkSuccess.NONE;
     public ImpactPartition partition = ImpactPartition.none();

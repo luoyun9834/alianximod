@@ -18,6 +18,7 @@ public final class PrisonReservation implements AutoCloseable {
     private boolean closed;
     private boolean committed;
     private PrisonCommitResult outcome;
+    private UUID rootCastId;
 
     PrisonReservation(UUID operationId, ServerPlayer caster, LivingEntity target, boolean acquired, String reason,
                       ReleaseInput releaseInput) {
@@ -90,5 +91,15 @@ public final class PrisonReservation implements AutoCloseable {
 
     void markCommitted() {
         this.committed = true;
+    }
+
+    void rememberRootCast(UUID rootCastId) {
+        if (this.rootCastId == null) {
+            this.rootCastId = rootCastId;
+        }
+    }
+
+    UUID rootCastId() {
+        return this.rootCastId;
     }
 }

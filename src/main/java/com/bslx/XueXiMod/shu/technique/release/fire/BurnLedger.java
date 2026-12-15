@@ -59,16 +59,30 @@ public final class BurnLedger {
 
     public boolean admitShared(String effectKey, SharedSpec spec, UUID castId, UUID casterId, UUID targetId,
                                int observedBalance, int observedRemainder, double furnaceBonus, long layerIdentity) {
+        return this.admitShared(effectKey, spec, castId, casterId, targetId, observedBalance, observedRemainder,
+                furnaceBonus, layerIdentity, null);
+    }
+
+    public boolean admitShared(String effectKey, SharedSpec spec, UUID castId, UUID casterId, UUID targetId,
+                               int observedBalance, int observedRemainder, double furnaceBonus, long layerIdentity,
+                               UUID trainingRootId) {
         return this.acceptShared(effectKey, spec, castId, casterId, targetId, observedBalance, observedRemainder,
-                furnaceBonus, layerIdentity, false, false);
+                furnaceBonus, layerIdentity, false, false, trainingRootId);
     }
 
     /** 与 admitShared 相同，但到期分账的余数走轮换。旧调用不进入这条路径。 */
     public boolean admitSharedRotating(String effectKey, SharedSpec spec, UUID castId, UUID casterId, UUID targetId,
                                        int observedBalance, int observedRemainder, double furnaceBonus,
                                        long layerIdentity) {
+        return this.admitSharedRotating(effectKey, spec, castId, casterId, targetId, observedBalance,
+                observedRemainder, furnaceBonus, layerIdentity, null);
+    }
+
+    public boolean admitSharedRotating(String effectKey, SharedSpec spec, UUID castId, UUID casterId, UUID targetId,
+                                       int observedBalance, int observedRemainder, double furnaceBonus,
+                                       long layerIdentity, UUID trainingRootId) {
         return this.acceptShared(effectKey, spec, castId, casterId, targetId, observedBalance, observedRemainder,
-                furnaceBonus, layerIdentity, false, true);
+                furnaceBonus, layerIdentity, false, true, trainingRootId);
     }
 
     /**
@@ -77,13 +91,20 @@ public final class BurnLedger {
      */
     public boolean admitSharedOpening(String effectKey, SharedSpec spec, UUID castId, UUID casterId, UUID targetId,
                                       int observedBalance, int observedRemainder, double furnaceBonus, long layerIdentity) {
+        return this.admitSharedOpening(effectKey, spec, castId, casterId, targetId, observedBalance,
+                observedRemainder, furnaceBonus, layerIdentity, null);
+    }
+
+    public boolean admitSharedOpening(String effectKey, SharedSpec spec, UUID castId, UUID casterId, UUID targetId,
+                                      int observedBalance, int observedRemainder, double furnaceBonus,
+                                      long layerIdentity, UUID trainingRootId) {
         return this.acceptShared(effectKey, spec, castId, casterId, targetId, observedBalance, observedRemainder,
-                furnaceBonus, layerIdentity, true, false);
+                furnaceBonus, layerIdentity, true, false, trainingRootId);
     }
 
     private boolean acceptShared(String effectKey, SharedSpec spec, UUID castId, UUID casterId, UUID targetId,
                                  int observedBalance, int observedRemainder, double furnaceBonus, long layerIdentity,
-                                 boolean openingDue, boolean rotateRemainder) {
+                                 boolean openingDue, boolean rotateRemainder, UUID trainingRootId) {
         if (spec == null || !BurnSchedule.validKey(effectKey) || castId == null || targetId == null) {
             return false;
         }
@@ -100,7 +121,7 @@ public final class BurnLedger {
         int initialWait = openingDue ? 0 : spec.intervalTicks();
         double snapshot = spec.dynamicDemand() ? spec.furnaceSnapshot() : furnaceBonus;
         this.tracks.add(Track.shared(effectKey, castId, casterId, targetId, observedBalance, spec.observedTiers(),
-                observedRemainder, snapshot, spec, identity, initialWait, rotateRemainder));
+                observedRemainder, snapshot, spec, identity, initialWait, rotateRemainder, trainingRootId));
         return true;
     }
 
@@ -189,8 +210,8 @@ public final class BurnLedger {
                 int share = shareByIndex[cursor];
                 double scaled = FireConsumerPlans.skyDamage(working + spent, share, track.furnaceBonus);
                 if (FireLayer.acceptableSettled(scaled)) {
-                    pulses.add(new BurnPulse(track.effectKey, track.casterId, track.castId, scaled,
-                            track.segmentCursor, track.segmentLimit));
+                    pulses.add(pulse(track, scaled,
+                            FireConsumerPlans.skyBase(working + spent, share, track.furnaceBonus)));
                 }
                 track.segmentCursor += 1;
                 if (track.segmentCursor < track.segmentLimit) {
@@ -217,8 +238,7 @@ public final class BurnLedger {
             }
             double scaled = track.fullSegmentDamage * (double) share / (double) track.segmentDemand;
             if (FireLayer.acceptableSettled(scaled)) {
-                pulses.add(new BurnPulse(track.effectKey, track.casterId, track.castId, scaled, track.segmentCursor,
-                        track.segmentLimit));
+                pulses.add(pulse(track, scaled, directBase(track, share)));
             }
             track.segmentCursor += 1;
             boolean finished = track.segmentCursor >= track.segmentLimit || working <= 0;
@@ -297,8 +317,8 @@ public final class BurnLedger {
                 int share = shareByIndex[cursor];
                 double scaled = FireConsumerPlans.skyDamage(working + spent, share, track.furnaceBonus);
                 if (FireLayer.acceptableSettled(scaled)) {
-                    pulses.add(new BurnPulse(track.effectKey, track.casterId, track.castId, scaled,
-                            track.segmentCursor, track.segmentLimit));
+                    pulses.add(pulse(track, scaled,
+                            FireConsumerPlans.skyBase(working + spent, share, track.furnaceBonus)));
                 }
                 track.segmentCursor += 1;
                 if (track.segmentCursor < track.segmentLimit) {
@@ -323,8 +343,7 @@ public final class BurnLedger {
             }
             double scaled = track.fullSegmentDamage * (double) share / (double) track.segmentDemand;
             if (FireLayer.acceptableSettled(scaled)) {
-                pulses.add(new BurnPulse(track.effectKey, track.casterId, track.castId, scaled, track.segmentCursor,
-                        track.segmentLimit));
+                pulses.add(pulse(track, scaled, directBase(track, share)));
             }
             track.segmentCursor += 1;
             boolean finished = track.segmentCursor >= track.segmentLimit || working <= 0;
@@ -395,6 +414,61 @@ public final class BurnLedger {
         return false;
     }
 
+    private static BurnPulse pulse(Track track, double damage) {
+        return pulse(track, damage, 0.0d);
+    }
+
+    private static BurnPulse pulse(Track track, double damage, double directDamage) {
+        return new BurnPulse(track.effectKey, track.casterId, track.castId, damage, track.segmentCursor,
+                track.segmentLimit, track.trainingRootId, boundedDirect(damage, directDamage));
+    }
+
+    /** 燎原足额段是 4×(1+0.1n+F)；按实付比例去掉炉心，不重算段数或燃料。 */
+    private static double spreadBase(Track track, int share) {
+        if (track == null || share <= 0 || track.segmentDemand <= 0 || track.tiers < 0) {
+            return 0.0d;
+        }
+        double fullBase = 4.0d * (1.0d + 0.1d * track.tiers);
+        double settledBase = com.bslx.XueXiMod.shu.technique.enchant.SpecialBalance.settle(
+                com.bslx.XueXiMod.shu.technique.enchant.SpecialBalance.LIAOYUAN, fullBase);
+        if (!Double.isFinite(settledBase) || settledBase <= 0.0d) {
+            return 0.0d;
+        }
+        return settledBase * (double) share / (double) track.segmentDemand;
+    }
+
+    private static double directBase(Track track, int share) {
+        if (track != null && ResourceEffectKeys.KINDLE.equals(track.effectKey)) {
+            return kindleBase(track, share);
+        }
+        return spreadBase(track, share);
+    }
+
+    /** 引燃段基数不含炉心，再按本段实付比例截到实际火伤。 */
+    private static double kindleBase(Track track, int share) {
+        if (track == null || share <= 0 || track.segmentDemand <= 0) {
+            return 0.0d;
+        }
+        double segmentDamage = com.bslx.XueXiMod.shu.balance.BalanceService.number(
+                ResourceEffectKeys.KINDLE, com.bslx.XueXiMod.shu.balance.BalanceKeys.SEGMENT_DAMAGE);
+        double settledBase = com.bslx.XueXiMod.shu.technique.enchant.SpecialBalance.settle(
+                ResourceEffectKeys.KINDLE, segmentDamage);
+        return KindlePlan.boundedShare(settledBase, share, track.segmentDemand,
+                track.fullSegmentDamage * (double) share / (double) track.segmentDemand);
+    }
+
+    private static float boundedDirect(double damage, double directDamage) {
+        if (!Double.isFinite(damage) || damage <= 0.0d || damage > Float.MAX_VALUE
+                || !Double.isFinite(directDamage) || directDamage <= 0.0d) {
+            return 0.0F;
+        }
+        double bounded = Math.min(directDamage, damage);
+        if (!Double.isFinite(bounded) || bounded <= 0.0d || bounded > Float.MAX_VALUE) {
+            return 0.0F;
+        }
+        return (float) bounded;
+    }
+
     private static List<Double> seal(BurnSchedule schedule, double furnaceBonus) {
         if (schedule == null || !identityUsableFurnace(furnaceBonus)) {
             return null;
@@ -436,6 +510,7 @@ public final class BurnLedger {
         private final long layerIdentity;
         private final boolean rotateRemainder;
         private final boolean dynamicDemand;
+        private final UUID trainingRootId;
         private int ticksUntilNext;
         private int segmentCursor;
 
@@ -443,7 +518,7 @@ public final class BurnLedger {
                       UUID targetId, int amount, int tiers, int remainder, double furnaceBonus, int intervalTicks,
                       int ticksUntilNext, int segmentCursor, List<Double> damages, int segmentDemand,
                       double fullSegmentDamage, int segmentLimit, long layerIdentity, boolean rotateRemainder,
-                      boolean dynamicDemand) {
+                      boolean dynamicDemand, UUID trainingRootId) {
             this.shared = shared;
             this.effectKey = effectKey;
             this.targetExclusive = targetExclusive;
@@ -464,15 +539,16 @@ public final class BurnLedger {
             this.layerIdentity = layerIdentity;
             this.rotateRemainder = rotateRemainder;
             this.dynamicDemand = dynamicDemand;
+            this.trainingRootId = trainingRootId;
         }
 
         private static Track shared(String effectKey, UUID castId, UUID casterId, UUID targetId, int observedBalance,
                                     int observedTiers, int observedRemainder, double furnaceBonus, SharedSpec spec,
-                                    long layerIdentity, int initialWait, boolean rotateRemainder) {
+                                    long layerIdentity, int initialWait, boolean rotateRemainder, UUID trainingRootId) {
             return new Track(true, effectKey, false, castId, casterId, targetId, observedBalance, observedTiers,
                     observedRemainder, furnaceBonus, spec.intervalTicks(), initialWait, 0, List.of(),
                     spec.segmentDemand(), spec.fullSegmentDamage(), spec.segmentLimit(), layerIdentity,
-                    rotateRemainder, spec.dynamicDemand());
+                    rotateRemainder, spec.dynamicDemand(), trainingRootId);
         }
 
         private static Track restore(BurnTrackState state) {
@@ -521,7 +597,7 @@ public final class BurnLedger {
             return new Track(false, state.effectKey(), state.targetExclusive(), state.castId(), state.casterId(),
                     state.targetId(), state.amount(), state.tiers(), state.remainder(), state.furnaceBonus(),
                     state.intervalTicks(), wait, state.segmentCursor(), List.copyOf(accepted), 0, 0.0d,
-                    accepted.size(), 0L, false, false);
+                    accepted.size(), 0L, false, false, state.trainingRootId());
         }
 
         private static Track restoreShared(BurnTrackState state) {
@@ -559,14 +635,14 @@ public final class BurnLedger {
                     state.amount(), state.tiers(), state.remainder(), state.furnaceBonus(), state.intervalTicks(),
                     wait, state.segmentCursor(), List.of(), state.segmentDemand(), state.fullSegmentDamage(),
                     state.segmentLimit(), state.layerIdentity(),
-                    ResourceEffectKeys.KINDLE.equals(state.effectKey()), dynamic);
+                    ResourceEffectKeys.KINDLE.equals(state.effectKey()), dynamic, state.trainingRootId());
         }
 
         private BurnTrackState export() {
             if (!this.shared) {
                 return new BurnTrackState(this.effectKey, this.targetExclusive, this.castId, this.casterId, this.targetId,
                         this.amount, this.tiers, this.remainder, this.furnaceBonus, this.intervalTicks,
-                        this.ticksUntilNext, this.segmentCursor, this.damages);
+                        this.ticksUntilNext, this.segmentCursor, this.damages, this.trainingRootId);
             }
             ArrayList<Double> shown = new ArrayList<>();
             if (!this.dynamicDemand) {
@@ -578,7 +654,7 @@ public final class BurnLedger {
                     this.tiers, this.remainder, this.furnaceBonus, this.intervalTicks, this.ticksUntilNext,
                     this.segmentCursor, shown, FuelMode.SHARED, this.segmentDemand, this.fullSegmentDamage,
                     this.segmentLimit, this.layerIdentity, this.dynamicDemand ? SharedSpec.DYNAMIC_CEILING
-                    : SharedSpec.FIXED_FULL, this.furnaceBonus);
+                    : SharedSpec.FIXED_FULL, this.furnaceBonus, this.trainingRootId);
         }
     }
 }

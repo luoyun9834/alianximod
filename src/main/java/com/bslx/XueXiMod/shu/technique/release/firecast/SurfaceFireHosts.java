@@ -26,6 +26,7 @@ import com.bslx.XueXiMod.shu.technique.release.domain.NetherDomainCycle;
 import com.bslx.XueXiMod.shu.technique.release.fire.FireDamage;
 import com.bslx.XueXiMod.shu.technique.release.fire.FireLayer;
 import com.bslx.XueXiMod.status.fire.seed.FireSeedProduction;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -100,12 +101,13 @@ public final class SurfaceFireHosts {
             return false;
         }
         UUID releaseToken = batch.fireContext().castId();
+        UUID trainingCastId = TrainingDamage.castId();
         ScorchSeedLedger.retainRelease(releaseToken);
         int birthTick = level.getServer().getTickCount();
         long birthGameTime = level.getGameTime();
         boolean bound = plan != null && plan.members() != null && !plan.members().isEmpty();
         Host host = new Host(level, player.getUUID(), releaseToken, sampleX, sampleZ, surfaceY, birthTick, birthGameTime,
-                bound ? plan : null);
+                bound ? plan : null, trainingCastId);
         HOSTS.put(host.instanceId, host);
         if (host.boundPlan() != null) {
             host.registered = true;
@@ -171,6 +173,7 @@ public final class SurfaceFireHosts {
         private final UUID instanceId = UUID.randomUUID();
         private final UUID ownerId;
         private final UUID releaseToken;
+        private final UUID trainingCastId;
         private final ServerLevel level;
         private final double centerX;
         private final double centerZ;
@@ -197,10 +200,11 @@ public final class SurfaceFireHosts {
         private AABB union;
 
         private Host(ServerLevel level, UUID ownerId, UUID releaseToken, double centerX, double centerZ, double referenceY,
-                     int birthTick, long birthGameTime, @Nullable BoundReleasePlan plan) {
+                     int birthTick, long birthGameTime, @Nullable BoundReleasePlan plan, UUID trainingCastId) {
             this.level = level;
             this.ownerId = ownerId;
             this.releaseToken = releaseToken;
+            this.trainingCastId = trainingCastId;
             this.centerX = centerX;
             this.centerZ = centerZ;
             this.referenceY = referenceY;
@@ -311,7 +315,9 @@ public final class SurfaceFireHosts {
                     }
                     seenTargets.add(targetId);
                     if (ScorchSeedLedger.claimFirst(ownerId, releaseToken, targetId)) {
-                        FireDamage.strikeOnce(target, ownerId, settled.get(), 1.0d, true);
+                        FireDamage.strikeAttributed(target, ownerId, settled.get(), 1.0d, true,
+                                trainingCastId, SpecialBalance.SCORCH_FIELD, settled.get().floatValue(),
+                                instanceId, 0L);
                         int added = FireSeedProduction.produce(target, caster, ScorchSeedLedger.FIRST_BASE);
                         if (added > 0) {
                             sendSpark(target, body);

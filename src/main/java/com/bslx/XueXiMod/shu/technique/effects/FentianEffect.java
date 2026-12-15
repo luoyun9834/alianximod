@@ -15,6 +15,7 @@ import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
 import com.bslx.XueXiMod.shu.technique.release.firecast.FireConsumerPlans;
 import com.bslx.XueXiMod.shu.technique.release.firecast.SphereTouch;
 import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -23,6 +24,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.UUID;
 
 /** 焚天。球选可伤害且有火种的目标，一次消费，不看视线。 */
 public final class FentianEffect implements TechniqueEffect {
@@ -50,6 +52,7 @@ public final class FentianEffect implements TechniqueEffect {
             radius *= frame.volumeScale();
         }
         FireCastContext fireCast = batch.fireContext();
+        UUID rootCastId = TrainingDamage.castId();
         AABB area = new AABB(origin, origin).inflate(radius);
         List<LivingEntity> found = serverLevel.getEntitiesOfClass(LivingEntity.class, area,
                 living -> DamagePermission.allows(player, living));
@@ -64,7 +67,7 @@ public final class FentianEffect implements TechniqueEffect {
                 continue;
             }
             boolean consumed = FireConsumption.schedule(target, fireCast, FireConsumerPlans.SKY_KEY,
-                    FireConsumerPlans::skySpec).isPresent();
+                    FireConsumerPlans::skySpec, rootCastId).isPresent();
             if (consumed && attempt != null) {
                 attempt.reportAccepted();
             }

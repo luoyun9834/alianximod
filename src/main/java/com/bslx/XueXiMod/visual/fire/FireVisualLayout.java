@@ -48,6 +48,12 @@ public final class FireVisualLayout {
     public static final String CONFLAGRATION = "textures/effect/fentian_v2/conflagration.png";
     public static final String KINDLE_SHEET = "textures/effect/kindle_v4/kindle.png";
     public static final String BODY_FLAME = "textures/effect/fentian_v3/conflagration.png";
+    /** 焚天背景自然结束的 v4.2 零起图集。10 列 × 11 行，每格 128×144，不自动播放。 */
+    public static final String CONFLAGRATION_BURNOUT = "textures/effect/fentian_v42/conflagration_burnout.png";
+    public static final int BURNOUT_COLUMNS = 10;
+    public static final int BURNOUT_ROWS = 11;
+    public static final int BURNOUT_SLOTS = BURNOUT_COLUMNS * BURNOUT_ROWS;
+    public static final int BURNOUT_HELD_LAST = PULSE_LAST - 1;
     public static final String HEAT_SHEET = "textures/effect/furnace_v1/heat_up.png";
     public static final String OVERDRIVE_SHEET = "textures/effect/furnace_v1/overdrive.png";
     /** 冷却 v4.1 竖条。蒸汽三层各 64×1024，冲击波 96×1536，16 帧自上而下。 */
@@ -114,18 +120,8 @@ public final class FireVisualLayout {
         return (progress % PULSE_LAST) + 1;
     }
 
-    /** 焚天背景只在自然结束后单次播放 41–52 帧。越界返回 0。 */
-    public static int skyEmberFrame(int emberTicks) {
-        return emberFrame(emberTicks);
-    }
-
     public static final int SKY_END_FRAMES = BODY_PULSE_FRAMES + BODY_END_FRAMES;
     public static final int SKY_HELD_FALLBACK = PULSE_LAST - 1;
-    private static final double[] SKY_HELD_ALPHA = {
-            1.0d, 0.94d, 0.82d, 0.66d, 0.48d, 0.30d, 0.15d, 0.05d, 0.0d};
-    private static final double[] SKY_EMBER_ALPHA = {
-            0.0d, 0.18d, 0.36d, 0.55d, 0.72d, 0.82d, 0.65d, 0.35d, 0.0d};
-    private static final int[] SKY_EMBER_INDEX = {40, 41, 42, 44, 45, 46, 48, 50, 51};
 
     public static int skyHeldIndex(int interval, int cursor, int wait) {
         int row = textureRow(skySustainFrame(interval, cursor, wait), SKY_FRAMES);
@@ -133,6 +129,28 @@ public final class FireVisualLayout {
             return SKY_HELD_FALLBACK;
         }
         return row;
+    }
+
+    /**
+     * 自然结束图集的零起格。t0 仍由原背景持续帧画，这里只给 t1 之后的离散换格。
+     * 无效组合返回 -1，不把图集当成自动动画。
+     */
+    public static int burnoutSlot(int tick, int heldFrame) {
+        if (tick < 1 || tick > SKY_END_FRAMES - 1 || heldFrame < 0 || heldFrame > BURNOUT_HELD_LAST) {
+            return -1;
+        }
+        int slot;
+        if (tick <= 7 && heldFrame <= 2) {
+            slot = 82 + 7 * heldFrame + (tick - 1);
+        } else if (tick <= 2 && heldFrame >= 3) {
+            slot = 10 + 2 * (heldFrame - 3) + (tick - 1);
+        } else {
+            slot = tick;
+        }
+        if (slot < 0 || slot >= BURNOUT_SLOTS) {
+            return -1;
+        }
+        return slot;
     }
 
     public static int skyEndTick(double ageTicks) {
@@ -144,44 +162,6 @@ public final class FireVisualLayout {
             return -1;
         }
         return tick;
-    }
-
-    public static int skyEndEmberIndex(int tick) {
-        if (tick < 0 || tick >= SKY_EMBER_INDEX.length) {
-            return -1;
-        }
-        return SKY_EMBER_INDEX[tick];
-    }
-
-    public static double skyEndHeldAlpha(double ageTicks) {
-        return skyEndAlpha(SKY_HELD_ALPHA, ageTicks);
-    }
-
-    public static double skyEndEmberAlpha(double ageTicks) {
-        return skyEndAlpha(SKY_EMBER_ALPHA, ageTicks);
-    }
-
-    public static int skyEndOpacity(double alpha) {
-        if (!Double.isFinite(alpha) || alpha <= 0.0d) {
-            return 0;
-        }
-        if (alpha >= 1.0d) {
-            return 255;
-        }
-        return (int) Math.round(alpha * 255.0d);
-    }
-
-    private static double skyEndAlpha(double[] keys, double ageTicks) {
-        if (keys == null || keys.length == 0 || !Double.isFinite(ageTicks) || ageTicks < 0.0d
-                || ageTicks >= keys.length) {
-            return 0.0d;
-        }
-        int tick = (int) Math.floor(ageTicks);
-        if (tick >= keys.length - 1) {
-            return keys[keys.length - 1];
-        }
-        double fraction = ageTicks - tick;
-        return keys[tick] + (keys[tick + 1] - keys[tick]) * fraction;
     }
 
     /** 火浪向外走完之前，火海只铺到已经过的半径。之后停在真实半径上。 */

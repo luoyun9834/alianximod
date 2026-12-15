@@ -17,7 +17,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 
-/** 非雾雨、非重压仍画六面水纹盒子。雾雨 VOLUME 只提交内接雾环和细雨，重压保持原分支。 */
+/** 非雾雨、非重压仍画六面水纹盒子。雾雨 VOLUME 只提交内接雾环和细雨。重压改由水前折射，不再提交旧条带。 */
 @Mod.EventBusSubscriber(modid = XueXiMod.MOD_ID, value = Dist.CLIENT)
 public final class DomainWorldRenderer {
     private static final ResourceLocation TEXTURE = new ResourceLocation("minecraft", "textures/block/water_still.png");
@@ -28,7 +28,7 @@ public final class DomainWorldRenderer {
 
     @SubscribeEvent
     public static void onRender(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -42,12 +42,10 @@ public final class DomainWorldRenderer {
         PoseStack pose = event.getPoseStack();
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
         VertexConsumer fogConsumer = null;
-        boolean drewPressure = false;
         boolean drewVolume = false;
         boolean drewFlow = false;
         for (DomainSightStore.Sight sight : DomainSightStore.all()) {
             if (sight.visual() == DomainVisual.PRESSURE) {
-                drewPressure = true;
                 continue;
             }
             if (sight.visual() == DomainVisual.VOLUME) {
@@ -99,15 +97,6 @@ public final class DomainWorldRenderer {
                 }
             }
             DomainFlowRenderer.end(buffers);
-        }
-        if (drewPressure) {
-            for (DomainSightStore.Sight sight : DomainSightStore.all()) {
-                if (sight.visual() != DomainVisual.PRESSURE) {
-                    continue;
-                }
-                DomainPressureRenderer.draw(sight, pose, camera, look, buffers, gameTime);
-            }
-            DomainPressureRenderer.end(buffers);
         }
     }
 

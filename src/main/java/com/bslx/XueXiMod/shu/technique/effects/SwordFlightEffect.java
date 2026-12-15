@@ -22,6 +22,10 @@ public final class SwordFlightEffect implements TechniqueEffect {
     public static final int ASSEMBLY_COST = 2;
     public static final int LEVEL_CAP = 20;
     public static final int COMPLEXITY = 3;
+    /** 短风只读外观：无新风、向上直升、水平前推。数值不参与位移或结算。 */
+    public static final int AIR_CLEAR = 0;
+    public static final int AIR_LIFT = 1;
+    public static final int AIR_DRIVE = 2;
     /** 鞘翅烟花加速使用的每拍推进量。 */
     public static final double FIREWORK_BOOST = 1.5D;
     public static final double HOVER_DRAG = 0.91D;

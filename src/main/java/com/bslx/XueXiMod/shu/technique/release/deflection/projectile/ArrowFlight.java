@@ -10,17 +10,25 @@ import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionHosts;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionService;
 import com.bslx.XueXiMod.shu.technique.release.deflection.HostContact;
 import com.bslx.XueXiMod.shu.technique.release.deflection.HostKey;
+import com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark;
+import com.bslx.XueXiMod.shu.technique.release.deflection.IncomingStrikeOffer;
+import com.bslx.XueXiMod.shu.technique.release.deflection.PriorityStrikeClaims;
+import com.bslx.XueXiMod.shu.technique.release.deflection.RingTurbulence;
 import com.bslx.XueXiMod.shu.technique.release.deflection.hosts.IncomingPassage;
+import com.bslx.XueXiMod.shu.technique.release.deflection.hosts.RingDeflectionHost;
 import com.bslx.XueXiMod.shu.technique.release.prison.deflection.PrisonStrike;
 import com.bslx.XueXiMod.shu.technique.release.domain.AttackEnchantmentContext;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainAuraResolver;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterHooks;
 import com.bslx.XueXiMod.status.WetnessTiers;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -104,7 +112,7 @@ public final class ArrowFlight {
         LivingEntity shooter = arrow.getOwner() instanceof LivingEntity livingShooter ? livingShooter : null;
         Entity struck = entityHit ? legal.getEntity() : null;
         LivingEntity struckLiving = struck instanceof LivingEntity livingTarget ? livingTarget : null;
-        DeflectionAttack attack = new DeflectionAttack(shooter, arrow, struckLiving, DeflectionAttack.Kind.PROJECTILE);
+        DeflectionAttack identity = new DeflectionAttack(shooter, arrow, struckLiving, DeflectionAttack.Kind.PROJECTILE);
         for (int slot : passage.admitted()) {
             HostContact contact = ordered.get(slot);
             DeflectionHost host = contact.host();
@@ -114,14 +122,23 @@ public final class ArrowFlight {
             if (latched != null && latched.equals(host.key())) {
                 continue;
             }
-            if (!DeflectionEligibility.allows(host, attack)) {
+            if (!DeflectionEligibility.allows(host, identity)) {
                 continue;
             }
-            if (!PrisonStrike.confinesActor(host, attack) && IncomingPassage.letsPass(host.ownerId(), arrow)) {
+            if (!PrisonStrike.confinesActor(host, identity) && IncomingPassage.letsPass(host.ownerId(), arrow)) {
+                continue;
+            }
+            if (DaozhangWaterHooks.ownedByDaozhang(level, host.ownerId())
+                    && !DaozhangWaterHooks.acceptsArrow(host, arrow)) {
                 continue;
             }
             WetnessTiers.Profile profile = shooterProfile(arrow);
-            if (!afford(level, host, profile)) {
+            boolean ownerStruck = ownerStruckNow(host, struckLiving);
+            if (!ownerStruck && !entityHit
+                    && deferOwnerRing(host, arrow, from, toward, blockLimited)) {
+                continue;
+            }
+            if (!ownerStruck && !afford(level, host, profile, level.getGameTime())) {
                 continue;
             }
             if (!quoted) {
@@ -138,7 +155,15 @@ public final class ArrowFlight {
                 }
                 return false;
             }
-            int outcome = attempt(arrow, tag, host, contact, direct, profile);
+            if (ownerStruck && claimBeforeDeflection(arrow, struckLiving, shooter, direct)) {
+                return true;
+            }
+            if (ownerStruck && !afford(level, host, profile, level.getGameTime())) {
+                continue;
+            }
+            DeflectionAttack attack = new DeflectionAttack(shooter, arrow, struckLiving,
+                    DeflectionAttack.Kind.PROJECTILE, direct, null);
+            int outcome = attempt(arrow, tag, host, contact, attack, profile);
             if (outcome == TAKEN_OVER) {
                 return true;
             }
@@ -193,15 +218,18 @@ public final class ArrowFlight {
         return WetnessTiers.of(null);
     }
 
-    private static boolean afford(ServerLevel level, DeflectionHost host, WetnessTiers.Profile profile) {
+    private static boolean afford(ServerLevel level, DeflectionHost host, WetnessTiers.Profile profile, long gameTick) {
         if (level.getServer() == null || host.ownerId() == null || profile == null) {
             return false;
+        }
+        if (DaozhangWaterHooks.ownedByDaozhang(level, host.ownerId())) {
+            return DaozhangWaterHooks.canAfford(level, host, profile);
         }
         ServerPlayer caster = level.getServer().getPlayerList().getPlayer(host.ownerId());
         if (caster == null) {
             return false;
         }
-        float gate = profile.qualifyingFunds();
+        float gate = profile.qualifyingFunds() * RingTurbulence.multiplier(host, gameTick);
         if (!Float.isFinite(gate) || gate < 0f) {
             return false;
         }
@@ -209,12 +237,16 @@ public final class ArrowFlight {
     }
 
     private static int attempt(AbstractArrow arrow, CompoundTag tag, DeflectionHost host, HostContact contact,
-                               float direct, WetnessTiers.Profile profile) {
+                               DeflectionAttack attack, WetnessTiers.Profile profile) {
+        if (GuardSkipMark.skips(attack.victim(), attack.source())) {
+            return TAKEN_OVER;
+        }
         DeflectionService.Transaction booking = null;
         try {
             int serial = ArrowBook.contactSerial(tag);
+            float direct = attack.rawDamage();
             booking = DeflectionService.tryAcquire(host, contact,
-                    AttackKey.projectile(arrow.getUUID(), serial), direct, ArrowBook.fullCount(tag), false, profile);
+                    AttackKey.projectile(arrow.getUUID(), serial), direct, direct, ArrowBook.fullCount(tag), false, profile);
             if (!booking.acquired()) {
                 return booking.passedOver() ? STOP_HERE : KEEP_LOOKING;
             }
@@ -239,5 +271,76 @@ public final class ArrowFlight {
                 booking.close();
             }
         }
+    }
+
+    /**
+     * 箭在进入水体偏转前，把已冻结伤害交给优先承接。
+     * 认下后丢弃弹体，剩余承伤由承接者直接结算，避免原版 onHit 再打一遍。
+     */
+    private static boolean claimBeforeDeflection(AbstractArrow arrow, LivingEntity victim, LivingEntity shooter,
+                                                 float direct) {
+        if (arrow == null || victim == null || shooter == victim) {
+            return false;
+        }
+        DamageSource source = victim.damageSources().arrow(arrow, shooter == null ? arrow : shooter);
+        IncomingStrikeOffer offer = new IncomingStrikeOffer(victim, shooter, source, direct,
+                IncomingStrikeOffer.Kind.PROJECTILE, true);
+        if (!PriorityStrikeClaims.claim(offer)) {
+            return false;
+        }
+        arrow.discard();
+        return true;
+    }
+
+    /** 本 tick 裁切后的合法受击者就是这圈水环的当前主人。 */
+    private static boolean ownerStruckNow(DeflectionHost host, LivingEntity struck) {
+        return host instanceof RingDeflectionHost ringHost && ringHost.ownedBy(struck);
+    }
+
+    /**
+     * 主人仍有优先候选，而这支箭本 tick 还没碰到原版拾取盒。
+     * 让它继续飞；擦环、先撞墙或先打到别人都不在这里让路。
+     */
+    private static boolean deferOwnerRing(DeflectionHost host, AbstractArrow arrow, Vec3 from, Vec3 toward,
+                                          boolean blockLimited) {
+        if (!(host instanceof RingDeflectionHost ringHost) || arrow == null) {
+            return false;
+        }
+        ServerPlayer owner = ringOwner(host);
+        if (owner == null || !ownerAcceptsArrow(arrow, owner)
+                || !ringHost.ownerHitStillAhead(from, toward, blockLimited, arrow)) {
+            return false;
+        }
+        Entity shooter = arrow.getOwner();
+        LivingEntity attacker = shooter instanceof LivingEntity livingAttacker ? livingAttacker : null;
+        DamageSource source = owner.damageSources().arrow(arrow, shooter == null ? arrow : shooter);
+        IncomingStrikeOffer offer = new IncomingStrikeOffer(owner, attacker, source, 1.0F,
+                IncomingStrikeOffer.Kind.PROJECTILE, false);
+        return PriorityStrikeClaims.available(offer);
+    }
+
+    private static boolean ownerAcceptsArrow(AbstractArrow arrow, ServerPlayer owner) {
+        if (arrow == null || owner == null || !owner.isAlive() || owner.isSpectator() || !owner.isPickable()) {
+            return false;
+        }
+        Entity shooter = arrow.getOwner();
+        if (shooter == owner) {
+            return false;
+        }
+        if (shooter instanceof Player player && !player.canHarmPlayer(owner)) {
+            return false;
+        }
+        return DaozhangWaterHooks.allowsArrowDamage(arrow, owner);
+    }
+
+    private static ServerPlayer ringOwner(DeflectionHost host) {
+        if (host == null || host.level() == null || host.level().getServer() == null || host.ownerId() == null) {
+            return null;
+        }
+        ServerPlayer owner = host.level().getServer().getPlayerList().getPlayer(host.ownerId());
+        if (owner == null || !owner.isAlive() || owner.level() != host.level()) {
+            return null;
+        }
+        return owner;
     }
 }

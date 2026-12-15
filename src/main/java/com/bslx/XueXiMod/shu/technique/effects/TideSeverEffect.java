@@ -7,7 +7,9 @@ import com.bslx.XueXiMod.shu.balance.BalanceKeys;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
+import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupContext;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -18,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 public class TideSeverEffect implements TechniqueEffect {
+    public static final ResourceLocation REVERSE_UPCUT_ID = ResourceLocation.fromNamespaceAndPath(
+            "xueximod", "tide_sever_reverse_upcut");
     static final double REACH = 5.0D;
     static final double SLASH_HEIGHT = 3.0D;
 
@@ -35,6 +39,10 @@ public class TideSeverEffect implements TechniqueEffect {
         }
         Consumer<Vec3> trigger = cast.onFirstTrigger();
         AtomicBoolean triggered = new AtomicBoolean(false);
+        HostGroupContext group = HostGroupContext.current();
+        if (group != null) {
+            group.registerAction(REVERSE_UPCUT_ID);
+        }
         TechniqueHitSpec spec = new TechniqueHitSpec();
         spec.techniqueId = technique.getId();
         spec.path = TechniqueHitSpec.Path.STILL_AIM;

@@ -17,6 +17,7 @@ import com.bslx.XueXiMod.shu.technique.release.cooperative.api.PreparationState;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.RecallAttempt;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.RecallKind;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.RecallRoute;
+import com.bslx.XueXiMod.shu.technique.release.cooperative.api.RejectedRecall;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.RejectedReposition;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.RemoteCheckPhase;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.RemoteRecall;
@@ -67,7 +68,7 @@ public final class CloneServerPorts implements CooperationActors, ShortRepositio
 
     @Override
     public CooperationReservation tryReserve(ServerPlayer owner, FamilyKey family, ActorFrame ownerFrame,
-                                             CooperationSettings settings, long expiryTick) {
+                                             CooperationSettings settings, long expiryTick, boolean allowStationary) {
         if (family == null) {
             throw new IllegalArgumentException("协同预约缺少攻击族");
         }
@@ -91,44 +92,40 @@ public final class CloneServerPorts implements CooperationActors, ShortRepositio
                 return published(runtime, held, existing);
             }
         }
-        if (CloneSourceScope.blocksResponse() || runtime.workRemaining() <= 0 || runtime.cooperationFull()) {
-            return absent(family, expiryTick);
+        if (CloneSourceScope.blocksResponse()) {
+            return absent(family, expiryTick, CancelReason.ACTOR_UNAVAILABLE);
+        }
+        if (runtime.workRemaining() <= 0 || runtime.cooperationFull()) {
+            return absent(family, expiryTick, CancelReason.BUDGET_EXHAUSTED);
         }
         long now = runtime.tick();
         long expiry = Math.min(expiryTick, now + CooperativeStructureLimits.UNCOMMITTED_RESERVATION_TICKS);
         if (expiry < now) {
-            return absent(family, expiryTick);
+            return absent(family, expiryTick, CancelReason.PREPARE_TIMEOUT);
         }
-        Vec3 forward = horizontalForward(ownerFrame);
-        BodyChoice choice = chooseBody(runtime, owner, family, ownerFrame, settings, forward);
-        if (choice == null || (!choice.remotePlaced && choice.plan == null)) {
-            return absent(family, expiry);
+        EndpointLedger ledger = new EndpointLedger();
+        BodyChoice choice = chooseBody(runtime, owner, family, ownerFrame, settings, allowStationary, ledger);
+        if (choice == null) {
+            return absent(family, expiry, ledger.failure);
         }
         CloneRuntimeState state = choice.state;
-        if (choice.remotePlaced) {
-            if (!selectable(state, owner, family) || runtime.cooperationFull()) {
-                return absent(family, expiry);
+        CancelReason problem = availabilityProblem(state, owner, family);
+        // 远距已在同一调用栈中验证并消耗了通道和搬移预算。原地响应只占预约预算。
+        if (problem != null || runtime.cooperationFull() || (!choice.remotePlaced && !runtime.trySpendWork())) {
+            if (choice.plan != null) {
+                cancel(choice.plan);
             }
-            CloneCooperationHold hold = new CloneCooperationHold(UUID.randomUUID(), family, state.actorGeneration, expiry,
-                    now, settings.prepareTicks(), ownerFrame.aim(), forward, choice.rightSide, settings.sideOffset());
-            hold.arrived = true;
-            faceShared(state.actor, hold.sharedAim);
-            runtime.trackCooperation(state, hold);
-            return published(runtime, state, hold);
-        }
-        if (!selectable(state, owner, family) || runtime.cooperationFull() || !runtime.trySpendWork()) {
-            this.cancel(choice.plan);
-            return absent(family, expiry);
+            return absent(family, expiry, problem != null ? problem : CancelReason.BUDGET_EXHAUSTED);
         }
         CloneCooperationHold hold = new CloneCooperationHold(UUID.randomUUID(), family, state.actorGeneration, expiry,
-                now, settings.prepareTicks(), ownerFrame.aim(), forward, choice.rightSide, settings.sideOffset());
+                now, settings.prepareTicks(), ownerFrame.aim(), choice.ownerOffset, choice.feet, settings.selectionRadius());
         hold.reposition = choice.plan;
-        CloneRepositionPlan storedPlan = runtime.repositionPlan(choice.plan.planId());
-        if (storedPlan != null && storedPlan.arrived()) {
-            hold.arrived = true;
+        CloneRepositionPlan stored = choice.plan == null ? null : runtime.repositionPlan(choice.plan.planId());
+        hold.arrived = choice.plan == null || (stored != null && stored.arrived());
+        runtime.trackCooperation(state, hold);
+        if (hold.arrived) {
             faceShared(state.actor, hold.sharedAim);
         }
-        runtime.trackCooperation(state, hold);
         return published(runtime, state, hold);
     }
 
@@ -137,62 +134,47 @@ public final class CloneServerPorts implements CooperationActors, ShortRepositio
                                     long tick) {
         Resolved resolved = resolve(level, reservation);
         if (resolved == null) {
-            return PreparationState.UNAVAILABLE;
+            return new PreparationState(false, CancelReason.ACTOR_UNAVAILABLE);
         }
         CloneCooperationHold hold = resolved.hold;
+        if (!bodyReady(resolved, currentOwnerFrame)) {
+            return failed(resolved, CancelReason.ACTOR_UNAVAILABLE);
+        }
         if (hold.arrived) {
-            faceShared(resolved.state.actor, hold.sharedAim);
             return PreparationState.READY;
         }
-        if (!bodyReady(resolved, currentOwnerFrame)) {
-            if (!hold.committed) {
-                resolved.runtime.releaseCooperation(resolved.state, false);
-            }
-            return PreparationState.UNAVAILABLE;
+        if (hold.advanceCount >= hold.prepareTicks || resolved.runtime.tick() > hold.expiryTick
+                || resolved.runtime.tick() > hold.openedTick + hold.prepareTicks) {
+            return failed(resolved, CancelReason.PREPARE_TIMEOUT);
         }
-        if (hold.advanceCount >= hold.prepareTicks || tick > hold.expiryTick) {
-            if (!hold.committed) {
-                resolved.runtime.releaseCooperation(resolved.state, false);
-            }
-            return PreparationState.UNAVAILABLE;
+        CloneRepositionPlan stored = hold.reposition == null
+                ? null : resolved.runtime.repositionPlan(hold.reposition.planId());
+        if (stored == null) {
+            return failed(resolved, CancelReason.ACTOR_UNAVAILABLE);
         }
-        if (hold.reposition == null) {
-            if (!hold.committed) {
-                resolved.runtime.releaseCooperation(resolved.state, false);
-            }
-            return PreparationState.UNAVAILABLE;
-        }
-        CloneRepositionPlan storedPlan = resolved.runtime.repositionPlan(hold.reposition.planId());
-        if (storedPlan != null && storedPlan.lastAdvancedTick == tick) {
+        if (stored.lastAdvancedTick == tick) {
             return PreparationState.PREPARING;
         }
-        if (resolved.runtime.workRemaining() <= 0 || !resolved.runtime.trySpendWork()) {
-            if (!hold.committed) {
-                resolved.runtime.releaseCooperation(resolved.state, false);
-            }
-            return PreparationState.UNAVAILABLE;
+        if (!resolved.runtime.trySpendWork()) {
+            return failed(resolved, CancelReason.BUDGET_EXHAUSTED);
         }
         hold.advanceCount++;
         RepositionMotion motion = advance(level, hold.reposition, tick);
         if (motion == RepositionMotion.FAILED) {
-            hold.failure = CancelReason.ACTOR_BLOCKED;
-            if (!hold.committed) {
-                resolved.runtime.releaseCooperation(resolved.state, false);
-            }
-            return PreparationState.UNAVAILABLE;
+            return failed(resolved, stored.failure == null ? CancelReason.ACTOR_UNAVAILABLE : stored.failure);
         }
         if (motion == RepositionMotion.ARRIVED) {
             hold.arrived = true;
             faceShared(resolved.state.actor, hold.sharedAim);
             return PreparationState.READY;
         }
-        if (hold.advanceCount >= hold.prepareTicks) {
-            if (!hold.committed) {
-                resolved.runtime.releaseCooperation(resolved.state, false);
-            }
-            return PreparationState.UNAVAILABLE;
-        }
-        return PreparationState.PREPARING;
+        return hold.advanceCount >= hold.prepareTicks
+                ? failed(resolved, CancelReason.PREPARE_TIMEOUT) : PreparationState.PREPARING;
+    }
+
+    private static PreparationState failed(Resolved resolved, CancelReason failure) {
+        resolved.runtime.releaseCooperation(resolved.state, resolved.hold.committed);
+        return new PreparationState(false, failure);
     }
 
     @Override
@@ -217,46 +199,48 @@ public final class CloneServerPorts implements CooperationActors, ShortRepositio
     }
 
     @Override
-    public boolean validate(CooperationReservation reservation, ActorFrame ownerFrame) {
-        if (reservation == null || ownerFrame == null || !reservation.actorPresent() || reservation.body() == null) {
-            return false;
+    @Nullable
+    public CancelReason validationProblem(CooperationReservation reservation, ActorFrame ownerFrame) {
+        CloneRuntimeState state = holdState(reservation);
+        if (state == null || state.cooperationHold == null || !CloneBodySweep.movableOrdinary(state)
+                || state.response != CloneResponseState.RESERVED || CloneSourceScope.blocksResponse()) {
+            return CancelReason.ACTOR_UNAVAILABLE;
         }
         CloneRuntime runtime = CloneRuntime.runtimeForSession(reservation.body().sessionToken());
-        if (runtime == null || !runtime.accepting()) {
-            return false;
+        CloneCooperationHold hold = state.cooperationHold;
+        if (runtime == null || !runtime.accepting() || !sameSession(runtime.server(), hold.family.serverSession())
+                || !state.ownerId.equals(ownerFrame.actorId()) || !state.dimension.equals(hold.family.dimension())) {
+            return CancelReason.ACTOR_UNAVAILABLE;
         }
-        CloneRuntimeState state = runtime.stateForCooperation(reservation.token());
-        CloneCooperationHold hold = state == null ? null : state.cooperationHold;
-        if (!matchingHold(state, hold, reservation) || !hold.arrived) {
-            return false;
+        if (!hold.arrived || (!hold.committed && runtime.tick() > hold.expiryTick)) {
+            return CancelReason.PREPARE_TIMEOUT;
         }
-        if (CloneSourceScope.blocksResponse()) {
-            return false;
-        }
-        if (!hold.committed && runtime.tick() > hold.expiryTick) {
-            return false;
-        }
-        MinecraftServer server = runtime.server();
-        if (!sameSession(server, reservation.family().serverSession())) {
-            return false;
-        }
-        ServerPlayer owner = server.getPlayerList().getPlayer(state.ownerId);
-        if (owner == null || !owner.isAlive() || owner.isRemoved() || owner.hasDisconnected()) {
-            return false;
-        }
-        if (!owner.level().dimension().equals(state.dimension) || !reservation.family().dimension().equals(state.dimension)) {
-            return false;
-        }
+        ServerPlayer owner = runtime.server().getPlayerList().getPlayer(state.ownerId);
         CloneEntity actor = state.actor;
-        if (!(actor.level() instanceof ServerLevel level) || actor.level() != owner.level()) {
-            return false;
+        if (owner == null || !owner.isAlive() || owner.isRemoved() || owner.hasDisconnected()
+                || !(actor.level() instanceof ServerLevel level) || level != owner.level()) {
+            return CancelReason.ACTOR_UNAVAILABLE;
         }
-        Vec3 expected = stanceFeet(ownerFrame.feet(), hold.frozenForward, hold.rightStance, hold.sideOffset);
+        Vec3 expected = hold.assignedFeet;
+        if (hold.ownerOffset == null) {
+            if (outsideRadius(actor.position(), ownerFrame.feet(), hold.selectionRadius)) {
+                return CancelReason.ACTOR_TOO_FAR;
+            }
+        } else {
+            expected = ownerFrame.feet().add(hold.ownerOffset);
+        }
         if (actor.position().distanceToSqr(expected)
                 > CooperativeStructureLimits.STANCE_DEVIATION_BLOCKS * CooperativeStructureLimits.STANCE_DEVIATION_BLOCKS) {
-            return false;
+            return CancelReason.STANCE_DRIFT;
         }
-        return CloneBodySweep.stepProblem(level, actor, actor.position(), actor.position()) == null;
+        if (!hold.committed && runtime.workRemaining() <= 0) {
+            return CancelReason.BUDGET_EXHAUSTED;
+        }
+        CancelReason unsafe = CloneBodySweep.endpointProblem(level, actor, actor.position());
+        if (unsafe == null) {
+            faceShared(actor, hold.sharedAim);
+        }
+        return unsafe;
     }
 
     @Override
@@ -496,181 +480,145 @@ public final class CloneServerPorts implements CooperationActors, ShortRepositio
 
     @Nullable
     private BodyChoice chooseBody(CloneRuntime runtime, ServerPlayer owner, FamilyKey family, ActorFrame ownerFrame,
-                                  CooperationSettings settings, Vec3 forward) {
+                                  CooperationSettings settings, boolean allowStationary, EndpointLedger ledger) {
         ArrayList<RankedBody> ranked = new ArrayList<>();
+        Vec3 ownerFeet = ownerFrame.feet();
         for (CloneRuntimeState state : runtime.ownedActors(owner.getUUID())) {
-            if (!selectable(state, owner, family)) {
+            if (!CloneBodySweep.movableOrdinary(state) || state.spec.budget() != CloneSpec.ResponseBudget.REPEAT) {
                 continue;
             }
-            double distanceSquared = state.actor.position().distanceToSqr(ownerFrame.feet());
-            double allowed = settings.selectionRadius() == 0.0D
-                    ? SAME_SPOT
-                    : settings.selectionRadius() * settings.selectionRadius();
-            if (distanceSquared > allowed) {
+            CancelReason problem = availabilityProblem(state, owner, family);
+            Vec3 feet = state.actor.position();
+            if (problem == null && outsideRadius(feet, ownerFeet, settings.selectionRadius())) {
+                problem = CancelReason.ACTOR_TOO_FAR;
+            }
+            if (state.synchronizeInPlace) {
+                // 指定的身体只从自己的脚点响应。失效时不能挪走它，也不另选其他身体。
+                if (!allowStationary) {
+                    problem = CancelReason.SYNC_UNSUPPORTED;
+                } else if (problem == null) {
+                    problem = CloneBodySweep.endpointProblem(owner.serverLevel(), state.actor, feet);
+                }
+                if (problem != null) {
+                    ledger.failure = problem;
+                    return null;
+                }
+                return new BodyChoice(state, null, null, feet, false);
+            }
+            if (problem != null) {
+                if (ledger.failure == CancelReason.NO_ACTOR || ledger.failure == CancelReason.ACTOR_TOO_FAR) {
+                    ledger.failure = problem;
+                }
                 continue;
             }
-            ranked.add(new RankedBody(state, distanceSquared));
+            ranked.add(new RankedBody(state, feet.distanceToSqr(ownerFeet)));
         }
         ranked.sort((leftBody, rightBody) -> {
             int byDistance = Double.compare(leftBody.distanceSquared, rightBody.distanceSquared);
-            if (byDistance != 0) {
-                return byDistance;
-            }
-            return leftBody.state.actorId.compareTo(rightBody.state.actorId);
+            return byDistance != 0 ? byDistance : leftBody.state.actorId.compareTo(rightBody.state.actorId);
         });
-        EndpointLedger ledger = new EndpointLedger();
-        int inspected = 0;
+        Vec3 forward = horizontalForward(ownerFrame);
+        Vec3 side = horizontalRight(forward).scale(settings.sideOffset());
+        // 每具保留一对前侧站位。把剩余检查次数给最近的分身尝试侧后方，总计最多 4 × 2 次。
+        int extraPairs = CooperativeStructureLimits.OWNER_BODY_LOOKUP_CAP - ranked.size();
         for (RankedBody candidate : ranked) {
-            if (inspected >= CooperativeStructureLimits.OWNER_BODY_LOOKUP_CAP) {
-                break;
-            }
-            inspected++;
+            CloneRuntimeState state = candidate.state;
             ledger.beginBody();
-            try {
-                StanceSearch search = this.searchBody(runtime, settings, forward, ownerFrame.feet(),
-                        candidate.state, ledger);
-                if (search.halt) {
-                    return null;
+            int rows = extraPairs > 0 ? 2 : 1;
+            extraPairs -= rows - 1;
+            for (int row = 0; row < rows; row++) {
+                Vec3 longitudinal = forward.scale(row == 0 ? CooperativeStructureLimits.STANCE_FORWARD_BLOCKS
+                        : -CooperativeStructureLimits.STANCE_FORWARD_BLOCKS);
+                Vec3 right = ownerFeet.add(longitudinal).add(side);
+                Vec3 left = ownerFeet.add(longitudinal).subtract(side);
+                boolean rightFirst = state.actor.distanceToSqr(right) <= state.actor.distanceToSqr(left);
+                for (int rank = 0; rank < CooperativeStructureLimits.STANCE_PAIR_CAP; rank++) {
+                    Vec3 feet = (rank == 0) == rightFirst ? right : left;
+                    try {
+                        BodyChoice choice = tryStance(runtime, owner.serverLevel(), state, settings, ownerFeet, feet, ledger);
+                        if (choice != null || ledger.stop) {
+                            return choice;
+                        }
+                    } catch (RuntimeException exception) {
+                        LOGGER.error("协同选位失败 actor={}", state.actorId, exception);
+                        ledger.failure = CancelReason.VALIDATION_FAILED;
+                        return null;
+                    }
                 }
-                if (search.choice != null) {
-                    return search.choice;
-                }
-            } catch (RuntimeException exception) {
-                LOGGER.error("协同选位失败 actor={}", candidate.state.actorId, exception);
             }
         }
         return null;
-    }
-
-    private StanceSearch searchBody(CloneRuntime runtime, CooperationSettings settings, Vec3 forward, Vec3 ownerFeet,
-                                    CloneRuntimeState state, EndpointLedger ledger) {
-        if (!(state.actor.level() instanceof ServerLevel level)) {
-            return StanceSearch.none();
-        }
-        Vec3 rightFeet = stanceFeet(ownerFeet, forward, true, settings.sideOffset());
-        Vec3 leftFeet = stanceFeet(ownerFeet, forward, false, settings.sideOffset());
-        StanceOption right = stanceOption(state.actor, rightFeet, true, settings.moveLimit());
-        StanceOption left = stanceOption(state.actor, leftFeet, false, settings.moveLimit());
-        boolean rightFirst = right.distanceSquared <= left.distanceSquared;
-        StanceOption first = rightFirst ? right : left;
-        StanceOption second = rightFirst ? left : right;
-        StanceMark firstMark = this.markStance(level, runtime, state.actor, first, settings, ledger);
-        if (firstMark == StanceMark.ABORT) {
-            return StanceSearch.halt();
-        }
-        boolean needSecond = firstMark != StanceMark.LEGAL || second.distanceSquared < first.distanceSquared;
-        StanceMark secondMark = StanceMark.ILLEGAL;
-        if (needSecond) {
-            secondMark = this.markStance(level, runtime, state.actor, second, settings, ledger);
-            if (secondMark == StanceMark.ABORT) {
-                return StanceSearch.halt();
-            }
-        }
-        StanceOption winner = pickStance(first, firstMark, second, secondMark);
-        if (winner == null) {
-            return StanceSearch.none();
-        }
-        if (winner.kind == RecallKind.SHORT) {
-            double sweepLimit = RecallRoute.shortSweepLimit(winner.travel, settings.moveLimit());
-            RepositionAttempt attempt = this.prepare(level, state.handle(runtime.sessionToken()), winner.feet,
-                    sweepLimit, settings.prepareTicks());
-            if (!(attempt instanceof AcceptedReposition accepted)) {
-                return StanceSearch.none();
-            }
-            return StanceSearch.found(new BodyChoice(state, accepted, winner.rightSide, winner.distanceSquared, false));
-        }
-        if (winner.kind != RecallKind.REMOTE_RECALL) {
-            return StanceSearch.none();
-        }
-        if (runtime.workRemaining() < 2 || runtime.cooperationFull()) {
-            return StanceSearch.halt();
-        }
-        RecallAttempt attempt = this.recall(level, state.handle(runtime.sessionToken()), winner.feet, settings.moveLimit());
-        if (!(attempt instanceof AcceptedRemoteRecall)) {
-            return StanceSearch.halt();
-        }
-        return StanceSearch.found(new BodyChoice(state, null, winner.rightSide, winner.distanceSquared, true));
-    }
-
-    private StanceMark markStance(ServerLevel level, CloneRuntime runtime, CloneEntity actor, StanceOption option,
-                                  CooperationSettings settings, EndpointLedger ledger) {
-        if (option.kind == RecallKind.OUT_OF_RANGE) {
-            return StanceMark.ILLEGAL;
-        }
-        if (option.kind == RecallKind.SHORT) {
-            double sweepLimit = RecallRoute.shortSweepLimit(option.travel, settings.moveLimit());
-            CancelReason path = CloneBodySweep.pathProblem(level, actor, option.feet, sweepLimit);
-            return path == null ? StanceMark.LEGAL : StanceMark.ILLEGAL;
-        }
-        if (option.kind != RecallKind.REMOTE_RECALL) {
-            return StanceMark.ILLEGAL;
-        }
-        if (!ledger.accountSource(level, runtime, actor)) {
-            return StanceMark.ABORT;
-        }
-        if (!ledger.sourceSafe) {
-            return StanceMark.ILLEGAL;
-        }
-        int added = CloneBodySweep.absorbFootprint(actor, option.feet, ledger.cells,
-                CooperativeStructureLimits.REMOTE_ENDPOINT_CELL_CAP);
-        if (added < 0) {
-            return StanceMark.ABORT;
-        }
-        if (added > 0) {
-            Optional<RemoteSpaceGrant> grant = RemoteRecallMeter.take(runtime.tick(), RemoteCheckPhase.ENDPOINT,
-                    added, 0, 0, 0);
-            if (grant.isEmpty()) {
-                return StanceMark.ABORT;
-            }
-        }
-        CancelReason endpoint = CloneBodySweep.endpointProblem(level, actor, option.feet);
-        return endpoint == null ? StanceMark.LEGAL : StanceMark.ILLEGAL;
-    }
-
-    private static StanceOption stanceOption(CloneEntity actor, Vec3 feet, boolean rightSide, double moveLimit) {
-        double travel = actor.position().distanceTo(feet);
-        return new StanceOption(feet, travel, actor.position().distanceToSqr(feet), rightSide,
-                RecallRoute.kindFor(travel, moveLimit));
     }
 
     @Nullable
-    private static StanceOption pickStance(StanceOption first, StanceMark firstMark, StanceOption second,
-                                           StanceMark secondMark) {
-        boolean firstLegal = firstMark == StanceMark.LEGAL;
-        boolean secondLegal = secondMark == StanceMark.LEGAL;
-        if (firstLegal && secondLegal) {
-            if (second.distanceSquared < first.distanceSquared) {
-                return second;
+    private BodyChoice tryStance(CloneRuntime runtime, ServerLevel level, CloneRuntimeState state,
+                                 CooperationSettings settings, Vec3 ownerFeet, Vec3 feet, EndpointLedger ledger) {
+        CloneEntity actor = state.actor;
+        double travel = actor.position().distanceTo(feet);
+        RecallKind kind = RecallRoute.kindFor(travel, settings.moveLimit());
+        if (kind == RecallKind.OUT_OF_RANGE) {
+            if (!ledger.pathChecked) {
+                ledger.failure = CancelReason.ACTOR_TOO_FAR;
             }
-            return first;
+            return null;
         }
-        if (firstLegal) {
-            return first;
+        ledger.pathChecked = true;
+        Vec3 offset = feet.subtract(ownerFeet);
+        CloneHandle handle = state.handle(runtime.sessionToken());
+        if (kind == RecallKind.SHORT) {
+            // prepare 自身会完整扫掠，不能为了预选再做一次同样的扫掠。
+            double sweepLimit = RecallRoute.shortSweepLimit(travel, settings.moveLimit());
+            RepositionAttempt attempt = prepare(level, handle, feet, sweepLimit, settings.prepareTicks());
+            if (attempt instanceof AcceptedReposition accepted) {
+                return new BodyChoice(state, accepted, offset, feet, false);
+            }
+            ledger.failure = ((RejectedReposition) attempt).reason();
+            return null;
         }
-        if (secondLegal) {
-            return second;
+        CancelReason problem = ledger.endpointProblem(level, runtime, actor, feet);
+        if (problem != null) {
+            ledger.failure = problem;
+            ledger.stop = problem == CancelReason.BUDGET_EXHAUSTED;
+            return null;
         }
+        // 只允许检查一条长通道，即使通道受阻亦不重试。
+        ledger.stop = true;
+        if (runtime.workRemaining() < 2 || runtime.cooperationFull()) {
+            ledger.failure = CancelReason.BUDGET_EXHAUSTED;
+            return null;
+        }
+        RecallAttempt attempt = recall(level, handle, feet, settings.moveLimit());
+        if (attempt instanceof AcceptedRemoteRecall) {
+            return new BodyChoice(state, null, offset, feet, true);
+        }
+        ledger.failure = ((RejectedRecall) attempt).reason();
         return null;
     }
 
-    private boolean selectable(CloneRuntimeState state, ServerPlayer owner, FamilyKey family) {
-        if (!CloneBodySweep.movableOrdinary(state) || state.spec.budget() != CloneSpec.ResponseBudget.REPEAT) {
-            return false;
+    private static boolean outsideRadius(Vec3 feet, Vec3 ownerFeet, double radius) {
+        return feet.distanceToSqr(ownerFeet) > (radius == 0.0D ? SAME_SPOT : radius * radius);
+    }
+
+    @Nullable
+    private static CancelReason availabilityProblem(CloneRuntimeState state, ServerPlayer owner, FamilyKey family) {
+        if (!CloneBodySweep.movableOrdinary(state) || state.spec.budget() != CloneSpec.ResponseBudget.REPEAT
+                || !state.ownerId.equals(owner.getUUID()) || !state.dimension.equals(family.dimension())
+                || state.actor.level() != owner.level()) {
+            return CancelReason.ACTOR_UNAVAILABLE;
+        }
+        if (state.response == CloneResponseState.COOLDOWN) {
+            return CancelReason.ACTOR_COOLING_DOWN;
         }
         if (state.response != CloneResponseState.READY || state.pending != null || state.cooperationHold != null
                 || state.budgetSpent || state.executing || state.commitLine) {
-            return false;
-        }
-        if (!state.ownerId.equals(owner.getUUID()) || !state.dimension.equals(family.dimension())) {
-            return false;
+            return CancelReason.ACTOR_BUSY;
         }
         CloneEntity actor = state.actor;
-        if (actor.level() != owner.level() || !(actor.level() instanceof ServerLevel level)) {
-            return false;
-        }
-        BlockPos feet = actor.blockPosition();
         BlockPos crown = BlockPos.containing(actor.getX(), actor.getEyeY(), actor.getZ());
-        return level.hasChunkAt(feet) && level.hasChunkAt(crown);
+        if (!owner.serverLevel().hasChunkAt(actor.blockPosition()) || !owner.serverLevel().hasChunkAt(crown)) {
+            return CancelReason.REGION_UNLOADED;
+        }
+        return null;
     }
 
     private boolean sameSession(@Nullable MinecraftServer server, @Nullable UUID serverSession) {
@@ -688,12 +636,15 @@ public final class CloneServerPorts implements CooperationActors, ShortRepositio
     private static CooperationReservation published(CloneRuntime runtime, CloneRuntimeState state,
                                                     CloneCooperationHold hold) {
         return new CooperationReservation(hold.token, hold.bodyGeneration, hold.family,
-                state.handle(runtime.sessionToken()), hold.expiryTick, true);
+                state.handle(runtime.sessionToken()), hold.expiryTick, null);
     }
 
     private static CooperationReservation absent(FamilyKey family, long expiryTick) {
-        long expiry = expiryTick < 0L ? 0L : expiryTick;
-        return new CooperationReservation(UUID.randomUUID(), 0L, family, null, expiry, false);
+        return absent(family, expiryTick, CancelReason.ACTOR_UNAVAILABLE);
+    }
+
+    private static CooperationReservation absent(FamilyKey family, long expiryTick, CancelReason reason) {
+        return new CooperationReservation(UUID.randomUUID(), 0L, family, null, Math.max(0L, expiryTick), reason);
     }
 
     private static void faceShared(@Nullable CloneEntity actor, Vec3 aim) {
@@ -724,80 +675,49 @@ public final class CloneServerPorts implements CooperationActors, ShortRepositio
         return new Vec3(-forward.z, 0.0D, forward.x);
     }
 
-    private static Vec3 stanceFeet(Vec3 ownerFeet, Vec3 forward, boolean rightSide, double sideOffset) {
-        Vec3 right = horizontalRight(forward);
-        double lateral = rightSide ? sideOffset : -sideOffset;
-        return ownerFeet.add(forward.scale(CooperativeStructureLimits.STANCE_FORWARD_BLOCKS))
-                .add(right.scale(lateral));
-    }
-
-    private record BodyChoice(CloneRuntimeState state, @Nullable AcceptedReposition plan, boolean rightSide,
-                              double distanceSquared, boolean remotePlaced) {
+    private record BodyChoice(CloneRuntimeState state, @Nullable AcceptedReposition plan, @Nullable Vec3 ownerOffset,
+                              Vec3 feet, boolean remotePlaced) {
     }
 
     private record RankedBody(CloneRuntimeState state, double distanceSquared) {
     }
 
-    private record StanceOption(Vec3 feet, double travel, double distanceSquared, boolean rightSide, RecallKind kind) {
-    }
-
-    private enum StanceMark {
-        LEGAL,
-        ILLEGAL,
-        ABORT
-    }
-
-    private static final class StanceSearch {
-        private final BodyChoice choice;
-        private final boolean halt;
-
-        private StanceSearch(@Nullable BodyChoice choice, boolean halt) {
-            this.choice = choice;
-            this.halt = halt;
-        }
-
-        private static StanceSearch none() {
-            return new StanceSearch(null, false);
-        }
-
-        private static StanceSearch halt() {
-            return new StanceSearch(null, true);
-        }
-
-        private static StanceSearch found(BodyChoice choice) {
-            return new StanceSearch(choice, false);
-        }
-    }
-
     private static final class EndpointLedger {
         private final LinkedHashSet<Long> cells = new LinkedHashSet<>();
         private boolean sourceKnown;
-        private boolean sourceSafe = true;
+        @Nullable private CancelReason sourceProblem;
+        private CancelReason failure = CancelReason.NO_ACTOR;
+        private boolean pathChecked;
+        private boolean stop;
 
         private void beginBody() {
-            this.sourceKnown = false;
-            this.sourceSafe = true;
+            sourceKnown = false;
+            sourceProblem = null;
         }
 
-        private boolean accountSource(ServerLevel level, CloneRuntime runtime, CloneEntity actor) {
-            if (this.sourceKnown) {
-                return true;
+        @Nullable
+        private CancelReason endpointProblem(ServerLevel level, CloneRuntime runtime, CloneEntity actor, Vec3 feet) {
+            if (!sourceKnown) {
+                sourceProblem = check(level, runtime, actor, actor.position());
+                sourceKnown = true;
             }
-            this.sourceKnown = true;
-            int added = CloneBodySweep.absorbFootprint(actor, actor.position(), this.cells,
-                    CooperativeStructureLimits.REMOTE_ENDPOINT_CELL_CAP);
+            return sourceProblem != null ? sourceProblem : check(level, runtime, actor, feet);
+        }
+
+        @Nullable
+        private CancelReason check(ServerLevel level, CloneRuntime runtime, CloneEntity actor, Vec3 feet) {
+            int added = CloneBodySweep.absorbFootprint(actor, feet, cells, CooperativeStructureLimits.REMOTE_ENDPOINT_CELL_CAP);
             if (added < 0) {
-                return false;
+                return CancelReason.BUDGET_EXHAUSTED;
             }
             if (added > 0) {
                 Optional<RemoteSpaceGrant> grant = RemoteRecallMeter.take(runtime.tick(), RemoteCheckPhase.ENDPOINT,
                         added, 0, 0, 0);
                 if (grant.isEmpty()) {
-                    return false;
+                    return CancelReason.BUDGET_EXHAUSTED;
                 }
             }
-            this.sourceSafe = CloneBodySweep.endpointProblem(level, actor, actor.position()) == null;
-            return true;
+            return CloneBodySweep.endpointProblem(level, actor, feet);
         }
     }
 

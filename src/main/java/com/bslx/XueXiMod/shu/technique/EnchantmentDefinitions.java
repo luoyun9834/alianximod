@@ -27,6 +27,7 @@ public final class EnchantmentDefinitions {
     public static void registerAll() {
         register("magic_ignite", ShuAttribute.FIRE, "fire");
         register("vine_mark", ShuAttribute.WOOD, "wood");
+        register("peach_zhuozhuo", ShuAttribute.WOOD, "wood");
         register("tide_mark", ShuAttribute.WATER, "water");
         register("sinking_edge", ShuAttribute.EARTH, "earth");
         register("keen_mark", ShuAttribute.METAL, "metal");
@@ -75,7 +76,7 @@ public final class EnchantmentDefinitions {
 
             @Override
             public int magicDamage(ElementReaction reaction) {
-                if ("vine_mark".equals(enchantmentId)) {
+                if ("vine_mark".equals(enchantmentId) || "peach_zhuozhuo".equals(enchantmentId)) {
                     return 0;
                 }
                 if ("tide_mark".equals(enchantmentId)) {
@@ -134,6 +135,7 @@ public final class EnchantmentDefinitions {
                         BalanceBound.positiveSize(), BalanceUnit.BLOCKS, "主动冷却蒸汽半径。击退强度不开放。")
                 .build());
         VineMarkBalance.declare(registry);
+        com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoBalance.declare(registry);
         registry.acceptSpecial(TechniqueBalanceSpec.builder(SpecialBalance.MAGIC_IGNITE)
                 .integerParameter(SpecialBalance.BURN_SECONDS, RawDefault.literal(SpecialBalance.IGNITE_BURN_SECONDS),
                         BalanceBound.count(1.0d, BalanceBound.TICK_UPPER), BalanceUnit.COUNT,

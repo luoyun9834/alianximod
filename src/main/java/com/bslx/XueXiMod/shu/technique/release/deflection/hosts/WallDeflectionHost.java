@@ -1,8 +1,11 @@
 package com.bslx.XueXiMod.shu.technique.release.deflection.hosts;
 
 import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangEntity;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterThreats;
 import com.bslx.XueXiMod.shu.technique.release.barrier.BarrierBody;
 import com.bslx.XueXiMod.shu.technique.release.deflection.CaptureRoute;
+import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionAttack;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionHost;
 import com.bslx.XueXiMod.shu.technique.release.deflection.HostContact;
 import com.bslx.XueXiMod.shu.technique.release.deflection.HostKey;
@@ -66,8 +69,19 @@ public final class WallDeflectionHost implements DeflectionHost {
         if (owner == null) {
             return false;
         }
+        if (serverLevel.getEntity(owner) instanceof DaozhangEntity daozhang) {
+            return daozhang.isAlive() && !daozhang.isRemoved() && daozhang.level() == serverLevel;
+        }
         ServerPlayer player = serverLevel.getServer().getPlayerList().getPlayer(owner);
         return player != null && player.isAlive() && player.level() == serverLevel;
+    }
+
+    @Override
+    public boolean eligible(DeflectionAttack attack) {
+        if (serverLevel != null && serverLevel.getEntity(body.ownerId()) instanceof DaozhangEntity caster) {
+            return DaozhangWaterThreats.accepts(caster, attack);
+        }
+        return true;
     }
 
     /** 有限墙盒上的最早接触。 */

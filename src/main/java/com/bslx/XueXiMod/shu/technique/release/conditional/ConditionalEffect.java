@@ -37,6 +37,11 @@ public interface ConditionalEffect {
         return false;
     }
 
+    /** 这一段失败后，取消同一顺序里尚未提交的后续成员。默认只退自身。 */
+    default boolean stopsSequence() {
+        return false;
+    }
+
     /** 零伤宿主可以承接有接触伤害的附魔。默认关闭。 */
     default boolean supportsContact() {
         return false;

@@ -85,7 +85,7 @@ public final class BurnFirstPersonPose {
     private static void drawArm(PoseStack poseStack, net.minecraft.client.renderer.MultiBufferSource bufferSource,
                                 Playback playback, HumanoidArm armSide) {
         BurnSpatialMount.draw(poseStack, bufferSource, playback,
-                armSide == HumanoidArm.RIGHT ? "right_arm" : "left_arm");
+                armSide == HumanoidArm.RIGHT ? "right_arm" : "left_arm", true);
     }
 
     private static void drawMapHand(PoseStack poseStack, net.minecraft.client.renderer.MultiBufferSource bufferSource,

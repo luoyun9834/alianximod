@@ -55,6 +55,53 @@ public final class RingBodyShell {
         return Optional.of(new ShellHit(segmentT, point, unitNormal));
     }
 
+    /**
+     * 线段是否进入主人原版碰撞盒。
+     * 这里不加 0.3 拾取外扩，也不加 0.2 提前量。
+     */
+    public static boolean mayReachBody(AABB ownerBody, Vec3 from, Vec3 toward) {
+        if (!finiteBox(ownerBody) || !finite(from) || !finite(toward)) {
+            return false;
+        }
+        double[] window = clipAxis(from.x, toward.x - from.x, ownerBody.minX, ownerBody.maxX, 0.0, 1.0);
+        if (window == null) {
+            return false;
+        }
+        window = clipAxis(from.y, toward.y - from.y, ownerBody.minY, ownerBody.maxY, window[0], window[1]);
+        if (window == null) {
+            return false;
+        }
+        window = clipAxis(from.z, toward.z - from.z, ownerBody.minZ, ownerBody.maxZ, window[0], window[1]);
+        return window != null && window[1] >= -SKIN && window[0] <= 1.0;
+    }
+
+    /** 进入盒子的最早点。线段碰不到时为空。 */
+    public static Vec3 entryPoint(AABB box, Vec3 from, Vec3 toward) {
+        if (!finiteBox(box) || !finite(from) || !finite(toward)) {
+            return null;
+        }
+        double[] span = clipAxis(from.x, toward.x - from.x, box.minX, box.maxX, 0.0, 1.0);
+        if (span == null) {
+            return null;
+        }
+        span = clipAxis(from.y, toward.y - from.y, box.minY, box.maxY, span[0], span[1]);
+        if (span == null) {
+            return null;
+        }
+        span = clipAxis(from.z, toward.z - from.z, box.minZ, box.maxZ, span[0], span[1]);
+        if (span == null || span[1] < -SKIN || span[0] > 1.0) {
+            return null;
+        }
+        double segmentT = span[0] < 0.0 ? 0.0 : span[0];
+        if (segmentT > 1.0) {
+            return null;
+        }
+        return new Vec3(
+                from.x + (toward.x - from.x) * segmentT,
+                from.y + (toward.y - from.y) * segmentT,
+                from.z + (toward.z - from.z) * segmentT);
+    }
+
     private static Vec3 facing(AABB shell, Vec3 point, Vec3 from, Vec3 toward) {
         double westGap = Math.abs(point.x - shell.minX);
         double eastGap = Math.abs(shell.maxX - point.x);

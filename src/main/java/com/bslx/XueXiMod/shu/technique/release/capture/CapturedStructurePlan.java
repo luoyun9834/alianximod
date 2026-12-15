@@ -1,7 +1,5 @@
 package com.bslx.XueXiMod.shu.technique.release.capture;
 
-import com.bslx.XueXiMod.shu.ShuAttribute;
-
 import java.util.List;
 
 /**
@@ -12,16 +10,17 @@ public record CapturedStructurePlan(
         List<Integer> payloadOriginalIndexes,
         List<Integer> consumedOriginalIndexes,
         List<Integer> chargedOriginalIndexes,
+        List<Integer> restoredOriginalIndexes,
         int nextOriginalIndex,
         String payloadTechniqueId,
-        ShuAttribute embryoCopy,
         String adapterKey,
         int adapterVersion,
         long structureEpoch) {
 
     public CapturedStructurePlan {
         if (payloadOriginalIndexes == null || consumedOriginalIndexes == null || chargedOriginalIndexes == null
-                || payloadTechniqueId == null || payloadTechniqueId.isBlank() || embryoCopy == null
+                || restoredOriginalIndexes == null
+                || payloadTechniqueId == null || payloadTechniqueId.isBlank()
                 || adapterKey == null || adapterKey.isBlank()) {
             throw new IllegalArgumentException("捕获计划不完整");
         }
@@ -31,5 +30,6 @@ public record CapturedStructurePlan(
         payloadOriginalIndexes = List.copyOf(payloadOriginalIndexes);
         consumedOriginalIndexes = List.copyOf(consumedOriginalIndexes);
         chargedOriginalIndexes = List.copyOf(chargedOriginalIndexes);
+        restoredOriginalIndexes = List.copyOf(restoredOriginalIndexes);
     }
 }

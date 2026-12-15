@@ -1,6 +1,8 @@
 package com.bslx.XueXiMod.shu.technique.release.deflection;
 
 import com.bslx.XueXiMod.status.WetnessTiers;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterAccount;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterHooks;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -40,24 +42,43 @@ public final class DeflectionService {
     public static Transaction tryAcquire(DeflectionHost host, HostContact contact, AttackKey attackKey,
                                          float direct, int fullCount, boolean isMelee,
                                          WetnessTiers.Profile profile) {
+        return tryAcquire(host, contact, attackKey, direct, direct, fullCount, isMelee, profile);
+    }
+
+    /**
+     * rawDamage 是难度缩放前的原始伤害，只供水环近战重击和叠层使用。
+     * 非水环仍按 direct 走原来的报价。
+     */
+    public static Transaction tryAcquire(DeflectionHost host, HostContact contact, AttackKey attackKey,
+                                         float direct, float rawDamage, int fullCount, boolean isMelee,
+                                         WetnessTiers.Profile profile) {
         WetnessTiers.Profile locked = lockProfile(profile);
-        DeflectionEconomy.Quote refused = DeflectionEconomy.quote(0f, direct, fullCount, isMelee, locked);
+        ServerLevel level = readLevel(host);
+        long gameTick = level == null || level.getServer() == null ? Long.MIN_VALUE : level.getGameTime();
+        DeflectionEconomy.Quote refused = RingTurbulence.quote(host, 0f, direct, rawDamage, fullCount, isMelee, locked, gameTick);
         if (host == null || contact == null || attackKey == null) {
             return Transaction.rejected(refused);
         }
-        ServerLevel level = readLevel(host);
         if (level == null || level.getServer() == null || !level.getServer().isSameThread()) {
             return Transaction.rejected(refused);
         }
         if (DeflectionHosts.find(host.key()) != host || host.ownerId() == null) {
             return Transaction.rejected(refused);
         }
+        if (DaozhangWaterHooks.ownedByDaozhang(level, host.ownerId())) {
+            MomentumPurse purse = DaozhangWaterAccount.purseFor(level, host.ownerId());
+            if (purse == null) {
+                return Transaction.rejected(refused);
+            }
+            return open(host, contact, attackKey, direct, rawDamage, fullCount, isMelee, locked,
+                    purse, true, gameTick);
+        }
         ServerPlayer player = level.getServer().getPlayerList().getPlayer(host.ownerId());
         if (player == null) {
             return Transaction.rejected(refused);
         }
-        return open(host, contact, attackKey, direct, fullCount, isMelee, locked,
-                new PlayerMomentumPurse(player), true, level.getGameTime());
+        return open(host, contact, attackKey, direct, rawDamage, fullCount, isMelee, locked,
+                new PlayerMomentumPurse(player), true, gameTick);
     }
 
     /**
@@ -110,8 +131,14 @@ public final class DeflectionService {
     static Transaction open(DeflectionHost host, HostContact contact, AttackKey attackKey,
                             float direct, int fullCount, boolean isMelee, WetnessTiers.Profile profile,
                             MomentumPurse purse, boolean registryRequired, long gameTick) {
+        return open(host, contact, attackKey, direct, direct, fullCount, isMelee, profile, purse, registryRequired, gameTick);
+    }
+
+    static Transaction open(DeflectionHost host, HostContact contact, AttackKey attackKey,
+                            float direct, float rawDamage, int fullCount, boolean isMelee,
+                            WetnessTiers.Profile profile, MomentumPurse purse, boolean registryRequired, long gameTick) {
         WetnessTiers.Profile locked = lockProfile(profile);
-        DeflectionEconomy.Quote refused = DeflectionEconomy.quote(0f, direct, fullCount, isMelee, locked);
+        DeflectionEconomy.Quote refused = RingTurbulence.quote(host, 0f, direct, rawDamage, fullCount, isMelee, locked, gameTick);
         if (host == null || contact == null || attackKey == null || purse == null || contact.host() != host) {
             return Transaction.rejected(refused);
         }
@@ -125,10 +152,10 @@ public final class DeflectionService {
             return Transaction.rejected(DeflectionEconomy.quote(purse.available(), 0f, 0, false, locked), true);
         }
         float fundsNow = purse.available();
-        DeflectionEconomy.Quote priced = DeflectionEconomy.quote(fundsNow, direct, fullCount, isMelee, locked);
+        DeflectionEconomy.Quote priced = RingTurbulence.quote(host, fundsNow, direct, rawDamage, fullCount, isMelee, locked, gameTick);
         float fundsFinal = purse.available();
         if (Math.abs(fundsFinal - fundsNow) > 0.001f) {
-            priced = DeflectionEconomy.quote(fundsFinal, direct, fullCount, isMelee, locked);
+            priced = RingTurbulence.quote(host, fundsFinal, direct, rawDamage, fullCount, isMelee, locked, gameTick);
         }
         if (!live(host) || !priced.engages()) {
             return Transaction.rejected(priced);
@@ -145,7 +172,7 @@ public final class DeflectionService {
             return Transaction.rejected(priced);
         }
         bindClaim(attackKey, host.key());
-        return new Transaction(host, contact, attackKey, priced, purse, reservation, registryRequired, gameTick, false);
+        return new Transaction(host, contact, attackKey, priced, rawDamage, purse, reservation, registryRequired, gameTick, false);
     }
 
     static boolean remembers(AttackKey key) {
@@ -277,6 +304,7 @@ public final class DeflectionService {
         private final HostContact contact;
         private final AttackKey attackKey;
         private final DeflectionEconomy.Quote quote;
+        private final float rawDamage;
         private final MomentumPurse purse;
         private final Object reservation;
         private final boolean registryRequired;
@@ -288,10 +316,17 @@ public final class DeflectionService {
         private Transaction(DeflectionHost host, HostContact contact, AttackKey attackKey, DeflectionEconomy.Quote quote,
                             MomentumPurse purse, Object reservation, boolean registryRequired, long gameTick,
                             boolean passedOver) {
+            this(host, contact, attackKey, quote, 0f, purse, reservation, registryRequired, gameTick, passedOver);
+        }
+
+        private Transaction(DeflectionHost host, HostContact contact, AttackKey attackKey, DeflectionEconomy.Quote quote,
+                            float rawDamage, MomentumPurse purse, Object reservation, boolean registryRequired,
+                            long gameTick, boolean passedOver) {
             this.host = host;
             this.contact = contact;
             this.attackKey = attackKey;
             this.quote = quote;
+            this.rawDamage = rawDamage;
             this.purse = purse;
             this.reservation = reservation;
             this.registryRequired = registryRequired;
@@ -344,6 +379,7 @@ public final class DeflectionService {
                 return;
             }
             this.submitted = true;
+            RingTurbulence.commit(this.host, this.quote, this.rawDamage, this.gameTick);
             if (this.attackKey != null) {
                 SETTLED.add(this.attackKey);
             }

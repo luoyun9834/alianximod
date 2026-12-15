@@ -55,4 +55,13 @@ public final class KindlePlan {
         double settledDamage = SpecialBalance.settle(ResourceEffectKeys.KINDLE, rawDamage);
         return SharedSpec.of(intervalTicks, hops, ResourceEnchantNumbers.KINDLE_SEGMENT_DEMAND, settledDamage, tierCount);
     }
+
+    /** 引燃本体份。按段基数分摊后不超过本段实际火伤，炉心不另计。 */
+    public static double boundedShare(double settledBase, int share, int demand, double settledDamage) {
+        if (share <= 0 || demand <= 0 || !Double.isFinite(settledBase) || settledBase <= 0.0d
+                || !Double.isFinite(settledDamage) || settledDamage <= 0.0d) {
+            return 0.0d;
+        }
+        return Math.min(settledBase * (double) share / (double) demand, settledDamage);
+    }
 }

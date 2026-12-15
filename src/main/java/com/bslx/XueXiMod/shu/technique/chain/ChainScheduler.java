@@ -4,6 +4,7 @@ import com.bslx.XueXiMod.XueXiMod;
 import com.bslx.XueXiMod.debug.DebugLog;
 import com.bslx.XueXiMod.debug.performance.PerfMetric;
 import com.bslx.XueXiMod.debug.performance.PerformanceRecorder;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -29,7 +30,16 @@ public final class ChainScheduler {
             }
             return;
         }
-        TASKS.add(new Task(runAtTick, action));
+        int markId = DaojueCastPose.capture();
+        Runnable scheduled = markId == 0 ? action : () -> {
+            DaojueCastPose.resume(markId);
+            try {
+                action.run();
+            } finally {
+                DaojueCastPose.release(markId);
+            }
+        };
+        TASKS.add(new Task(runAtTick, scheduled));
     }
 
     @Mod.EventBusSubscriber(modid = XueXiMod.MOD_ID)

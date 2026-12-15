@@ -24,9 +24,17 @@ import com.bslx.XueXiMod.shu.technique.release.batch.OcclusionSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.batch.RootCastBindings;
 import com.bslx.XueXiMod.shu.technique.release.batch.SurfaceAnchor;
 import com.bslx.XueXiMod.shu.technique.release.bind.ReleaseExecutionContext;
+import com.bslx.XueXiMod.shu.technique.release.chain.ChainModifierPlan;
+import com.bslx.XueXiMod.shu.technique.release.chain.FiveFingerHeartRecognition;
+import com.bslx.XueXiMod.shu.technique.release.chain.PiercingQuota;
+import com.bslx.XueXiMod.shu.technique.release.chain.SequentialLedger;
+import com.bslx.XueXiMod.shu.technique.release.chain.GuidedReleasePlan;
+import com.bslx.XueXiMod.shu.technique.release.sword.SwordLightPierce;
+import com.bslx.XueXiMod.shu.technique.release.sword.PierceTrajectory;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainSpawnInheritance;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostCast;
 import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -35,6 +43,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,7 +52,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 新链的费用和出生调度。伤害仍走现有宿主提交和命中结算，不另建一套攻击。
  * 松键不取消。死亡、下线、换维、换手或装配变化只停未出生的份和未触发的子段。
  */
-public final class BatchCastSession {
+public final class BatchCastSession implements SwordLightPierce.QuotaSource {
     private static final ConcurrentHashMap<String, BatchCastSession> OPEN = new ConcurrentHashMap<>();
 
     private final ServerPlayer owner;
@@ -67,6 +76,16 @@ public final class BatchCastSession {
     private final Vec3 frozenPoint;
     private final Vec3 frozenDirection;
     private final Vec3 parallelHeading;
+    private final Map<String, PiercingQuota> piercingQuotas = new ConcurrentHashMap<>();
+    private final Map<Integer, SequentialLedger> sequentialLedgers = new ConcurrentHashMap<>();
+    private final Map<String, Object> sequentialAttacks = new ConcurrentHashMap<>();
+    private final Set<String> sequentialAdvanced = ConcurrentHashMap.newKeySet();
+    private final GuidedReleasePlan guidedPlan;
+    private final long guidedPressToken;
+    private int guidedCommitted;
+    private int guidedAnchorTick = -1;
+    private boolean guidedClosed;
+    private boolean guidedCloserBound;
     private int pendingParents;
     private int pendingChildren;
     private int openLatches;
@@ -94,6 +113,26 @@ public final class BatchCastSession {
         this.frozenPoint = frozenPoint;
         this.frozenDirection = frozenDirection;
         this.parallelHeading = parallelHeading;
+        TrainingDamage.beginCast(this.rootCastId);
+        ChainModifierPlan.GroupBinding guidedBinding = guidedBinding(plan);
+        this.guidedPlan = guidedBinding == null
+                ? null
+                : new GuidedReleasePlan(rootCastId, guidedBinding.rootSlot(), guidedBinding.memberSlots(),
+                        ChainModifierPlan.guidedOpeningTicks(), ChainModifierPlan.guidedIntervalTicks(),
+                        fistHeartStyle(techniques, plan));
+        this.guidedPressToken = guidedPlan == null ? 0L : HoldRepeat.pressToken(owner.getUUID(), slot);
+    }
+
+    private static ChainModifierPlan.GroupBinding guidedBinding(BatchReleasePlan plan) {
+        if (plan == null || plan.modifierPlan() == null) {
+            return null;
+        }
+        for (ChainModifierPlan.GroupBinding binding : plan.modifierPlan().groupBindings()) {
+            if (binding.guided()) {
+                return binding;
+            }
+        }
+        return null;
     }
 
     static CastTiming open(ServerPlayer owner, ItemStack carrier, int slot, com.bslx.XueXiMod.skill.Skill skill,
@@ -134,6 +173,19 @@ public final class BatchCastSession {
         OPEN.put(carrierKey, session);
         session.pendingParents = plan.parents.size();
         int nowTick = owner.getServer().getTickCount();
+        if (session.guidedPlan != null) {
+            if (!HoldRepeat.consumeFreshPress(owner.getUUID(), slot)) {
+                session.aborted = true;
+                session.finish();
+                return CastTiming.rejected();
+            }
+            session.guidedPlan.open(nowTick);
+            HoldRepeat.bindGuided(owner.getUUID(), slot, session.guidedPressToken, session::closeFromInput);
+            session.guidedCloserBound = true;
+            HoldRepeat.spendGuided(owner.getUUID(), slot);
+            GuidedReleaseVisuals.begin(owner, session.guidedPressToken, session.guidedPlan.memberSlots().size(),
+                    session.guidedPlan.style());
+        }
         if (plan.parents.isEmpty()) {
             session.aborted = true;
             session.finish();
@@ -141,9 +193,69 @@ public final class BatchCastSession {
         }
         for (BatchReleasePlan.ParentBirth birth : plan.parents) {
             BatchReleasePlan.ParentBirth captured = birth;
-            ChainScheduler.schedule(owner.getServer(), nowTick + birth.birthDelay, () -> session.spawnParent(captured));
+            if (session.guidedPlan == null) {
+                ChainScheduler.schedule(owner.getServer(), nowTick + captured.birthDelay,
+                        () -> session.spawnParent(captured));
+                continue;
+            }
+            if (captured.memberOrdinal == 0 && captured.copyOrdinal == 0) {
+                ChainScheduler.schedule(owner.getServer(), session.guidedDue(captured, nowTick),
+                        () -> session.spawnParent(captured));
+            }
         }
         return CastTiming.deferred(nowTick, plan.fired);
+    }
+
+    /** 当前引导拍的首份成功后，才排下一拍。复制份沿用这一拍的准星和原有错时。 */
+    private void scheduleNextGuided(int memberOrdinal) {
+        if (guidedPlan == null || guidedPlan.closed() || !guidedPressLive()) {
+            return;
+        }
+        int nextOrdinal = memberOrdinal + 1;
+        int nowTick = owner.getServer() == null ? guidedAnchorTick : owner.getServer().getTickCount();
+        for (BatchReleasePlan.ParentBirth birth : plan.parents) {
+            if (birth.memberOrdinal != nextOrdinal || birth.copyOrdinal != 0) {
+                continue;
+            }
+            BatchReleasePlan.ParentBirth captured = birth;
+            ChainScheduler.schedule(owner.getServer(), guidedDue(captured, nowTick), () -> spawnParent(captured));
+        }
+    }
+
+    /** 同一拍的复制份只在首份已经提交后跟随。错时保留原间隔。 */
+    private void scheduleGuidedCopies(BatchReleasePlan.ParentBirth committed) {
+        if (guidedPlan == null || committed == null || committed.copyOrdinal != 0) {
+            return;
+        }
+        int nowTick = owner.getServer() == null ? guidedAnchorTick : owner.getServer().getTickCount();
+        for (BatchReleasePlan.ParentBirth birth : plan.parents) {
+            if (birth.memberOrdinal != committed.memberOrdinal || birth.copyOrdinal == 0) {
+                continue;
+            }
+            int stagger = Math.max(0, birth.birthDelay - committed.birthDelay);
+            BatchReleasePlan.ParentBirth captured = birth;
+            ChainScheduler.schedule(owner.getServer(), nowTick + stagger, () -> spawnParent(captured));
+        }
+    }
+
+    /** 合格引导按开组后的节拍；错时和原成员延迟继续叠加。 */
+    private int guidedDue(BatchReleasePlan.ParentBirth birth, int nowTick) {
+        if (guidedPlan == null || birth == null) {
+            return nowTick + birth.birthDelay;
+        }
+        ChainModifierPlan.GroupBinding binding = guidedBinding(plan);
+        if (binding == null || birth.segment == null || !binding.containsMember(birth.segment.actionIndex())) {
+            return nowTick + birth.birthDelay;
+        }
+        int beatDelay = ChainModifierPlan.guidedOpeningTicks()
+                + Math.max(0, birth.memberOrdinal) * ChainModifierPlan.guidedIntervalTicks();
+        int staggerDelay = birth.birthDelay - bindingDelay(birth);
+        return nowTick + beatDelay + Math.max(0, staggerDelay);
+    }
+
+    private int bindingDelay(BatchReleasePlan.ParentBirth birth) {
+        int ordinalDelay = Math.max(0, birth.memberOrdinal) * com.bslx.XueXiMod.shu.technique.release.multicast.MulticastExpansion.MEMBER_GAP_TICKS;
+        return Math.min(birth.birthDelay, ordinalDelay);
     }
 
     /** 这名玩家当前唯一未结束的批量释放根。没有，或同时有多本，就返回 null。 */
@@ -160,6 +272,24 @@ public final class BatchCastSession {
                 return null;
             }
             found = session.rootCastId;
+        }
+        return found;
+    }
+
+    /** 这位玩家当前未结束的批量会话。同时有多本时不猜，返回空。 */
+    public static BatchCastSession current(ServerPlayer owner) {
+        if (owner == null) {
+            return null;
+        }
+        BatchCastSession found = null;
+        for (BatchCastSession session : OPEN.values()) {
+            if (session.finished || session.owner == null || !owner.getUUID().equals(session.owner.getUUID())) {
+                continue;
+            }
+            if (found != null) {
+                return null;
+            }
+            found = session;
         }
         return found;
     }
@@ -187,11 +317,26 @@ public final class BatchCastSession {
         String latchKey = birth.branchOrdinal + ":" + birth.copyOrdinal;
         try {
             if (!stillValid()) {
+                if (guidedPlan != null) {
+                    closeGuidedNow();
+                }
+                return;
+            }
+            if (!guidedAllows(birth)) {
+                if (guidedPlan != null) {
+                    closeGuidedNow();
+                }
+                return;
+            }
+            Vec3 guidedAim = commitGuidedAim(birth);
+            if (guidedPlan != null && guidedAim == null && bindingMember(birth)) {
+                closeGuidedNow();
                 return;
             }
             HitClock hitClock = new HitClock();
             BirthLayout.Slot slot = layout(birth.copyOrdinal, birth.spreadCount, birth.branchOrdinal, hitClock,
                     birth.earliestSweep, birth.child == null ? 0.0D : birth.child.radius, false, null, null);
+            slot.parentCopyOrdinal = birth.copyOrdinal;
             slot.follow = (verdict, point, direction, target) ->
                     onParentVerdict(birth, hitClock, verdict, point, direction, target);
             slot.upwellThisCast = birth.upwellPath;
@@ -202,6 +347,8 @@ public final class BatchCastSession {
             if (frozenPoint != null) {
                 slot.forcedOrigin = frozenPoint;
                 slot.forcedDirection = frozenDirection;
+            } else if (guidedAim != null) {
+                slot.forcedDirection = guidedAim;
             }
             if (birth.child != null) {
                 openLatches += 1;
@@ -216,8 +363,25 @@ public final class BatchCastSession {
                 if (birth.retainedPrice > 0) {
                     budget.commit(birth.retainedPrice);
                 }
+                noteSequential(birth.segment, false);
                 CarrierHooks.notifyBorn(handoff(birth.branchOrdinal, birth.copyOrdinal, hitClock, frozenPoint, frozenDirection, false));
+                if (guidedPlan != null && bindingMember(birth) && birth.copyOrdinal == 0) {
+                    GuidedReleaseVisuals.attack(owner, guidedPressToken, guidedCommitted,
+                            guidedPlan.memberSlots().size(), guidedPlan.style());
+                    scheduleGuidedCopies(birth);
+                    scheduleNextGuided(birth.memberOrdinal);
+                    if (guidedPlan.closed()) {
+                        GuidedReleaseVisuals.complete(owner, guidedPressToken, guidedCommitted,
+                                guidedPlan.memberSlots().size(), guidedPlan.style());
+                    }
+                }
                 retainLatch = birth.child != null;
+            } else if (guidedPlan != null && bindingMember(birth)) {
+                closeGuidedNow();
+                if (armedLatch) {
+                    releaseUncontinued(birth);
+                    armedLatch = false;
+                }
             } else if (armedLatch) {
                 releaseUncontinued(birth);
                 armedLatch = false;
@@ -245,6 +409,7 @@ public final class BatchCastSession {
                 || verdict == HitVerdict.PENDING) {
             return;
         }
+        noteSequentialContinuation(birth.segment);
         String latchKey = birth.branchOrdinal + ":" + birth.copyOrdinal;
         if (!continued.add(latchKey)) {
             return;
@@ -293,7 +458,8 @@ public final class BatchCastSession {
             }
             HitClock hitClock = new HitClock();
             BirthLayout.Slot slot = layout(childOrdinal, birth.child.ownCopies, birth.branchOrdinal, hitClock,
-                    false, 0.0D, true, snapshot, partition);
+                    birth.child.earliestSweep, 0.0D, true, snapshot, partition);
+            slot.parentCopyOrdinal = birth.copyOrdinal;
             slot.upwellThisCast = birth.child.upwellPath;
             slot.parallelThisCast = birth.child.parallelPath;
             slot.forcedOrigin = point;
@@ -308,6 +474,7 @@ public final class BatchCastSession {
                 if (childRetained.add(birth.branchOrdinal) && birth.child.retainedPrice > 0) {
                     budget.commit(birth.child.retainedPrice);
                 }
+                noteSequential(birth.child.segment, true);
                 CarrierHooks.notifyBorn(handoff(birth.branchOrdinal, childOrdinal, hitClock, point, direction, true));
             }
         } finally {
@@ -326,6 +493,7 @@ public final class BatchCastSession {
         slot.earliestSweep = earliestSweep;
         slot.hitClock = hitClock;
         slot.rootCastId = rootCastId;
+        slot.trainingCastId = rootCastId;
         slot.branchOrdinal = branchOrdinal;
         slot.childRadius = childRadius;
         slot.childInstance = childInstance;
@@ -359,13 +527,15 @@ public final class BatchCastSession {
         EnchantBonus bonus = EnchantBonus.resolve(skill, segment.enchantIndexes(), action.getBaseDamage(), 1);
         bonus = DomainSpawnInheritance.finish(owner, action, skill, segment.enchantIndexes(), bonus);
         float damage = SkillSegmentMath.configuredSegmentDamage(action, segment, weaponBonus,
-                SkillSegmentMath.segmentMagicDamage(skill, segment), attributeBonus, bonus);
+                SkillSegmentMath.segmentMagicDamage(skill, segment), attributeBonus, bonus,
+                sequentialContribution(segment, action));
         boolean carries = !segment.enchantIndexes().isEmpty()
                 || (bonus.resourceLoad != null && !bonus.resourceLoad.empty());
         Vec3 look = direction == null ? owner.getLookAngle() : direction;
         Vec3 place = point == null ? owner.position() : point;
         ReleaseBatch previousBatch = ReleaseBatch.current();
         ReleaseBatch geometryBatch = null;
+        TrainingDamage.Scope trainingCast = TrainingDamage.cast(rootCastId);
         if (point == null) {
             geometryBatch = ReleaseBatch.open(owner, skill);
             ReleaseBatch.bind(previousBatch);
@@ -373,12 +543,99 @@ public final class BatchCastSession {
         try {
             return SkillSegmentRunner.commitHostGroup(owner, action, techniques, segment.actionIndex(), carrier,
                     damage, carries, enchantments, entityLock, dropPath, null, 1, geometryBatch, bonus, segment.actionIndex(),
-                    look, place, point, look, hostCast, UUID.randomUUID(), null);
+                    look, place, point, look, hostCast, UUID.randomUUID(), null,
+                    SkillChainPlan.frozenChainInput(skill, techniques, segment.actionIndex()));
         } finally {
+            trainingCast.close();
             if (geometryBatch != null) {
                 ReleaseBatch.bind(previousBatch);
             }
         }
+    }
+
+    /** 批量父份或子份读取编译时已经绑定的贯穿额度。没有绑定时返回空。 */
+    @Override
+    public PiercingQuota piercingQuota(PierceTrajectory trajectory) {
+        if (trajectory == null || plan == null || plan.modifierPlan() == null) {
+            return null;
+        }
+        ChainModifierPlan modifierPlan = plan.modifierPlan();
+        int hostSlot = trajectory.hostSlot();
+        if (modifierPlan.piercingForHost(hostSlot) == null) {
+            return null;
+        }
+        String quotaKey = trajectory.quotaKey();
+        return piercingQuotas.computeIfAbsent(quotaKey, ignored -> new PiercingQuota(hostSlot));
+    }
+
+    /** 批量路线消费同一递势绑定。首份发布冻结贡献，复制份不再另取序号。 */
+    private float sequentialContribution(ChainSegment segment, Technique action) {
+        if (segment == null || action == null || action.getBaseDamage() <= 0f) {
+            return 0f;
+        }
+        ChainModifierPlan.GroupBinding binding = null;
+        for (ChainModifierPlan.GroupBinding candidate : plan.modifierPlan().groupBindings()) {
+            if (candidate.sequential() && candidate.containsMember(segment.actionIndex())) {
+                binding = candidate;
+                break;
+            }
+        }
+        if (binding == null) {
+            return 0f;
+        }
+        SequentialLedger ledger = sequentialLedgers.computeIfAbsent(binding.rootSlot(),
+                rootSlot -> new SequentialLedger(rootCastId, rootSlot));
+        BirthLayout.Slot laid = BirthLayout.current();
+        boolean childAttack = laid != null && laid.childInstance;
+        float frozenBase = ledger.freezeContribution(segment.actionIndex(), action.getBaseDamage(),
+                sequentialAttack(segment, childAttack));
+        return Math.max(0f, frozenBase);
+    }
+
+    /** 父段和接续子段各有一个攻击对象。所有复制和错时后发份都复用它。 */
+    private Object sequentialAttack(ChainSegment segment, boolean childAttack) {
+        String attackKey = (childAttack ? "child:" : "parent:") + segment.actionIndex();
+        return sequentialAttacks.computeIfAbsent(attackKey, ignored -> new Object());
+    }
+
+    /** 这一逻辑攻击的首份已经发布。身份保留到全部复制结清。 */
+    private void noteSequential(ChainSegment segment, boolean childAttack) {
+        SequentialLedger ledger = sequentialLedger(segment);
+        if (ledger == null || segment == null) {
+            return;
+        }
+        String attackKey = (childAttack ? "child:" : "parent:") + segment.actionIndex();
+        if (sequentialAdvanced.add(attackKey)) {
+            if (childAttack) {
+                ledger.armContinuation();
+            }
+            ledger.notePublication(segment.actionIndex(), sequentialAttack(segment, childAttack));
+            SequentialAmplifyVisuals.publish(owner, ledger.publishedSequence());
+        }
+    }
+
+    private void noteSequentialContinuation(ChainSegment segment) {
+        SequentialLedger ledger = sequentialLedger(segment);
+        if (ledger != null) {
+            ledger.armContinuation();
+        }
+    }
+
+    private SequentialLedger sequentialLedger(ChainSegment segment) {
+        if (segment == null) {
+            return null;
+        }
+        ChainModifierPlan.GroupBinding binding = null;
+        for (ChainModifierPlan.GroupBinding candidate : plan.modifierPlan().groupBindings()) {
+            if (candidate.sequential() && candidate.containsMember(segment.actionIndex())) {
+                binding = candidate;
+                break;
+            }
+        }
+        if (binding == null) {
+            return null;
+        }
+        return sequentialLedgers.get(binding.rootSlot());
     }
 
     private HostHandoff handoff(int branchOrdinal, int copyOrdinal, HitClock hitClock, Vec3 point, Vec3 direction,
@@ -388,6 +645,11 @@ public final class BatchCastSession {
 
     private boolean stillValid() {
         if (finished || cancelToken.cancelled() || owner == null || !owner.isAlive() || owner.isRemoved()) {
+            return false;
+        }
+        if (guidedPlan != null && !guidedPressLive()) {
+            guidedPlan.close();
+            guidedClosed = true;
             return false;
         }
         if (owner.serverLevel() != castLevel) {
@@ -403,9 +665,55 @@ public final class BatchCastSession {
             }
             return signature.equals(StaffSkills.signature(hand));
         }
+        if (slot == 0 && com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.readsMixedChain(owner)) {
+            Skill mixed = com.bslx.XueXiMod.status.wood.peach.PeachMixedChain.read(owner);
+            return signature.equals(mixed == null ? "" : ChainSteps.signature(mixed));
+        }
         Skill boundSkill = PlayerBoundSkills.get(owner, slot);
         String liveSignature = boundSkill == null ? "" : ChainSteps.signature(boundSkill);
         return signature.equals(liveSignature);
+    }
+
+    private boolean guidedAllows(BatchReleasePlan.ParentBirth birth) {
+        if (guidedPlan == null || birth == null || birth.segment == null) {
+            return true;
+        }
+        ChainModifierPlan.GroupBinding binding = guidedBinding(plan);
+        if (binding == null || !binding.containsMember(birth.segment.actionIndex())) {
+            return true;
+        }
+        return guidedPressLive() && !guidedPlan.closed() && birth.memberOrdinal == guidedCommitted;
+    }
+
+    private boolean bindingMember(BatchReleasePlan.ParentBirth birth) {
+        if (guidedPlan == null || birth == null || birth.segment == null) {
+            return false;
+        }
+        ChainModifierPlan.GroupBinding binding = guidedBinding(plan);
+        return binding != null && binding.containsMember(birth.segment.actionIndex());
+    }
+
+    private boolean guidedPressLive() {
+        return guidedPressToken != 0L
+                && HoldRepeat.pressToken(owner.getUUID(), slot) == guidedPressToken
+                && HoldRepeat.physicallyHeld(owner.getUUID(), slot)
+                && !HoldRepeat.pressCancelled(owner.getUUID(), slot, guidedPressToken);
+    }
+
+    /** 同一引导拍只提交一次准星。复制份和错时后发份继续读这次冻结。 */
+    private Vec3 commitGuidedAim(BatchReleasePlan.ParentBirth birth) {
+        if (guidedPlan == null || guidedPlan.closed() || birth.memberOrdinal != guidedCommitted) {
+            return null;
+        }
+        int nowTick = owner.getServer() == null ? guidedPlan.openedTick() : owner.getServer().getTickCount();
+        GuidedReleasePlan.Beat beat = guidedPlan.commit(nowTick, owner.getLookAngle());
+        if (beat == null) {
+            guidedClosed = true;
+            return null;
+        }
+        guidedCommitted++;
+        guidedAnchorTick = nowTick;
+        return beat.aim();
     }
 
     private void noteParentFinished() {
@@ -413,6 +721,9 @@ public final class BatchCastSession {
             return;
         }
         pendingParents = Math.max(0, pendingParents - 1);
+        if (pendingParents == 0) {
+            finishSequentialCopies(false);
+        }
         maybeFinish();
     }
 
@@ -421,7 +732,31 @@ public final class BatchCastSession {
             return;
         }
         pendingChildren = Math.max(0, pendingChildren - 1);
+        if (pendingChildren == 0 && pendingParents == 0) {
+            finishSequentialCopies(true);
+        }
         maybeFinish();
+    }
+
+    /** 同一逻辑攻击的复制都结束后才推进一次。 */
+    private void finishSequentialCopies(boolean childAttack) {
+        String prefix = childAttack ? "child:" : "parent:";
+        for (String attackKey : List.copyOf(sequentialAdvanced)) {
+            if (!attackKey.startsWith(prefix)) {
+                continue;
+            }
+            int actionIndex;
+            try {
+                actionIndex = Integer.parseInt(attackKey.substring(prefix.length()));
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            ChainSegment segment = new com.bslx.XueXiMod.shu.technique.chain.ChainSegment(actionIndex, List.of());
+            SequentialLedger ledger = sequentialLedger(segment);
+            if (ledger != null) {
+                ledger.finishPublication(actionIndex, sequentialAttacks.get(attackKey));
+            }
+        }
     }
 
     private void maybeFinish() {
@@ -432,6 +767,7 @@ public final class BatchCastSession {
 
     private void cancel() {
         cancelToken.cancel();
+        closeGuidedNow(true);
         if (finished) {
             return;
         }
@@ -447,6 +783,10 @@ public final class BatchCastSession {
             return;
         }
         finished = true;
+        if (guidedCloserBound) {
+            guidedCloserBound = false;
+            HoldRepeat.closeGuided(owner.getUUID(), slot, guidedPressToken);
+        }
         budget.settle(owner);
         if (!aborted) {
             int nowTick = owner.getServer() == null ? 0 : owner.getServer().getTickCount();
@@ -456,5 +796,49 @@ public final class BatchCastSession {
         hostCast.release();
         RootCastBindings.release(rootCastId);
         OPEN.remove(carrierKey);
+    }
+
+    /** 取消、松手或提交失败时停掉还没发出的引导份额，并放开这一次执行锁。 */
+    private void closeGuidedNow() {
+        closeGuidedNow(false);
+    }
+
+    private void closeGuidedNow(boolean finishNow) {
+        boolean wasOpen = guidedPlan != null && !guidedPlan.closed();
+        if (guidedPlan != null) {
+            guidedPlan.close();
+        }
+        guidedClosed = true;
+        if (wasOpen) {
+            int shownCount = guidedPlan == null ? 0 : guidedPlan.memberSlots().size();
+            int shownStyle = guidedPlan == null ? 0 : guidedPlan.style();
+            GuidedReleaseVisuals.cancel(owner, guidedPressToken, guidedCommitted, shownCount, shownStyle);
+        }
+        if (guidedCloserBound) {
+            guidedCloserBound = false;
+            HoldRepeat.closeGuided(owner.getUUID(), slot, guidedPressToken);
+        }
+        CastCooldown.release(carrierKey);
+        if (finishNow && !finished) {
+            aborted = pendingParents > 0 || pendingChildren > 0 || openLatches > 0 || guidedCommitted == 0;
+            pendingParents = 0;
+            pendingChildren = 0;
+            openLatches = 0;
+            finish();
+        }
+    }
+
+    /** 输入关闭只匹配登记时的令牌。已发出的宿主攻击不回收。 */
+    private void closeFromInput() {
+        guidedCloserBound = false;
+        closeGuidedNow(false);
+    }
+
+    private static int fistHeartStyle(List<Technique> techniques, BatchReleasePlan plan) {
+        if (plan == null || plan.modifierPlan() == null) {
+            return 0;
+        }
+        FiveFingerHeartRecognition.Match match = FiveFingerHeartRecognition.match(techniques, plan.modifierPlan());
+        return match == null ? 0 : GuidedReleasePlan.FIST_HEART_STYLE;
     }
 }

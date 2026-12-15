@@ -1,7 +1,6 @@
 package com.bslx.XueXiMod.network;
 
 import com.bslx.XueXiMod.debug.DebugLog;
-import com.bslx.XueXiMod.player.MagicPool;
 import com.bslx.XueXiMod.player.ManaPaymentReceipt;
 import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.Technique;
@@ -22,6 +21,8 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseKind;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkActions;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime;
+import com.bslx.XueXiMod.status.wood.peach.PeachCastContext;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.shu.technique.release.conditional.ConditionalEffects;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostCast;
 import com.bslx.XueXiMod.shu.technique.release.water.CastSource;
@@ -43,6 +44,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -94,7 +96,7 @@ final class SkillChainPlan {
                 segmentIndex += 1;
                 continue;
             }
-            if (role == ChainRole.ACTION) {
+            if (ChainSteps.opensActionWindow(action)) {
                 SkillChainPlan.ModifierPlan plan = collectModifiers(null, segments, techniques, segmentIndex + 1, planContext);
                 cost = quoteAdd(cost, SkillSegmentMath.segmentManaCost(techniques, segment));
                 if (cost == null) {
@@ -141,6 +143,7 @@ final class SkillChainPlan {
             ChainSegment nextSegment = (segmentIndex + 1 < segments.size()) ? segments.get(segmentIndex + 1) : null;
             boolean chainedToTrigger = nextSegment != null
                     && SkillSegmentMath.releaseKind(action.getId()) == ReleaseKind.ACTION
+                    && !SkillSegmentMath.isConditionalRelease(action)
                     && SkillSegmentMath.releaseKind(techniques.get(nextSegment.actionIndex()).getId()) != ReleaseKind.RULE
                     && SkillSegmentMath.isTriggerRelease(techniques.get(nextSegment.actionIndex()).getId())
                     && !SkillSegmentMath.manipulatesSwordEntities(techniques.get(nextSegment.actionIndex()).getId())
@@ -166,6 +169,25 @@ final class SkillChainPlan {
         return cost;
     }
 
+    /** 一名双重成员的预扣份额，算法与整段报价保持一致。 */
+    private static Integer dualMemberShare(List<Technique> techniques, List<ChainSegment> segments, ChainSegment member,
+                                           CastPlanContext planContext) {
+        Technique memberTechnique = techniques.get(member.actionIndex());
+        ReleaseDefinition memberDefinition = ReleaseRegistry.get(memberTechnique.getId());
+        boolean dynamicUnit = SkillSegmentMath.unitManaCost(memberTechnique) > 0;
+        if (memberTechnique.getBaseDamage() <= 0f && memberDefinition != null
+                && (memberDefinition.guard() != null || memberDefinition.barrier() != null || memberDefinition.domain() != null
+                || ConditionalEffects.copiesCoalesce(memberDefinition) || dynamicUnit)) {
+            return SkillSegmentMath.settledSegmentCost(techniques, member);
+        }
+        int memberCopies = memberCopyCount(segments, techniques, member, planContext);
+        Integer share = scaledSegmentCost(techniques, member, memberCopies, 1);
+        if (memberDefinition != null && memberDefinition.fieldRadius() > 0f) {
+            share = quoteAdd(share, fieldSpawnExtra(techniques, member.actionIndex(), memberCopies));
+        }
+        return share;
+    }
+
     /**
      * 合计指定区间里被这次按键吃掉的链上修饰。各自只加一次标准报价，不乘后面的份数；
      * 正伤害宿主不重复计入，溢出返回空。
@@ -180,7 +202,7 @@ final class SkillChainPlan {
             if (modifierTechnique == null || SkillSegmentMath.isRemovedRule(modifierTechnique.getId())) {
                 continue;
             }
-            if (modifierTechnique.getBaseDamage() > 0 && !modifierTechnique.isEnchantment()) {
+            if (planAttackBoundary(modifierTechnique)) {
                 continue;
             }
             if (!SkillSegmentMath.isChainModifier(modifierTechnique)) {
@@ -255,7 +277,7 @@ final class SkillChainPlan {
                 continue;
             }
             ChainRole role = SkillSegmentMath.roleOf(technique);
-            if (technique.getBaseDamage() > 0 && !technique.isEnchantment()) {
+            if (planAttackBoundary(technique)) {
                 plan.attackSegment = segmentIndex;
                 segmentIndex++;
                 break;
@@ -313,15 +335,16 @@ final class SkillChainPlan {
                           SkillChainPlan.ModifierPlan plan, float weaponBonus, int startTick, ManaPaymentReceipt receipt,
                           CastSource castSource, CastPlanContext planContext) {
         if (plan.dualRuleSegment >= 0) {
-            return fireDualSequence(player, skill, techniques, segments, plan, weaponBonus, startTick, castSource, planContext);
+            return fireDualSequence(player, skill, techniques, segments, plan, weaponBonus, startTick, castSource, planContext, null, receipt);
         }
         Integer attackShare = SkillSegmentMath.segmentManaCost(techniques, segments.get(plan.attackSegment));
         if (attackShare == null) {
             return -1;
         }
-        int memberCount = Math.max(0, plan.volleys) * Math.max(0, plan.copies);
+        Technique pricedAttack = techniques.get(segments.get(plan.attackSegment).actionIndex());
+        int memberCount = Math.max(0, plan.volleys) * Math.max(0, pricedCopies(pricedAttack, plan.copies));
         return firePaidPlan(player, skill, techniques, segments, plan, weaponBonus, startTick,
-                UncommittedShare.reserve(receipt, attackShare, memberCount), castSource, planContext);
+                UncommittedShare.reserve(receipt, attackShare, memberCount), castSource, planContext, null, receipt);
     }
 
     /** 使用调用方已经预留好的份额开火，不读取计划缓存。 */
@@ -339,14 +362,17 @@ final class SkillChainPlan {
                              SkillChainPlan.ModifierPlan plan, float weaponBonus, int startTick, UncommittedShare.Pool shares,
                              CastSource castSource, CastPlanContext planContext) {
         return firePaidPlan(player, skill, techniques, segments, plan, weaponBonus, startTick, shares,
-                castSource, planContext, null);
+                castSource, planContext, null, null);
     }
 
     static int firePaidPlan(ServerPlayer player, Skill skill, List<Technique> techniques, List<ChainSegment> segments,
                              SkillChainPlan.ModifierPlan plan, float weaponBonus, int startTick, UncommittedShare.Pool shares,
-                             CastSource castSource, CastPlanContext planContext, VineMarkActions.Action frozenSword) {
+                             CastSource castSource, CastPlanContext planContext, VineMarkActions.Action frozenSword,
+                             ManaPaymentReceipt receipt) {
         ChainSegment attackSeg = segments.get(plan.attackSegment);
         Technique attack = techniques.get(attackSeg.actionIndex());
+        boolean swordSegment = skill != null && skill.insertsSwordBranch(attack);
+        int billedCopies = pricedCopies(attack, plan.copies);
         EnchantmentResolution enchantments = SkillSegmentMath.resolveSegmentEnchantments(skill, attackSeg);
         EnchantBonus bonus = DomainSpawnInheritance.finish(player, attack, skill, attackSeg.enchantIndexes(),
                 EnchantBonus.resolve(skill, attackSeg.enchantIndexes(), attack.getBaseDamage(), 1));
@@ -369,8 +395,9 @@ final class SkillChainPlan {
         if (definition != null && definition.submitsHostGroup()) {
             HostCast hostCast = HostCast.open(player.getUUID(), castSource);
             hostCast.hold();
-            boolean vineSpectrum = frozenSword == null ? VineMarkActions.swordSpectrum() : frozenSword.spectrumEligible();
-            VineMarkActions.Action vineAction = frozenSword != null ? frozenSword
+            boolean vineSpectrum = swordSegment && (frozenSword == null
+                    ? VineMarkActions.swordSpectrum() : frozenSword.spectrumEligible());
+            VineMarkActions.Action vineAction = !swordSegment ? null : frozenSword != null ? frozenSword
                     : VineMarkActions.swordArmed(player)
                     ? new VineMarkActions.Action(player.getUUID(), hostCast.hostId(0, 0),
                     VineMarkActions.Source.SWORD, vineSpectrum)
@@ -380,7 +407,7 @@ final class SkillChainPlan {
                     int volleyIndex = volley;
                     List<UncommittedShare> hostClaims = new ArrayList<>();
                     boolean completeHost = true;
-                    for (int copy = 0; copy < plan.copies; copy++) {
+                    for (int copy = 0; copy < billedCopies; copy++) {
                         UncommittedShare claim = shares.take();
                         if (claim == null) {
                             completeHost = false;
@@ -458,10 +485,51 @@ final class SkillChainPlan {
                 hostCast.release();
             }
         }
+        if (attack.getBaseDamage() <= 0f && definition != null && definition.conditionalEffect() != null) {
+            UUID operationBase = UUID.randomUUID();
+            Vec3 frozenLanding = spaceLanding(player, skill, techniques, attackSeg.actionIndex());
+            for (int volley = 0; volley < plan.volleys; volley++) {
+                int tick = startTick + volley * DUAL_STEP_TICKS;
+                int volleyIndex = volley;
+                UncommittedShare claim = shares.take();
+                if (claim == null) {
+                    return finishedTick;
+                }
+                EnchantmentSnapshot snapshot = ContactCast.snapshot(skill, attackSeg, player);
+                UUID operationId = new UUID(operationBase.getMostSignificantBits(),
+                        operationBase.getLeastSignificantBits() ^ volleyIndex);
+                ServerLevel conditionalLevel = player.serverLevel();
+                int conditionalEpoch = ChargeGate.epoch(player.getUUID());
+                final UUID trainingCastId = TrainingDamage.currentCastId();
+                ChainScheduler.schedule(player.getServer(), tick, SkillSegmentRunner.withTrainingCast(trainingCastId, () -> {
+                    if (!castContinues(player, conditionalLevel, conditionalEpoch)
+                            || !HeldSwordGate.allows(attack, player.getMainHandItem())) {
+                        claim.cancel(player);
+                        return;
+                    }
+                    SkillSegmentRunner.bindEntityLock(plan.entityLock);
+                    ReleaseOutcome outcome;
+                    PeachCastContext.freezeLanding(frozenLanding);
+                    try {
+                        outcome = SkillSegmentRunner.commitConditional(player, definition, operationId,
+                            snapshot, chainInput, receipt);
+                    } finally {
+                        PeachCastContext.thawLanding();
+                        SkillSegmentRunner.releaseEntityLock();
+                    }
+                    if (outcome.committed()) {
+                        claim.commit();
+                    } else {
+                        claim.cancel(player);
+                    }
+                }));
+            }
+            return finishedTick;
+        }
         for (int volley = 0; volley < plan.volleys; volley++) {
             ReleaseBatch.Tally tally = plan.copies > 1 && batch != null ? batch.openGroupTally() : null;
             int tick = startTick + volley * DUAL_STEP_TICKS;
-            VineMarkActions.Action paidSword = frozenSword != null ? frozenSword
+            VineMarkActions.Action paidSword = !swordSegment ? null : frozenSword != null ? frozenSword
                     : VineMarkActions.frozenSword(player, tick, volley);
             boolean vineSpectrum = paidSword != null && paidSword.spectrumEligible();
             UUID vineActionId = paidSword == null ? null : paidSword.actionId();
@@ -497,6 +565,15 @@ final class SkillChainPlan {
                             return;
                         }
                         runner.run();
+                        ReleaseOutcome conditionalOutcome = SkillSegmentRunner.consumeConditionalOutcome();
+                        if (conditionalOutcome != null) {
+                            if (conditionalOutcome.committed()) {
+                                claim.commit();
+                            } else {
+                                claim.cancel(player);
+                            }
+                            return;
+                        }
                         claim.commit();
                     } finally {
                         VineMarkActions.open(previousAction);
@@ -527,20 +604,35 @@ final class SkillChainPlan {
     static int fireDualSequence(ServerPlayer player, Skill skill, List<Technique> techniques, List<ChainSegment> segments,
                                   SkillChainPlan.ModifierPlan plan, float weaponBonus, int startTick, CastSource castSource,
                                   CastPlanContext planContext, DomainOpening domainOpening) {
+        return fireDualSequence(player, skill, techniques, segments, plan, weaponBonus, startTick, castSource,
+                planContext, domainOpening, null);
+    }
+
+    static int fireDualSequence(ServerPlayer player, Skill skill, List<Technique> techniques, List<ChainSegment> segments,
+                                  SkillChainPlan.ModifierPlan plan, float weaponBonus, int startTick, CastSource castSource,
+                                  CastPlanContext planContext, DomainOpening domainOpening, ManaPaymentReceipt receipt) {
         List<ChainSegment> released = releasedSegments(segments, plan.dualRuleSegment, techniques, planContext);
         MulticastExpansion sequenceExpansion = expansionAtRule(segments, plan.dualRuleSegment, techniques);
         int lastTick = startTick;
         int attackOrdinal = 0;
+        DualSequenceStop sequenceStop = new DualSequenceStop();
         ReleaseBatch batch = ReleaseBatch.current();
         ItemStack weapon = player.getMainHandItem();
-        boolean dualEnchantImprinted = false;
-        Integer dualRoseShare = null;
+        Integer[] roseHolder = new Integer[] {null};
+        boolean[] vineArmed = {false};
         int releasedOrdinal = 0;
         for (ChainSegment member : released) {
             ReleaseInput chainInput = memberChainInput(skill, techniques, member.actionIndex(), plan.dualInput(releasedOrdinal), planContext);
             releasedOrdinal++;
             Technique memberTechnique = techniques.get(member.actionIndex());
+            final Vec3 scheduledLanding = spaceLanding(player, skill, techniques, member.actionIndex());
             ReleaseDefinition memberDefinition = ReleaseRegistry.get(memberTechnique.getId());
+            Integer memberShare = dualMemberShare(techniques, segments, member, planContext);
+            if (sequenceStop.stopped(attackOrdinal)) {
+                sequenceStop.refundOnce(player, receipt, attackOrdinal, memberShare);
+                attackOrdinal++;
+                continue;
+            }
             if (memberTechnique.getBaseDamage() <= 0f && memberDefinition != null && memberDefinition.domain() != null) {
                 int sequenceTick = startTick + sequenceGap(sequenceExpansion, attackOrdinal);
                 int memberCopies = memberCopyCount(segments, techniques, member, planContext);
@@ -564,20 +656,35 @@ final class SkillChainPlan {
                         DomainWave.release(domainHeld);
                     }
                     if (!domainPlaced) {
+                        sequenceStop.refundOnce(player, receipt, attackOrdinal, memberShare);
+                        sequenceStop.stop(attackOrdinal);
                         if (attackOrdinal == 0) {
-                            return -1;
+                            return settleDualFailure(player, techniques, segments, plan, planContext, receipt,
+                                    sequenceStop, released);
                         }
+                        attackOrdinal++;
                         continue;
                     }
                 }
                 if (!placedNow) {
+                    final int scheduledOrdinal = attackOrdinal;
                     ChainScheduler.schedule(player.getServer(), sequenceTick, () -> {
+                        if (sequenceStop.stopped(scheduledOrdinal)) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
+                            DomainWave.release(domainHeld);
+                            return;
+                        }
                         try {
                             if (!castContinues(player, domainLevel, domainEpoch)) {
+                                sequenceStop.halt(player, receipt, scheduledOrdinal, memberShare, techniques,
+                                        segments, plan, planContext, released);
                                 return;
                             }
-                            DomainWave.open(player, memberTechnique, memberDefinition.domain(), memberCopies,
+                            boolean opened = DomainWave.open(player, memberTechnique, memberDefinition.domain(), memberCopies,
                                     domainSnapshot, chainInput, boundPlan, boundClaim, domainHeld, domainContext);
+                            if (!opened) {
+                                sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
+                            }
                         } finally {
                             DomainWave.release(domainHeld);
                         }
@@ -596,18 +703,32 @@ final class SkillChainPlan {
                 int barrierEpoch = ChargeGate.epoch(player.getUUID());
                 if (placedNow && !com.bslx.XueXiMod.shu.technique.release.barrier.BarrierService.tryPlace(
                         player, memberDefinition.barrier(), memberCopies, barrierSnapshot, chainInput)) {
+                    sequenceStop.refundOnce(player, receipt, attackOrdinal, memberShare);
+                    sequenceStop.stop(attackOrdinal);
                     if (attackOrdinal == 0) {
-                        return -1;
+                        return settleDualFailure(player, techniques, segments, plan, planContext, receipt,
+                                sequenceStop, released);
                     }
+                    attackOrdinal++;
                     continue;
                 }
                 if (!placedNow) {
+                    final int scheduledOrdinal = attackOrdinal;
                     ChainScheduler.schedule(player.getServer(), sequenceTick, () -> {
-                        if (!castContinues(player, barrierLevel, barrierEpoch)) {
+                        if (sequenceStop.stopped(scheduledOrdinal)) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
                             return;
                         }
-                        com.bslx.XueXiMod.shu.technique.release.barrier.BarrierService.tryPlace(
+                        if (!castContinues(player, barrierLevel, barrierEpoch)) {
+                            sequenceStop.halt(player, receipt, scheduledOrdinal, memberShare, techniques,
+                                    segments, plan, planContext, released);
+                            return;
+                        }
+                        boolean placed = com.bslx.XueXiMod.shu.technique.release.barrier.BarrierService.tryPlace(
                                 player, memberDefinition.barrier(), memberCopies, barrierSnapshot, chainInput);
+                        if (!placed) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
+                        }
                     });
                 }
                 lastTick = sequenceTick;
@@ -617,21 +738,44 @@ final class SkillChainPlan {
             if (memberTechnique.getBaseDamage() <= 0f && memberDefinition != null && memberDefinition.guard() != null) {
                 int sequenceTick = startTick + sequenceGap(sequenceExpansion, attackOrdinal);
                 long waveKey = ((long) startTick << 8) + member.actionIndex() + attackOrdinal * 32L;
-                if (!GuardStates.schedule(player, memberDefinition.guard(), sequenceTick, waveKey, chainInput)) {
-                    if (attackOrdinal == 0) {
-                        return -1;
-                    }
-                    continue;
-                }
                 EnchantmentSnapshot guardSnapshot = ContactCast.snapshot(skill, member, player);
                 ServerLevel guardLevel = player.serverLevel();
                 int guardEpoch = ChargeGate.epoch(player.getUUID());
-                if (guardSnapshot != null) {
+                boolean guardNow = sequenceTick <= player.getServer().getTickCount();
+                if (guardNow) {
+                    if (!castContinues(player, guardLevel, guardEpoch)
+                            || !GuardStates.activate(player, memberDefinition.guard(), waveKey, chainInput)) {
+                        sequenceStop.refundOnce(player, receipt, attackOrdinal, memberShare);
+                        sequenceStop.stop(attackOrdinal);
+                        if (attackOrdinal == 0) {
+                            return settleDualFailure(player, techniques, segments, plan, planContext, receipt,
+                                    sequenceStop, released);
+                        }
+                        attackOrdinal++;
+                        continue;
+                    }
+                    if (guardSnapshot != null) {
+                        GuardStates.bindContact(player, guardSnapshot);
+                    }
+                } else {
+                    final int scheduledOrdinal = attackOrdinal;
                     ChainScheduler.schedule(player.getServer(), sequenceTick, () -> {
-                        if (!castContinues(player, guardLevel, guardEpoch)) {
+                        if (sequenceStop.stopped(scheduledOrdinal)) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
                             return;
                         }
-                        GuardStates.bindContact(player, guardSnapshot);
+                        if (!castContinues(player, guardLevel, guardEpoch)) {
+                            sequenceStop.halt(player, receipt, scheduledOrdinal, memberShare, techniques,
+                                    segments, plan, planContext, released);
+                            return;
+                        }
+                        if (!GuardStates.activate(player, memberDefinition.guard(), waveKey, chainInput)) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
+                            return;
+                        }
+                        if (guardSnapshot != null) {
+                            GuardStates.bindContact(player, guardSnapshot);
+                        }
                     });
                 }
                 lastTick = sequenceTick;
@@ -639,32 +783,141 @@ final class SkillChainPlan {
                 continue;
             }
             if (memberTechnique.isEnchantment()) {
-                if (!dualEnchantImprinted) {
-                    int memberCopies = memberCopyCount(segments, techniques, member, planContext);
-                    java.util.ArrayList<Integer> loose = new java.util.ArrayList<>();
-                    for (ChainSegment releasedMember : released) {
-                        if (techniques.get(releasedMember.actionIndex()).isEnchantment()) {
-                            loose.add(releasedMember.actionIndex());
+                int sequenceTick = startTick + sequenceGap(sequenceExpansion, attackOrdinal);
+                ServerLevel enchantLevel = player.serverLevel();
+                int enchantEpoch = ChargeGate.epoch(player.getUUID());
+                boolean enchantNow = sequenceTick <= player.getServer().getTickCount();
+                if (enchantNow) {
+                    if (!castContinues(player, enchantLevel, enchantEpoch)) {
+                        sequenceStop.refundOnce(player, receipt, attackOrdinal, memberShare);
+                        sequenceStop.stop(attackOrdinal);
+                        if (attackOrdinal == 0) {
+                            return settleDualFailure(player, techniques, segments, plan, planContext, receipt,
+                                    sequenceStop, released);
                         }
+                        attackOrdinal++;
+                        continue;
                     }
-                    imprintSelection(player, skill, loose, Math.max(1, memberCopies));
-                    dualEnchantImprinted = true;
-                    if (loose.stream().anyMatch(index -> index >= 0 && index < techniques.size()
-                            && "vine_mark".equals(techniques.get(index).getId()))) {
-                        com.bslx.XueXiMod.player.ManaPaymentReceipt receipt =
-                                com.bslx.XueXiMod.player.MagicPool.lastReceipt(player.getUUID());
-                        if (dualRoseShare == null) {
-                            dualRoseShare = dualSequenceCost(techniques, segments, plan, planContext);
+                    imprintDualEnchant(player, skill, techniques, segments, member, plan, planContext, roseHolder, vineArmed);
+                } else {
+                    final int scheduledOrdinal = attackOrdinal;
+                    ChainScheduler.schedule(player.getServer(), sequenceTick, () -> {
+                        if (sequenceStop.stopped(scheduledOrdinal)) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
+                            return;
                         }
-                        if (receipt != null && dualRoseShare != null && dualRoseShare > 0) {
-                            com.bslx.XueXiMod.status.wood.vine.VineMarkSpectrum.armPending(player,
-                                    receipt == null ? null : receipt.receiptId());
-                            receipt.retainShare(dualRoseShare);
-                            VineMarkRuntime.afterShareCommitted(receipt);
+                        if (!castContinues(player, enchantLevel, enchantEpoch)) {
+                            sequenceStop.halt(player, receipt, scheduledOrdinal, memberShare, techniques,
+                                    segments, plan, planContext, released);
+                            return;
                         }
-                    }
+                        imprintDualEnchant(player, skill, techniques, segments, member, plan, planContext, roseHolder,
+                                vineArmed);
+                    });
                 }
-                lastTick = startTick + sequenceGap(sequenceExpansion, attackOrdinal);
+                lastTick = sequenceTick;
+                attackOrdinal++;
+                continue;
+            }
+            if (memberTechnique.getBaseDamage() <= 0f && memberDefinition != null
+                    && memberDefinition.conditionalEffect() != null) {
+                int sequenceTick = startTick + sequenceGap(sequenceExpansion, attackOrdinal);
+                Integer conditionalShare = SkillSegmentMath.settledSegmentCost(techniques, member);
+                if (conditionalShare == null) {
+                        sequenceStop.refundOnce(player, receipt, attackOrdinal, memberShare);
+                        sequenceStop.stop(attackOrdinal);
+                    if (attackOrdinal == 0) {
+                            return settleDualFailure(player, techniques, segments, plan, planContext, receipt,
+                                    sequenceStop, released);
+                    }
+                    attackOrdinal++;
+                    continue;
+                }
+                EnchantmentSnapshot conditionalSnapshot = ContactCast.snapshot(skill, member, player);
+                UUID conditionalOperation = UUID.nameUUIDFromBytes((player.getUUID() + ":"
+                        + memberTechnique.getId() + ":" + sequenceTick + ":" + attackOrdinal + ":"
+                        + UUID.randomUUID())
+                        .getBytes(StandardCharsets.UTF_8));
+                ServerLevel conditionalLevel = player.serverLevel();
+                int conditionalEpoch = ChargeGate.epoch(player.getUUID());
+                boolean lockEntities = lockThisCast(techniques, member.actionIndex(), planContext);
+                boolean conditionalNow = sequenceTick <= player.getServer().getTickCount();
+                if (conditionalNow) {
+                    if (!castContinues(player, conditionalLevel, conditionalEpoch)) {
+                        sequenceStop.refundOnce(player, receipt, attackOrdinal, conditionalShare);
+                        sequenceStop.stop(attackOrdinal);
+                        if (attackOrdinal == 0) {
+                            return settleDualFailure(player, techniques, segments, plan, planContext, receipt,
+                                    sequenceStop, released);
+                        }
+                        attackOrdinal++;
+                        continue;
+                    }
+                    if (!HeldSwordGate.allows(memberTechnique, player.getMainHandItem())) {
+                        sequenceStop.refundOnce(player, receipt, attackOrdinal, conditionalShare);
+                        attackOrdinal++;
+                        continue;
+                    }
+                    SkillSegmentRunner.bindEntityLock(lockEntities);
+                    ReleaseOutcome outcome;
+                    PeachCastContext.freezeLanding(scheduledLanding);
+                    try {
+                        try (TrainingDamage.Scope trainingCast = TrainingDamage.cast(TrainingDamage.currentCastId())) {
+                            outcome = SkillSegmentRunner.commitConditional(player, memberDefinition,
+                                conditionalOperation, conditionalSnapshot, chainInput, receipt);
+                        }
+                    } finally {
+                        PeachCastContext.thawLanding();
+                        SkillSegmentRunner.releaseEntityLock();
+                    }
+                    if (!outcome.committed()) {
+                        sequenceStop.refundOnce(player, receipt, attackOrdinal, conditionalShare);
+                        if (ConditionalEffects.stopsSequence(memberDefinition)) {
+                            sequenceStop.stop(attackOrdinal);
+                        }
+                        if (attackOrdinal == 0) {
+                            return settleDualFailure(player, techniques, segments, plan, planContext, receipt,
+                                    sequenceStop, released);
+                        }
+                    }
+                } else {
+                    final int scheduledOrdinal = attackOrdinal;
+                    final UUID trainingCastId = TrainingDamage.currentCastId();
+                    ChainScheduler.schedule(player.getServer(), sequenceTick,
+                            SkillSegmentRunner.withTrainingCast(trainingCastId, () -> {
+                        if (sequenceStop.stopped(scheduledOrdinal)) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, conditionalShare);
+                            return;
+                        }
+                        if (!castContinues(player, conditionalLevel, conditionalEpoch)
+                                || !HeldSwordGate.allows(memberTechnique, player.getMainHandItem())) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, conditionalShare);
+                            if (!castContinues(player, conditionalLevel, conditionalEpoch)) {
+                                sequenceStop.halt(player, receipt, scheduledOrdinal, conditionalShare, techniques,
+                                        segments, plan, planContext, released);
+                            }
+                            return;
+                        }
+                        SkillSegmentRunner.bindEntityLock(lockEntities);
+                        ReleaseOutcome outcome;
+                        PeachCastContext.freezeLanding(scheduledLanding);
+                        try {
+                            outcome = SkillSegmentRunner.commitConditional(player, memberDefinition,
+                                conditionalOperation, conditionalSnapshot, chainInput, receipt);
+                        } finally {
+                            PeachCastContext.thawLanding();
+                            SkillSegmentRunner.releaseEntityLock();
+                        }
+                        if (!outcome.committed()) {
+                            sequenceStop.refundOnce(player, receipt, scheduledOrdinal, conditionalShare);
+                            if (ConditionalEffects.stopsSequence(memberDefinition)) {
+                                sequenceStop.halt(player, receipt, scheduledOrdinal, conditionalShare, techniques,
+                                        segments, plan, planContext, released);
+                            }
+                        }
+                    }));
+                }
+                lastTick = sequenceTick;
                 attackOrdinal++;
                 continue;
             }
@@ -682,9 +935,10 @@ final class SkillChainPlan {
                     && (!member.enchantIndexes().isEmpty() || (bonus.resourceLoad != null && !bonus.resourceLoad.empty()));
             boolean mutable = definition != null && definition.trajectoryMutable();
             MemberCastView castView = memberViewFor(skill, techniques, member.actionIndex());
+            boolean dedicatedAim = definition != null && definition.dedicatedInitialAim();
             boolean lockCast = castView != null
                     ? lockThisCast(techniques, member.actionIndex(), planContext)
-                    : (plan.entityLock && mutable) || lockThisCast(techniques, member.actionIndex(), planContext);
+                    : (plan.entityLock && (mutable || dedicatedAim)) || lockThisCast(techniques, member.actionIndex(), planContext);
             boolean dropCast = castView != null
                     ? dropThisCast(techniques, segments, member.actionIndex(), planContext)
                     : (plan.drop && mutable) || dropThisCast(techniques, segments, member.actionIndex(), planContext);
@@ -692,6 +946,9 @@ final class SkillChainPlan {
             lastTick = sequenceTick;
             ReleaseBatch.Tally tally = memberCopies > 1 && batch != null ? batch.openGroupTally() : null;
             VineMarkActions.Action dualSword = VineMarkActions.frozenSword(player, sequenceTick, attackOrdinal);
+            if (dualSword != null && (skill == null || !skill.insertsSwordBranch(memberTechnique))) {
+                dualSword = null;
+            }
             boolean vineSpectrum = dualSword != null && dualSword.spectrumEligible();
             UUID vineActionId = dualSword == null ? null : dualSword.actionId();
             if (vineActionId != null) {
@@ -699,6 +956,7 @@ final class SkillChainPlan {
                 VineMarkRuntime.stampTally(tally, vineActionId, vineSpectrum);
             }
             ServerLevel castLevel = player.serverLevel();
+            int castEpoch = ChargeGate.epoch(player.getUUID());
             for (int copy = 0; copy < memberCopies; copy++) {
                 int copyIndex = copy;
                 int volleyIndex = attackOrdinal;
@@ -708,7 +966,17 @@ final class SkillChainPlan {
                         tally, copyIndex, memberCopies, batch,
                         bonus, volleyIndex, castSource, chainInput, planContext);
                 ChainScheduler.schedule(player.getServer(), sequenceTick, () -> {
-                    if (!player.isAlive() || player.level() != castLevel) {
+                    if (sequenceStop.stopped(volleyIndex)) {
+                        sequenceStop.refundOnce(player, receipt, volleyIndex, memberShare);
+                        return;
+                    }
+                    if (!castContinues(player, castLevel, castEpoch)) {
+                        sequenceStop.halt(player, receipt, volleyIndex, memberShare, techniques, segments, plan,
+                                planContext, released);
+                        return;
+                    }
+                    if (!HeldSwordGate.allows(memberTechnique, player.getMainHandItem())) {
+                        sequenceStop.refundOnce(player, receipt, volleyIndex, memberShare);
                         return;
                     }
                     VineMarkActions.Action previousAction = VineMarkActions.current();
@@ -730,6 +998,144 @@ final class SkillChainPlan {
             attackOrdinal++;
         }
         return lastTick;
+    }
+
+    /** 调用方识别这个返回值：双重队列已经结清自己的份额，外层不再退这一段。 */
+    static final int DUAL_SEQUENCE_SETTLED = Integer.MIN_VALUE;
+
+    /** 首名成员还没排上后续就中断时，把尚未交付的成员和这次修饰一次结清。 */
+    private static int settleDualFailure(ServerPlayer player, List<Technique> techniques, List<ChainSegment> segments,
+                                         ModifierPlan plan, CastPlanContext planContext, ManaPaymentReceipt receipt,
+                                         DualSequenceStop sequenceStop, List<ChainSegment> released) {
+        sequenceStop.settleUnstarted(player, receipt, techniques, segments, plan, planContext, released);
+        return DUAL_SEQUENCE_SETTLED;
+    }
+
+    /** 动作回调还没进入双重队列就中断时，退回这一段尚未排上的份额。没有双重规则时不做事。 */
+    static void refundDualQuote(ServerPlayer player, List<Technique> techniques, List<ChainSegment> segments,
+                                ModifierPlan plan, CastPlanContext planContext, ManaPaymentReceipt receipt) {
+        if (player == null || plan == null || plan.dualRuleSegment < 0) {
+            return;
+        }
+        Integer modifiers = consumedModifierQuotes(techniques, segments,
+                modifierSpanStart(segments, techniques, plan), plan.resume);
+        if (modifiers != null && modifiers > 0) {
+            refundConditionalShare(player, receipt, modifiers);
+        }
+        for (ChainSegment member : releasedSegments(segments, plan.dualRuleSegment, techniques, planContext)) {
+            Integer share = dualMemberShare(techniques, segments, member, planContext);
+            if (share != null && share > 0) {
+                refundConditionalShare(player, receipt, share);
+            }
+        }
+    }
+
+    private static int modifierSpanStart(List<ChainSegment> segments, List<Technique> techniques, ModifierPlan plan) {
+        int cursor = Math.max(0, plan.dualRuleSegment);
+        while (cursor > 0 && segments != null && cursor - 1 < segments.size()) {
+            Technique previous = techniques.get(segments.get(cursor - 1).actionIndex());
+            if (previous != null && SkillSegmentMath.isRemovedRule(previous.getId())) {
+                cursor--;
+                continue;
+            }
+            if (previous == null || !SkillSegmentMath.isChainModifier(previous)) {
+                break;
+            }
+            cursor--;
+        }
+        return cursor;
+    }
+
+    /** 到达本成员时刻才印记这一名，不把后面的附魔提前印上。 */
+    private static void imprintDualEnchant(ServerPlayer player, Skill skill, List<Technique> techniques,
+                                           List<ChainSegment> segments, ChainSegment member, ModifierPlan plan,
+                                           CastPlanContext planContext, Integer[] roseHolder, boolean[] vineArmed) {
+        int memberCopies = memberCopyCount(segments, techniques, member, planContext);
+        imprintSelection(player, skill, List.of(member.actionIndex()), Math.max(1, memberCopies));
+        int techniqueIndex = member.actionIndex();
+        if (vineArmed[0] || techniqueIndex < 0 || techniqueIndex >= techniques.size()
+                || !"vine_mark".equals(techniques.get(techniqueIndex).getId())) {
+            return;
+        }
+        vineArmed[0] = true;
+        com.bslx.XueXiMod.player.ManaPaymentReceipt roseReceipt =
+                com.bslx.XueXiMod.player.MagicPool.lastReceipt(player.getUUID());
+        if (roseHolder[0] == null) {
+            roseHolder[0] = dualSequenceCost(techniques, segments, plan, planContext);
+        }
+        if (roseReceipt != null && roseHolder[0] != null && roseHolder[0] > 0) {
+            com.bslx.XueXiMod.status.wood.vine.VineMarkSpectrum.armPending(player, roseReceipt.receiptId());
+            roseReceipt.retainShare(roseHolder[0]);
+            VineMarkRuntime.afterShareCommitted(roseReceipt);
+        }
+    }
+
+    /** 正伤害攻击，以及声明了条件效果的零伤攻击宿主，都结束这次修饰扫描。 */
+    static boolean planAttackBoundary(Technique technique) {
+        if (technique == null || technique.isEnchantment()) {
+            return false;
+        }
+        if (technique.getBaseDamage() > 0f) {
+            return true;
+        }
+        ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
+        return definition != null && definition.role() == ChainRole.ATTACK && definition.conditionalEffect() != null;
+    }
+
+    /** 同一双重序列的后续停发状态。成员拒绝后，尚未提交的后段直接取消。 */
+    private static final class DualSequenceStop {
+        private DualSequenceStop() {
+        }
+
+        private int rejectedOrdinal = Integer.MAX_VALUE;
+        private final java.util.Set<Integer> refunded = new java.util.HashSet<>();
+        private boolean modifiersRefunded;
+
+        private void stop(int ordinal) {
+            rejectedOrdinal = Math.min(rejectedOrdinal, ordinal);
+        }
+
+        private boolean stopped(int ordinal) {
+            return ordinal > rejectedOrdinal;
+        }
+
+        private void refundOnce(ServerPlayer player, ManaPaymentReceipt source, int ordinal, Integer share) {
+            if (share == null || share <= 0 || !refunded.add(ordinal)) {
+                return;
+            }
+            refundConditionalShare(player, source, share);
+        }
+
+        /** 停发这一名；若还是队列第一名，一并结清尚未交付的成员和修饰份额。 */
+        private void halt(ServerPlayer player, ManaPaymentReceipt source, int ordinal, Integer share,
+                          List<Technique> techniques, List<ChainSegment> segments, ModifierPlan plan,
+                          CastPlanContext planContext, List<ChainSegment> released) {
+            refundOnce(player, source, ordinal, share);
+            stop(ordinal);
+            if (ordinal == 0) {
+                settleUnstarted(player, source, techniques, segments, plan, planContext, released);
+            }
+        }
+
+        private void settleUnstarted(ServerPlayer player, ManaPaymentReceipt source, List<Technique> techniques,
+                                     List<ChainSegment> segments, ModifierPlan plan, CastPlanContext planContext,
+                                     List<ChainSegment> released) {
+            if (released != null) {
+                for (int index = 0; index < released.size(); index++) {
+                    Integer share = dualMemberShare(techniques, segments, released.get(index), planContext);
+                    refundOnce(player, source, index, share);
+                }
+            }
+            if (modifiersRefunded || plan == null) {
+                return;
+            }
+            modifiersRefunded = true;
+            Integer modifiers = consumedModifierQuotes(techniques, segments,
+                    modifierSpanStart(segments, techniques, plan), plan.resume);
+            if (modifiers != null && modifiers > 0) {
+                refundConditionalShare(player, source, modifiers);
+            }
+        }
     }
 
     /** 估算双重队列的费用，不读取计划缓存。 */
@@ -771,7 +1177,7 @@ final class SkillChainPlan {
     }
 
     /** 条件效果声明合并份数时只按一份计价，否则保留传入份数。 */
-    private static int pricedCopies(Technique technique, int copies) {
+    static int pricedCopies(Technique technique, int copies) {
         if (technique != null && technique.getBaseDamage() <= 0f
                 && ConditionalEffects.copiesCoalesce(ReleaseRegistry.get(technique.getId()))) {
             return 1;
@@ -812,7 +1218,7 @@ final class SkillChainPlan {
         for (int earlier = segmentIndex - 1; earlier >= 0; earlier--) {
             Technique earlierTechnique = techniques.get(segments.get(earlier).actionIndex());
             if (SkillSegmentMath.isOperationHost(earlierTechnique)
-                    || earlierTechnique.getBaseDamage() > 0 && !earlierTechnique.isEnchantment()) {
+                    || planAttackBoundary(earlierTechnique)) {
                 break;
             }
             if (SkillSegmentMath.roleOf(earlierTechnique) == ChainRole.RULE_TRIPLE) {
@@ -907,14 +1313,12 @@ final class SkillChainPlan {
 
     /** 目标成员自己要同时满足这些条件。聚能源的类型和属性不能顶上。 */
     static boolean consumesElementMagic(Skill skill, List<Technique> techniques, int actionIndex) {
-        if (skill == null || skill.getType() != SkillType.MAGIC) {
-            return false;
-        }
-        if (techniques == null || actionIndex < 0 || actionIndex >= techniques.size()) {
+        if (skill == null || techniques == null || actionIndex < 0 || actionIndex >= techniques.size()) {
             return false;
         }
         Technique member = techniques.get(actionIndex);
-        if (member == null || member.getType() != TechniqueType.MAGIC || member.isEnchantment()) {
+        if (member == null || !skill.gathersMagic(member) || member.getType() != TechniqueType.MAGIC
+                || member.isEnchantment()) {
             return false;
         }
         ShuAttribute attribute = member.getAttribute();
@@ -959,7 +1363,7 @@ final class SkillChainPlan {
             Technique closing = null;
             for (ChainSegment member : releasedSegments(segments, plan.dualRuleSegment, techniques, planContext)) {
                 Technique memberTechnique = techniques.get(member.actionIndex());
-                if (memberTechnique.getBaseDamage() > 0f && !memberTechnique.isEnchantment()) {
+                if (planAttackBoundary(memberTechnique)) {
                     closing = memberTechnique;
                 }
             }
@@ -975,7 +1379,8 @@ final class SkillChainPlan {
     static void imprintEnchant(ServerPlayer player, Skill skill, List<Technique> techniques, int layers) {
         java.util.ArrayList<Integer> indexes = new java.util.ArrayList<>();
         for (int techniqueIndex = 0; techniqueIndex < techniques.size(); techniqueIndex++) {
-            if (techniques.get(techniqueIndex).isEnchantment()) {
+            Technique listed = techniques.get(techniqueIndex);
+            if (listed != null && listed.isEnchantment() && !"peach_zhuozhuo".equals(listed.getId())) {
                 indexes.add(techniqueIndex);
             }
         }
@@ -1009,6 +1414,16 @@ final class SkillChainPlan {
         return player.isAlive() && player.level() == castLevel && ChargeGate.same(player.getUUID(), castEpoch);
     }
 
+    /** 双重队列里条件段预检失败时，退回这一段已经预扣的费用。 */
+    private static void refundConditionalShare(ServerPlayer player, ManaPaymentReceipt receipt, int share) {
+        if (player == null || share <= 0) {
+            return;
+        }
+        if (receipt != null) {
+            receipt.refundShare(player, share);
+        }
+    }
+
     /** 从复制规则向后找第一段正伤害攻击。先遇到其他规则时停止并返回失败。 */
     static int findTripleAttack(List<ChainSegment> segments, int ruleIndex, List<Technique> techniques) {
         for (int segmentIndex = ruleIndex + 1; segmentIndex < segments.size(); segmentIndex++) {
@@ -1018,7 +1433,7 @@ final class SkillChainPlan {
                 DebugLog.log("rule_triple_cast 先遇到其它规则术式，停止");
                 return -1;
             }
-            if (action.getBaseDamage() > 0 && !action.isEnchantment()) {
+            if (planAttackBoundary(action)) {
                 return segmentIndex;
             }
         }
@@ -1048,6 +1463,10 @@ final class SkillChainPlan {
         }
         ReleaseDefinition definition = ReleaseRegistry.get(techniques.get(actionIndex).getId());
         if (definition == null || !definition.acceptsInitialAim()) {
+            return false;
+        }
+        if (definition.conditionalEffect() != null && definition.role() == ChainRole.ATTACK
+                && !definition.acceptsTargetOverride() && !definition.dedicatedInitialAim()) {
             return false;
         }
         for (int earlierIndex = actionIndex - 1; earlierIndex >= 0; earlierIndex--) {
@@ -1453,4 +1872,25 @@ final class SkillChainPlan {
         }
         return null;
     }
+
+    /** 只有这一段前方确实有空间索敌时，才冻结批次解析出的落点。 */
+    static Vec3 spaceLanding(ServerPlayer player, Skill skill, List<Technique> techniques, int actionIndex) {
+        if (player == null || !spaceSeekApplies(skill, techniques, actionIndex)) {
+            return null;
+        }
+        ReleaseBatch batch = ReleaseBatch.current();
+        if (batch == null || !batch.seeksSpace()) {
+            return null;
+        }
+        return batch.resolveAnchor(player);
+    }
+
+    private static boolean spaceSeekApplies(Skill skill, List<Technique> techniques, int actionIndex) {
+        MemberCastView memberView = memberViewFor(skill, techniques, actionIndex);
+        if (memberView != null) {
+            return memberView.spaceLock;
+        }
+        return SkillSegmentRunner.scanRoles(techniques, actionIndex).spaceLock;
+    }
 }
+

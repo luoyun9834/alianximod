@@ -21,6 +21,15 @@ public final class SpaceCutArmDraw {
     private SpaceCutArmDraw() {
     }
 
+    private static boolean curveOwnsForearm(SpaceCutFrame frame) {
+        net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+        if (frame == null || minecraft == null || minecraft.level == null) {
+            return false;
+        }
+        return com.bslx.XueXiMod.client.playeranim.PlayerAnimClient.consumesForearm(
+                minecraft.level.getPlayerByUUID(frame.ownerId()));
+    }
+
     public static void append(
             Object rendered,
             PoseStack poseStack,
@@ -32,7 +41,11 @@ public final class SpaceCutArmDraw {
             float blueAmount,
             float alphaAmount) {
         SpaceCutFrame frame = SpaceCutScope.current();
-        if (frame == null || rendered == null || rendered != frame.renderedModel() || poseStack == null || consumer == null) {
+        if (frame == null || DaojuePose.current(frame)
+                || com.bslx.XueXiMod.client.playeranim.TideSeverAnimClient.yields(frame)
+                || curveOwnsForearm(frame)
+                || rendered == null
+                || rendered != frame.renderedModel() || poseStack == null || consumer == null) {
             return;
         }
         int redByte = colorByte(redAmount);
@@ -47,12 +60,32 @@ public final class SpaceCutArmDraw {
         if (!(model instanceof HumanoidModel<?> humanoid) || model.getClass() != HumanoidModel.class) {
             return false;
         }
-        if (SpaceCutScope.current() == null) {
+        SpaceCutFrame frame = SpaceCutScope.current();
+        if (frame == null || DaojuePose.current(frame)
+                || com.bslx.XueXiMod.client.playeranim.TideSeverAnimClient.yields(frame)) {
+            return false;
+        }
+        if (curveOwnsForearm(frame)) {
             return false;
         }
         boolean rightShown = humanoid.rightArm != null && humanoid.rightArm.visible;
         boolean leftShown = humanoid.leftArm != null && humanoid.leftArm.visible;
         return rightShown || leftShown;
+    }
+
+    public static void drawCloneArms(
+            PoseStack poseStack, VertexConsumer consumer, SpaceCutFrame frame,
+            int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
+        int redByte = colorByte(red);
+        int greenByte = colorByte(green);
+        int blueByte = colorByte(blue);
+        int alphaByte = colorByte(alpha);
+        drawSegments(poseStack, consumer, frame.armRight(), frame.forearmRight(), false,
+                40.0F, 16.0F, 4.0F, 4.0F, 0.0F, false, 64.0F, 64.0F,
+                redByte, greenByte, blueByte, alphaByte, packedLight, packedOverlay);
+        drawSegments(poseStack, consumer, frame.armLeft(), frame.forearmLeft(), false,
+                40.0F, 16.0F, 4.0F, 4.0F, 0.0F, true, 64.0F, 64.0F,
+                redByte, greenByte, blueByte, alphaByte, packedLight, packedOverlay);
     }
 
     public static void armorLimbs(

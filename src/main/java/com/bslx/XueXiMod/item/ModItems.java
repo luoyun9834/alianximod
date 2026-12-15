@@ -53,6 +53,8 @@ public class ModItems {
                     "fire_orb", "fire_spark", "fire_seed_sow", "fire_kindle"));
     public static final RegistryObject<Item> DAOZHANG_SPAWN_EGG = ITEMS.register("daozhang_spawn_egg",
             () -> new ForgeSpawnEggItem(DaozhangTypes.DAOZHANG, 0x6E6250, 0xE8D7AE, new Item.Properties()));
+    public static final RegistryObject<Item> TRAINING_DUMMY = ITEMS.register("training_dummy",
+            () -> new com.bslx.XueXiMod.training.TrainingDummyItem(new Item.Properties().stacksTo(16)));
 
     public static void register(IEventBus eventBus) {
         ITEMS.register(eventBus);

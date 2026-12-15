@@ -88,7 +88,7 @@ public final class CooperativeContent {
                 0f,
                 RULE_COOLDOWN_TICKS,
                 1,
-                "让下一段已适配攻击可由普通分身一起打出。本身不造成伤害，也不播放斩击。",
+                "普通分身归位合击。潜行空手右键分身可指定它原地同步出招，站立空手右键同一具分身解除。协同本身不造成伤害。",
                 0,
                 ShuAttribute.NONE,
                 1.0F,

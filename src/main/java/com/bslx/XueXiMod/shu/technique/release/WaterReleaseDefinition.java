@@ -37,6 +37,7 @@ public final class WaterReleaseDefinition implements ReleaseDefinition {
     private boolean purify;
     private boolean blocksMovement;
     private float pressurePulse;
+    private float releaseMomentumRefund;
     private float knockbackStrength;
     private float liftStrength;
     private float unloadRatio;
@@ -159,6 +160,15 @@ public final class WaterReleaseDefinition implements ReleaseDefinition {
     public WaterReleaseDefinition pressureWetness(int minimum) {
         if (minimum >= 0 && minimum <= 100) {
             this.pressureMinimum = minimum;
+            ChainStructureEpoch.changed();
+        }
+        return this;
+    }
+
+    /** 本次释放第一次正伤只回一次的水势。非正数或非有限数留下原值。 */
+    public WaterReleaseDefinition releaseMomentumRefund(float amount) {
+        if (Float.isFinite(amount) && amount > 0f) {
+            this.releaseMomentumRefund = amount;
             ChainStructureEpoch.changed();
         }
         return this;
@@ -447,6 +457,19 @@ public final class WaterReleaseDefinition implements ReleaseDefinition {
     @Override
     public int pressureWetnessMinimum() {
         return pressureMinimum;
+    }
+
+    @Override
+    public float releaseMomentumRefund() {
+        if (!(this.releaseMomentumRefund > 0f)) {
+            return 0f;
+        }
+        float configured = SpecialBalance.decimal(releaseId, BalanceKeys.RELEASE_MOMENTUM_REFUND,
+                this.releaseMomentumRefund);
+        if (!Float.isFinite(configured) || configured <= 0f) {
+            return 0f;
+        }
+        return configured;
     }
 
     @Override

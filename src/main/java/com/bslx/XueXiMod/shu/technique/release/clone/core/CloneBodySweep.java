@@ -75,16 +75,26 @@ final class CloneBodySweep {
         if (!finite(originFeet) || !finite(targetFeet)) {
             return CancelReason.UNSAFE_STANCE;
         }
+        if (originFeet.equals(targetFeet)) {
+            return endpointProblem(level, actor, targetFeet);
+        }
         int sampleCount = CooperativeStructureLimits.SWEEP_SAMPLE_CAP;
+        Vec3 previousFeet = originFeet;
         for (int sampleIndex = 1; sampleIndex <= sampleCount; sampleIndex++) {
             double fraction = sampleIndex / (double) sampleCount;
-            Vec3 sampleFeet = originFeet.lerp(targetFeet, fraction);
-            CancelReason sampleProblem = placeProblem(level, actor, sampleFeet, true);
+            Vec3 sampleFeet = sampleIndex == sampleCount ? targetFeet : originFeet.lerp(targetFeet, fraction);
+            // 每段都检查连续扫掠盒，避免一整个对角大盒把路径旁的主人也判成障碍。
+            CancelReason sampleProblem = volumeProblem(level, actor, previousFeet, sampleFeet);
             if (sampleProblem != null) {
                 return sampleProblem;
             }
+            CancelReason support = supportProblem(level, sampleFeet);
+            if (support != null) {
+                return support;
+            }
+            previousFeet = sampleFeet;
         }
-        return volumeProblem(level, actor, originFeet, targetFeet);
+        return null;
     }
 
     @Nullable

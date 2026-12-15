@@ -180,11 +180,10 @@ public final class StillSheetChecks {
 
         String meshSource = Files.readString(projectRoot.resolve(
                 "src/main/java/com/bslx/XueXiMod/client/StillSheetMesh.java"), StandardCharsets.UTF_8);
-        yes(meshSource.contains("NO_CULL"), "sheet is double sided without a second face");
-        yes(meshSource.contains("COLOR_WRITE"), "sheet writes color only");
-        yes(meshSource.contains("LEQUAL_DEPTH_TEST"), "scene depth test stays on");
-        yes(meshSource.contains("TRANSLUCENT_TRANSPARENCY"), "sheet uses translucent blending");
-        yes(meshSource.contains("new TextureStateShard(texture, false, false)"), "texture is nearest and has no mipmap");
+        yes(playbackSource.contains("StillSheetMesh.of(sheetTexture)"), "playback uses the sheet material");
+        yes(meshSource.contains("dimension_willow_v8.png") && meshSource.contains("RenderType.entityCutoutNoCull(texture)"),
+                "binary v8 sheet uses the double-sided world cutout");
+        yes(meshSource.contains("WorldFxMaterial.lit(texture)"), "soft sheets retain alpha composition");
 
         String layoutSource = Files.readString(projectRoot.resolve(
                 "src/main/java/com/bslx/XueXiMod/shu/technique/release/entity/StillSheetLayout.java"), StandardCharsets.UTF_8);
@@ -199,6 +198,10 @@ public final class StillSheetChecks {
         yes(Files.isRegularFile(gamePng), "game v8 png exists");
         byte[] archiveBytes = Files.readAllBytes(archivePng);
         byte[] gameBytes = Files.readAllBytes(gamePng);
+        java.awt.image.BufferedImage strip = javax.imageio.ImageIO.read(gamePng.toFile());
+        int[] pixels = strip.getRGB(0, 0, strip.getWidth(), strip.getHeight(), null, 0, strip.getWidth());
+        yes(java.util.Arrays.stream(pixels).allMatch(pixel -> (pixel >>> 24) == 0 || (pixel >>> 24) == 255),
+                "all frames remain suitable for depth-writing cutout");
         yes(archiveBytes.length == gameBytes.length, "copied png keeps the archive length");
         yes(sha256(archiveBytes).equals(sha256(gameBytes)), "copied png hash matches the archive");
         yes(archiveBytes.length >= 26 && archiveBytes[0] == (byte) 0x89, "png signature");

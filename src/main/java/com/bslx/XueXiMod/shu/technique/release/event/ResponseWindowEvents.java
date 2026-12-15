@@ -28,7 +28,7 @@ public final class ResponseWindowEvents {
     @SubscribeEvent
     public static void onDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            ResponseWindowService.close(player.getUUID());
+            ResponseWindowService.closeForPlayer(player.getUUID());
         }
     }
 
@@ -36,7 +36,7 @@ public final class ResponseWindowEvents {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            ResponseWindowService.close(player.getUUID());
+            ResponseWindowService.closeForPlayer(player.getUUID());
         }
     }
 
@@ -44,7 +44,7 @@ public final class ResponseWindowEvents {
     @SubscribeEvent
     public static void onDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            ResponseWindowService.close(player.getUUID());
+            ResponseWindowService.closeForPlayer(player.getUUID());
         }
     }
 

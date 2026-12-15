@@ -1,5 +1,7 @@
 package com.bslx.XueXiMod.shu.balance;
 
+import com.bslx.XueXiMod.status.wood.peach.PeachCastBalance;
+
 /**
  * 已声明的键才读取快照。没有伤害键时保留调用方原来的金额，避免给剑来一类术式补出倍率。
  */
@@ -12,10 +14,17 @@ public final class BalanceDisplay {
      * 其余术式才把同一笔结构底伤送进已声明的伤害倍率。
      */
     public static float shownStructuralDamage(String techniqueId, float structuralAmount) {
-        if ("sword_come".equals(techniqueId) || "sword_return_all".equals(techniqueId)) {
+        if ("sword_come".equals(techniqueId) || "sword_return_all".equals(techniqueId)
+                || "parasite_seed".equals(techniqueId)) {
             return structuralAmount;
         }
-        return damage(techniqueId, structuralAmount);
+        return panelDamage(techniqueId, structuralAmount);
+    }
+
+    /** 条件宿主的结构伤害为 0。折芳面板显示独立木伤，链上金额仍由原入口计算。 */
+    public static float panelDamage(String techniqueId, float structuralAmount) {
+        return damage(techniqueId, PeachCastBalance.SNAP.equals(techniqueId)
+                ? PeachCastBalance.DEFAULT_SNAP_DAMAGE : structuralAmount);
     }
 
     public static float damage(String techniqueId, float rawAmount) {

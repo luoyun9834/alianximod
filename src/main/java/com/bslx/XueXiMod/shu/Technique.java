@@ -123,6 +123,9 @@ public class Technique {
                 return explicitPrice;
             }
             EnchantmentDefinition definition = EnchantmentRegistry.get(techniqueId);
+            if (definition != null && definition.explicitManaCost() >= 0) {
+                return definition.explicitManaCost();
+            }
             if (definition == null) return 1;
             ElementReaction reaction = ElementReaction.of(ShuAttribute.NONE, ShuAttribute.NONE);
             return Math.max(1, definition.magicDamage(reaction));

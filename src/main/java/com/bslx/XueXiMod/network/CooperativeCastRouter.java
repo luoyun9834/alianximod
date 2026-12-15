@@ -50,7 +50,7 @@ public final class CooperativeCastRouter {
         if (build == null) {
             return null;
         }
-        return openBuild(player, skill, weapon, skillSlot, build, true, null);
+        return openBuild(player, skill, weapon, skillSlot, build, true, null, true);
     }
 
     public static boolean launchPrepaid(ServerPlayer player, Skill skill, ItemStack weapon, Vec3 direction, Vec3 origin,
@@ -71,7 +71,7 @@ public final class CooperativeCastRouter {
             if (quoted > fundedBudget.openShare) {
                 return false;
             }
-            CastTiming timing = openBuild(player, skill, weapon, 0, build, false, fundedBudget.receipt);
+            CastTiming timing = openBuild(player, skill, weapon, 0, build, false, fundedBudget.receipt, false);
             if (timing != null && timing.accepted()) {
                 fundedBudget.detach(quoted);
                 return true;
@@ -114,7 +114,8 @@ public final class CooperativeCastRouter {
 
     private static CastTiming openBuild(ServerPlayer player, Skill skill, ItemStack weapon, int skillSlot,
                                         CooperativeCastBuild build, boolean armDash,
-                                        @Nullable ManaPaymentReceipt fundedReceipt) {
+                                        @Nullable ManaPaymentReceipt fundedReceipt,
+                                        boolean manualPlayerRelease) {
         if (build.refusalKey() != null) {
             player.displayClientMessage(Component.translatable(build.refusalKey()), true);
             return CastTiming.rejected();
@@ -122,9 +123,8 @@ public final class CooperativeCastRouter {
         if (build.insufficientMana()) {
             return CastTiming.insufficient();
         }
-        FamilyExecutionService.Opened opened = fundedReceipt == null
-                ? CooperativeRuntime.service().open(player, weapon, skillSlot, build)
-                : CooperativeRuntime.service().open(player, weapon, skillSlot, build, fundedReceipt);
+        FamilyExecutionService.Opened opened = CooperativeRuntime.service().open(
+                player, weapon, skillSlot, build, fundedReceipt, manualPlayerRelease);
         if (opened.insufficient()) {
             return CastTiming.insufficient();
         }

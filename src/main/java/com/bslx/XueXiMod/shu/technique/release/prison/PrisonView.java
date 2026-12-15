@@ -21,5 +21,6 @@ public record PrisonView(
         AABB bounds,
         int lockedTier,
         long birthTick,
-        long endTick) {
+        long endTick,
+        UUID rootCastId) {
 }

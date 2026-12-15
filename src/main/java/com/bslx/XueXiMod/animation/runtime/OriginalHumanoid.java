@@ -64,10 +64,44 @@ public final class OriginalHumanoid {
         registerSwing(LEFT_ID, "原创水刃左斜兜底，不是上游动作", 0.42F);
         registerSwing(RIGHT_ID, "原创水刃右斜兜底，不是上游动作", 0.42F);
         registerSwing(HORIZONTAL_ID, "原创水刃水平兜底，不是上游动作", 0.48F);
-        registerSpaceCut();
+        registerSpaceCutFallback();
         registerCooperativeHold(CooperativeActionIds.OBLIQUE_SLASH, 0.4F, "斜斩 0.4 秒，曲线在客户端确认资源里");
         registerCooperativeHold(CooperativeActionIds.SPIN, 0.6F, "回旋 0.6 秒，曲线在客户端确认资源里");
         registerExample();
+    }
+
+    private static void registerSpaceCutFallback() {
+        float duration = 0.5F;
+        AnimationClip clip = new AnimationClip();
+        clip.addJointTransform("Root", hold(duration));
+        clip.addJointTransform("Body", hold(duration));
+        clip.addJointTransform("Head", hold(duration));
+        clip.addJointTransform("ArmRight", hold(duration));
+        clip.addJointTransform("ArmLeft", hold(duration));
+        clip.setClipTime(duration);
+        ActionDefinition definition = new ActionDefinition(
+                SPACE_CUT_ID,
+                ARMATURE_NAME,
+                duration,
+                false,
+                0.06F,
+                Set.of("Body", "Head", "ArmRight", "ArmLeft"),
+                Set.of(ActionDefinition.Channel.ROTATION),
+                List.of(new ActionDefinition.TimeNotice(0.15F, "draw-release")),
+                "空间切割 0.5 秒单次，索引缺失时保留五骨单位姿态和 v6 轨道");
+        ActionRegistry.registerPlayable(definition, clip, new ActionStatus(
+                SPACE_CUT_ID,
+                ActionStatus.Availability.ORIGINAL,
+                "空间切割索引未覆盖时的单位姿态时钟。确认曲线由内置 v6 绑定提供。",
+                ARMATURE_NAME,
+                "",
+                "",
+                "skeletal",
+                "",
+                duration,
+                "clock",
+                "xueximod:actions/space_cut_grip_fast_v6.json",
+                true));
     }
 
     private static void registerCooperativeHold(ResourceLocation actionId, float duration, String reason) {
@@ -92,40 +126,6 @@ public final class OriginalHumanoid {
                 actionId,
                 ActionStatus.Availability.ORIGINAL,
                 reason + " 旧播放器拒绝启动，实际姿态走 ActorActionPublisher。",
-                ARMATURE_NAME,
-                "",
-                "",
-                "authored",
-                "",
-                duration,
-                "authored",
-                "",
-                true));
-    }
-
-    private static void registerSpaceCut() {
-        float duration = 0.5F;
-        AnimationClip clip = new AnimationClip();
-        clip.addJointTransform("Root", hold(duration));
-        clip.addJointTransform("Body", hold(duration));
-        clip.addJointTransform("Head", hold(duration));
-        clip.addJointTransform("ArmRight", hold(duration));
-        clip.addJointTransform("ArmLeft", hold(duration));
-        clip.setClipTime(duration);
-        ActionDefinition definition = new ActionDefinition(
-                SPACE_CUT_ID,
-                ARMATURE_NAME,
-                duration,
-                false,
-                0.06F,
-                Set.of("Body", "Head", "ArmRight", "ArmLeft"),
-                Set.of(ActionDefinition.Channel.ROTATION),
-                List.of(new ActionDefinition.TimeNotice(0.15F, "draw-release")),
-                "左腰右拔 0.5 秒，只驱动姿态时钟");
-        ActionRegistry.registerPlayable(definition, clip, new ActionStatus(
-                SPACE_CUT_ID,
-                ActionStatus.Availability.ORIGINAL,
-                "左腰右拔 v6，0.5 秒一次。双节臂和刀挂点在客户端按确认帧绘制，不推迟伤害。",
                 ARMATURE_NAME,
                 "",
                 "",

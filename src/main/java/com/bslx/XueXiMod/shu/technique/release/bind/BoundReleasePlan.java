@@ -21,6 +21,7 @@ public final class BoundReleasePlan {
     private final int nextOriginalIndex;
     private final List<Integer> consumedOriginalIndexes;
     private final List<Integer> chargedOriginalIndexes;
+    private boolean segmentRouting;
 
     private BoundReleasePlan(int originalDomainIndex, int originalBindIndex, List<BoundMember> members,
                              List<Technique> frozenTechniques, List<ShuAttribute> frozenEmbryos,
@@ -39,6 +40,7 @@ public final class BoundReleasePlan {
         this.nextOriginalIndex = nextOriginalIndex;
         this.consumedOriginalIndexes = consumedOriginalIndexes;
         this.chargedOriginalIndexes = chargedOriginalIndexes;
+        this.segmentRouting = false;
     }
 
     /** 旧工厂没有展开游标和计费名单。 */
@@ -97,7 +99,12 @@ public final class BoundReleasePlan {
 
     /** 只用冻结序列重建技能，供现有报价和附魔解析复用。 */
     public Skill frozenSkill() {
-        return new Skill(skillName, skillType, frozenTechniques, frozenEmbryos);
+        return new Skill(skillName, skillType, frozenTechniques, frozenEmbryos).withSegmentRouting(segmentRouting);
+    }
+
+    public BoundReleasePlan routeBySegment(boolean segmentRouting) {
+        this.segmentRouting = segmentRouting;
+        return this;
     }
 
     /** 与 {@link #frozenTechniques()} 对齐的原始装配下标。 */

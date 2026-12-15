@@ -9,17 +9,21 @@ import com.bslx.XueXiMod.debug.performance.PerfMetric;
 import com.bslx.XueXiMod.debug.performance.PerformanceRecorder;
 import com.bslx.XueXiMod.shu.technique.chain.ChainScheduler;
 import com.bslx.XueXiMod.shu.technique.query.LivingCandidateQueries;
-import com.bslx.XueXiMod.shu.technique.release.LifeDrain;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
+import com.bslx.XueXiMod.shu.technique.release.fire.ElementDamageScope;
+import com.bslx.XueXiMod.shu.technique.release.cooperative.ObliqueSlashFpCue;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.shu.technique.release.batch.ContactSweep;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
+import com.bslx.XueXiMod.shu.technique.release.chain.PiercingQuota;
 import com.bslx.XueXiMod.shu.technique.release.domain.AttackEnchantmentContext;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainAuraResolver;
 import com.bslx.XueXiMod.shu.technique.release.payload.FlowSuccessPayload;
 import com.bslx.XueXiMod.shu.technique.release.payload.HitPayloads;
 import com.bslx.XueXiMod.shu.technique.release.payload.WetPressure;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
-import net.minecraft.core.particles.ParticleTypes;
+import com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit;
+import com.bslx.XueXiMod.shu.technique.release.water.WaterArrowPierce;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,7 +33,10 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.UUID;
 import java.util.List;
+
+import javax.annotation.Nullable;
 
 /**
  * 命中体的去重和结算。调用前命中盒已经选好目标。
@@ -95,6 +102,9 @@ final class TechniqueHitSettle {
             hitEntity.hitClock.tryMark(target.getUUID(), level.getGameTime(), hitEntity.hitInterval);
         }
         notifyHit(hitEntity, target);
+        Vec3 contact = entitySurface(target, hitEntity.previousPosition(), hitEntity.position());
+        Vec3 normal = faceNormal(target, contact, hitEntity.forward());
+        hitEntity.rememberContact(contact, normal);
         if (sharedVerdict != null && sharedVerdict.continues() && hitEntity.consumesOnEntityHit()
                 && (hitEntity.settleTally == null
                 || sharedVerdict != HitVerdict.PENDING)) {
@@ -135,12 +145,14 @@ final class TechniqueHitSettle {
             target.knockback(hitEntity.settleKnockback, delta.x, delta.z);
         }
         if (hitEntity.settleTally != null) {
+            if (hitEntity.respectLanding) {
+                hitEntity.settleTally.respectLanding();
+            }
             if (hitEntity.resourceCommit) {
                 hitEntity.settleTally.armResource(hitEntity.rootCastId, hitEntity.resourceLoad,
                         hitEntity.bodyScaledBase, hitEntity.legacyFixedPoints);
             }
-            hitEntity.settleTally.record(target, hitEntity.settleDamage, hitEntity.settleCopyIndex, hitEntity.hitInterval,
-                    hitEntity.settleTide, null, hitEntity.settleSeedPoints);
+            recordFrozenShare(hitEntity, target);
             MinecraftServer server = level.getServer();
             if (server != null) {
                 int feedbackTick = server.getTickCount() + hitEntity.settleCopyIndex * 2;
@@ -186,20 +198,62 @@ final class TechniqueHitSettle {
         } else {
             ServerPlayer caster = hitEntity.getCaster();
             if (caster != null && hitEntity.respectLanding) {
-                HitVerdict verdict = TechniqueHits.classifyRespecting(target, caster, hitEntity.settleDamage, hitEntity.settleTide);
-                ResourceSettlement.afterVerdict(hitEntity, target, caster, verdict, null);
-                WetPressure.afterDamage(hitEntity.getUUID(), target, verdict.grantsSeeds());
-                offerSoloVine(hitEntity, caster, target, verdict);
-                if (hitEntity.batchFollow != null && verdict != HitVerdict.PENDING) {
-                    hitEntity.batchFollow.onVerdict(verdict, hitEntity.position(), hitEntity.forward, target);
+                TrainingDamage.Scope frozenCast = openFrozenAttribution(hitEntity, caster);
+                WaterArm directWater = openWater(hitEntity, null);
+                HitVerdict verdict;
+                try {
+                    com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.arm(caster, target);
+                    verdict = ConsumableHit.classify(target, caster, hitEntity.settleDamage, hitEntity.settleTide,
+                            hitEntity.settleEnchantments,
+                            delivered -> TechniqueHits.classifyRespecting(
+                                    target, caster, delivered, hitEntity.settleTide));
+                } finally {
+                    closeFrozenAttribution(frozenCast);
+                    closeWater(directWater);
                 }
-                return verdict;
+                try {
+                    ResourceSettlement.afterVerdict(hitEntity, target, caster, verdict, null);
+                    WetPressure.afterDamage(hitEntity.getUUID(), target, verdict.grantsSeeds());
+                    if (verdict.grantsSeeds()) {
+                        ReleaseMomentumOnce.creditSolo(hitEntity, caster);
+                    }
+                    WaterArrowPierce.grantResolved(hitEntity, target, verdict.grantsSeeds());
+                    ConsumableHit.afterQualified(caster, target, verdict.grantsSeeds(), hitEntity.settleEnchantments);
+                    offerSoloVine(hitEntity, caster, target, verdict);
+                    if (hitEntity.batchFollow != null && verdict != HitVerdict.PENDING) {
+                        hitEntity.batchFollow.onVerdict(verdict, hitEntity.position(), hitEntity.forward, target);
+                    }
+                    return verdict;
+                } finally {
+                    com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.disarm();
+                }
             } else if (caster != null) {
-                HitVerdict verdict = TechniqueHits.classifyRoot(target, caster, hitEntity.settleDamage, hitEntity.settleTide);
-                ResourceSettlement.afterVerdict(hitEntity, target, caster, verdict, null);
-                WetPressure.afterDamage(hitEntity.getUUID(), target, verdict.grantsSeeds());
-                offerSoloVine(hitEntity, caster, target, verdict);
-                return verdict;
+                TrainingDamage.Scope frozenCast = openFrozenAttribution(hitEntity, caster);
+                WaterArm directWater = openWater(hitEntity, null);
+                HitVerdict verdict;
+                try {
+                    com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.arm(caster, target);
+                    verdict = ConsumableHit.classify(target, caster, hitEntity.settleDamage, hitEntity.settleTide,
+                            hitEntity.settleEnchantments,
+                            delivered -> TechniqueHits.classifyRoot(
+                                    target, caster, delivered, hitEntity.settleTide));
+                } finally {
+                    closeFrozenAttribution(frozenCast);
+                    closeWater(directWater);
+                }
+                try {
+                    ResourceSettlement.afterVerdict(hitEntity, target, caster, verdict, null);
+                    WetPressure.afterDamage(hitEntity.getUUID(), target, verdict.grantsSeeds());
+                    if (verdict.grantsSeeds()) {
+                        ReleaseMomentumOnce.creditSolo(hitEntity, caster);
+                    }
+                    WaterArrowPierce.grantResolved(hitEntity, target, verdict.grantsSeeds());
+                    ConsumableHit.afterQualified(caster, target, verdict.grantsSeeds(), hitEntity.settleEnchantments);
+                    offerSoloVine(hitEntity, caster, target, verdict);
+                    return verdict;
+                } finally {
+                    com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.disarm();
+                }
             }
         }
         return null;
@@ -214,12 +268,28 @@ final class TechniqueHitSettle {
         if (fromPoint == null) {
             return false;
         }
+        if (hitEntity.sizedSweep && hitEntity.sweepPasses > 0 && hitEntity.age() > hitEntity.sweepPasses) {
+            return false;
+        }
+        PiercingQuota quota = hitEntity.pierceQuota;
+        if (quota != null && quota.stopped()) {
+            onExpire(hitEntity, level);
+            return true;
+        }
         ContactSweep.Contact contact = ContactSweep.earliest(
                 level, fromPoint, hitEntity.position(),
+                hitEntity.sizedSweep ? hitEntity.width() : 0.0D,
+                hitEntity.sizedSweep ? hitEntity.height() : 0.0D,
                 entity -> canHit(hitEntity, entity) && acceptsTarget(hitEntity, entity),
                 hitEntity.rejectedTargets);
         if (contact.kind() == ContactSweep.Kind.TERRAIN
                 && (hitEntity.burstOnImpact || hitEntity.clipsSolids())) {
+            if (quota != null) {
+                quota.stopAtWall();
+            }
+            if (contact.blockHit() != null && contact.blockHit().getDirection() != null) {
+                hitEntity.rememberContact(contact.point(), outwardFace(contact.blockHit().getDirection()));
+            }
             expireTerrain(hitEntity, level, contact.point());
             return true;
         }
@@ -234,6 +304,11 @@ final class TechniqueHitSettle {
         if (HarmPolicy.denies(caster, target)) {
             hitEntity.rejectedTargets.add(target.getUUID());
             return sweepEarliest(hitEntity, level);
+        }
+        if (quota != null && quota.acceptedCount() > 0 && !hitEntity.hitOnce.contains(target.getUUID())
+                && quota.stopped()) {
+            onExpire(hitEntity, level);
+            return true;
         }
         Vec3 contactPoint = contact.point() == null ? hitEntity.position() : contact.point();
         MeteorContactResult carrierContact = BatchCarrierHooks.intercept(
@@ -258,12 +333,36 @@ final class TechniqueHitSettle {
             hitEntity.rejectedTargets.add(target.getUUID());
             return sweepEarliest(hitEntity, level);
         }
-        HitVerdict verdict = TechniqueHits.classifyRespecting(target, caster, hitEntity.settleDamage, hitEntity.settleTide);
+        TrainingDamage.Scope frozenCast = openFrozenAttribution(hitEntity, caster);
+        WaterArm sweepWater = openWater(hitEntity, null);
+        HitVerdict verdict;
+        TechniqueHits.ConfirmedDamage attackWatch = new TechniqueHits.ConfirmedDamage();
+        try {
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.arm(caster, target);
+            verdict = ConsumableHit.classify(target, caster, hitEntity.settleDamage, hitEntity.settleTide,
+                    hitEntity.settleEnchantments,
+                    delivered -> TechniqueHits.classifyRespecting(
+                            target, caster, delivered, hitEntity.settleTide, attackWatch));
+        } finally {
+            closeFrozenAttribution(frozenCast);
+            closeWater(sweepWater);
+        }
         if (verdict == HitVerdict.INVALID_OR_CANCELLED) {
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.disarm();
             hitEntity.rejectedTargets.add(target.getUUID());
             return sweepEarliest(hitEntity, level);
         }
+        boolean legalContact = verdict == HitVerdict.DAMAGE_ACCEPTED
+                || verdict == HitVerdict.ESTABLISHED_NO_DAMAGE
+                || verdict == HitVerdict.PENDING;
+        boolean newQuotaTarget = quota != null && legalContact && !hitEntity.hitOnce.contains(target.getUUID());
+        if (newQuotaTarget && !quota.accept(target.getUUID())) {
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.disarm();
+            onExpire(hitEntity, level);
+            return true;
+        }
         if (verdict == HitVerdict.PENDING) {
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.disarm();
             return false;
         }
         if (hitEntity.hitClock != null) {
@@ -274,12 +373,16 @@ final class TechniqueHitSettle {
         }
         ResourceSettlement.afterVerdict(hitEntity, target, caster, verdict, contactPoint);
         WetPressure.afterDamage(hitEntity.getUUID(), target, verdict.grantsSeeds());
+        WaterArrowPierce.grantResolved(hitEntity, target, verdict.grantsSeeds());
+        ConsumableHit.afterQualified(caster, target, verdict.grantsSeeds(), hitEntity.settleEnchantments);
         offerSoloVine(hitEntity, caster, target, verdict);
+        com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.disarm();
         if (hitEntity.batchFollow != null) {
             hitEntity.batchFollow.onVerdict(verdict, contactPoint, hitEntity.forward, target);
         }
         if (hitEntity.burstOnImpact) {
             hitEntity.setPos(contactPoint.x, contactPoint.y, contactPoint.z);
+            rememberEntityContact(hitEntity, target, contactPoint);
             onExpire(hitEntity, level);
             return true;
         }
@@ -287,6 +390,15 @@ final class TechniqueHitSettle {
             hitEntity.setPos(contactPoint.x, contactPoint.y, contactPoint.z);
             onExpire(hitEntity, level);
             return true;
+        }
+        if (quota != null && quota.stopped()) {
+            hitEntity.setPos(contactPoint.x, contactPoint.y, contactPoint.z);
+            onExpire(hitEntity, level);
+            return true;
+        }
+        if (quota != null) {
+            hitEntity.rejectedTargets.add(target.getUUID());
+            return sweepEarliest(hitEntity, level);
         }
         return false;
     }
@@ -308,8 +420,7 @@ final class TechniqueHitSettle {
         try {
         FlowSuccessPayload captured = strikePayload(hitEntity, target);
         if (hitEntity.settleTally != null) {
-            hitEntity.settleTally.record(target, hitEntity.settleDamage, hitEntity.settleCopyIndex,
-                    hitEntity.hitInterval, hitEntity.settleTide, captured, hitEntity.settleSeedPoints);
+            recordFrozenShare(hitEntity, target, captured);
             return;
         }
         ServerPlayer caster = hitEntity.getCaster();
@@ -318,16 +429,31 @@ final class TechniqueHitSettle {
         }
         float mergedAmount = DomainAuraResolver.merge(hitEntity.settleDamage, caster,
                 AttackEnchantmentContext.Kind.ROOT_TECHNIQUE);
-        HitVerdict verdict = TechniqueHits.classifyConfirmed(
-                target, caster, mergedAmount, TechniqueHits.Landing.RESPECT_INVULNERABILITY, hitEntity.settleTide);
+        TrainingDamage.Scope frozenCast = openFrozenAttribution(hitEntity, caster);
+        WaterArm flowWater = openWater(hitEntity, null);
+        HitVerdict verdict;
+        try {
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.arm(caster, target);
+            verdict = ConsumableHit.classify(target, caster, mergedAmount, hitEntity.settleTide,
+                    hitEntity.settleEnchantments,
+                    delivered -> TechniqueHits.classifyConfirmed(
+                            target, caster, delivered, TechniqueHits.Landing.RESPECT_INVULNERABILITY,
+                            hitEntity.settleTide));
+        } finally {
+            closeFrozenAttribution(frozenCast);
+            closeWater(flowWater);
+        }
         if (verdict.grantsSeeds()) {
             captured.apply(target);
         }
         ResourceSettlement.afterVerdict(hitEntity, target, caster, verdict, null);
         WetPressure.afterDamage(hitEntity.getUUID(), target, verdict.grantsSeeds());
+        WaterArrowPierce.grantResolved(hitEntity, target, verdict.grantsSeeds());
+        ConsumableHit.afterQualified(caster, target, verdict.grantsSeeds(), hitEntity.settleEnchantments);
         offerSoloVine(hitEntity, caster, target, verdict);
         } finally {
             PerformanceRecorder.end(PerfMetric.HIT_SETTLE, settleStart);
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.disarm();
         }
     }
 
@@ -338,6 +464,11 @@ final class TechniqueHitSettle {
             return;
         }
         com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime.offerQualifiedHit(
+                caster, target, hitEntity.vineActionId,
+                verdict == HitVerdict.INVALID_OR_CANCELLED,
+                verdict == HitVerdict.DAMAGE_ACCEPTED,
+                hitEntity.vineSpectrumEligible);
+        com.bslx.XueXiMod.status.wood.spectrum.FlowerSpectrumHits.offer(
                 caster, target, hitEntity.vineActionId,
                 verdict == HitVerdict.INVALID_OR_CANCELLED,
                 verdict == HitVerdict.DAMAGE_ACCEPTED,
@@ -359,31 +490,6 @@ final class TechniqueHitSettle {
                 hitEntity.settleKnockback, separation.x, separation.z, hitEntity.settleExtinguish);
     }
 
-    /** 爆开范围内逐个结算，并给每个目标另排 5 次延迟扣血。随后移除命中体。 */
-    static void detonate(TechniqueHitEntity hitEntity, ServerLevel level) {
-        hitEntity.detonated = true;
-        AABB area = hitEntity.getBoundingBox().inflate(1.5);
-        List<LivingEntity> victims = LivingCandidateQueries.entityQuery(level, area,
-                entity -> canHit(hitEntity, entity) && !HarmPolicy.denies(hitEntity.casterUuid(), entity));
-        for (LivingEntity target : victims) {
-            settle(hitEntity, level, target);
-            LifeDrain.start(level, hitEntity.getCaster(), target, 1.0F, 5, 12);
-            notifyHit(hitEntity, target);
-        }
-        long particleStart = PerformanceRecorder.begin();
-        try {
-            level.sendParticles(ParticleTypes.EXPLOSION, hitEntity.getX(), hitEntity.getY(), hitEntity.getZ(), 1, 0.0, 0.0, 0.0, 0.0);
-        } finally {
-            PerformanceRecorder.end(PerfMetric.EXPLICIT_SEND, particleStart);
-        }
-        if (PerformanceRecorder.isRecording()) {
-            PerformanceRecorder.add(PerfCounter.EXPLICIT_SEND_CALLS, 1L);
-        }
-        hitEntity.discard();
-        HitPayloads.clear(hitEntity);
-        WetPressure.clear(hitEntity);
-    }
-
     /** 寿命结束先通知载体超时，再走统一移除。 */
     static void expireLifetime(TechniqueHitEntity hitEntity, ServerLevel level) {
         BatchCarrierHooks.intercept(hitEntity, level, hitEntity.position(), null, MeteorContactKind.TIMEOUT);
@@ -394,6 +500,7 @@ final class TechniqueHitSettle {
     static void expireTerrain(TechniqueHitEntity hitEntity, ServerLevel level, Vec3 hitPoint) {
         Vec3 sweepPoint = hitPoint == null ? hitEntity.position() : hitPoint;
         hitEntity.setPos(sweepPoint.x, sweepPoint.y, sweepPoint.z);
+        notifyBlock(hitEntity, level, sweepPoint);
         MeteorContactResult carrierContact = BatchCarrierHooks.intercept(
                 hitEntity, level, sweepPoint, null, MeteorContactKind.TERRAIN);
         HitVerdict carrierVerdict = carrierContact.verdict();
@@ -406,6 +513,143 @@ final class TechniqueHitSettle {
         onExpire(hitEntity, level);
     }
 
+
+    /** 命中时恢复生成时冻结的根、本体份和实际属性。没有冻结根时不另造。 */
+    private static TrainingDamage.Scope openFrozenAttribution(TechniqueHitEntity hitEntity, ServerPlayer caster) {
+        UUID reportCast = reportCast(hitEntity);
+        if (hitEntity == null || caster == null || reportCast == null
+                || !Float.isFinite(hitEntity.trainingDirectAmount) || hitEntity.trainingDirectAmount < 0.0F) {
+            return null;
+        }
+        UUID casterId = frozenCaster(hitEntity, caster);
+        String techniqueId = frozenTechnique(hitEntity);
+        TechniqueHits.bindAttribution(casterId, techniqueId,
+                hitEntity.trainingElement, hitEntity.trainingDirectAmount,
+                java.util.List.of(), reportCast);
+        return TrainingDamage.cast(reportCast);
+    }
+
+    /** 共享账本也带上出生时的来源。未来结算没有线程作用域时不另造根。 */
+    private static void recordFrozenShare(TechniqueHitEntity hitEntity, LivingEntity target) {
+        recordFrozenShare(hitEntity, target, null);
+    }
+
+    private static void recordFrozenShare(TechniqueHitEntity hitEntity, LivingEntity target,
+                                          com.bslx.XueXiMod.shu.technique.release.payload.FlowSuccessPayload payload) {
+        ServerPlayer caster = hitEntity.getCaster();
+        UUID casterId = frozenCaster(hitEntity, caster);
+        String techniqueId = frozenTechnique(hitEntity);
+        float baseAmount = Float.isFinite(hitEntity.trainingBaseAmount)
+                ? hitEntity.trainingBaseAmount : hitEntity.trainingDirectAmount;
+        Vec3 contact = ObliqueSlashFpCue.contact(hitEntity, target);
+        boolean accepted;
+        if (casterId == null || techniqueId.isBlank()
+                || !Float.isFinite(baseAmount) || baseAmount < 0.0F) {
+            accepted = hitEntity.settleTally.record(target, hitEntity.settleDamage, hitEntity.settleCopyIndex,
+                    hitEntity.hitInterval, hitEntity.settleTide, payload, hitEntity.settleSeedPoints,
+                    null, null, Float.NaN, contact);
+        } else {
+            accepted = hitEntity.settleTally.record(target, hitEntity.settleDamage, hitEntity.settleCopyIndex,
+                    hitEntity.hitInterval, hitEntity.settleTide, payload, hitEntity.settleSeedPoints,
+                    new TrainingDamage.DirectShare(hitEntity.trainingDirectAmount, techniqueId, hitEntity.trainingElement),
+                    reportCast(hitEntity), baseAmount, contact);
+        }
+        if (accepted) {
+            ReleaseMomentumOnce.noteShared(hitEntity);
+            WaterArrowPierce.noteLedger(hitEntity.settleTally.settlementId(), hitEntity, target);
+        }
+    }
+
+    /**
+     * 单次命中沿用出生时冻结的训练根。
+     * 有命中间隔的持续实体按宿主和轮次派生；同一轮的复制份共用这个报告身份。
+     */
+    private static UUID reportCast(TechniqueHitEntity hitEntity) {
+        if (hitEntity == null || hitEntity.trainingCastId == null) {
+            return null;
+        }
+        if (hitEntity.hitInterval <= 0 || !(hitEntity.level() instanceof ServerLevel level)) {
+            return hitEntity.trainingCastId;
+        }
+        long now = level.getGameTime();
+        if (hitEntity.trainingRoundOrigin == Long.MIN_VALUE) {
+            hitEntity.trainingRoundOrigin = now;
+        }
+        long roundIndex = Math.max(0L, now - hitEntity.trainingRoundOrigin) / hitEntity.hitInterval;
+        if (roundIndex <= 0L) {
+            return hitEntity.trainingCastId;
+        }
+        return TrainingDamage.round(hitEntity.trainingCastId, hitEntity.getUUID(), roundIndex);
+    }
+
+    private static UUID frozenCaster(TechniqueHitEntity hitEntity, ServerPlayer caster) {
+        if (hitEntity.trainingCasterId != null) {
+            return hitEntity.trainingCasterId;
+        }
+        return caster == null ? hitEntity.casterUuid() : caster.getUUID();
+    }
+
+    private static String frozenTechnique(TechniqueHitEntity hitEntity) {
+        if (hitEntity.trainingTechniqueId != null && !hitEntity.trainingTechniqueId.isBlank()) {
+            return hitEntity.trainingTechniqueId;
+        }
+        String techniqueId = hitEntity.getTechniqueId();
+        return techniqueId == null ? "" : techniqueId;
+    }
+
+    private static void closeFrozenAttribution(TrainingDamage.Scope scope) {
+        TechniqueHits.clearAttribution();
+        if (scope != null) {
+            scope.close();
+        }
+    }
+
+    /** 只有命中体本身或共享账本最后一份明确是水时才标记。物理、火、木和金都不进这里。 */
+    @Nullable
+    private static WaterArm openWater(TechniqueHitEntity hitEntity, @Nullable String ledgerElement) {
+        if (!waterElement(hitEntity, ledgerElement)) {
+            return null;
+        }
+        return new WaterArm(ElementDamageScope.armWater(), ElementDamageScope.mark());
+    }
+
+    private static void closeWater(@Nullable WaterArm waterArm) {
+        if (waterArm == null) {
+            return;
+        }
+        ElementDamageScope.restore(waterArm.boundary);
+        ElementDamageScope.disarm(waterArm.arm);
+    }
+
+    private static boolean waterElement(TechniqueHitEntity hitEntity, @Nullable String ledgerElement) {
+        String element = ledgerElement;
+        if (element == null || element.isBlank() || "auto".equals(element)) {
+            element = hitEntity == null ? "" : hitEntity.trainingElement;
+        }
+        if (element == null || element.isBlank() || "auto".equals(element)) {
+            return registeredWater(hitEntity);
+        }
+        return "water".equals(element);
+    }
+
+    private static boolean registeredWater(TechniqueHitEntity hitEntity) {
+        if (hitEntity == null) {
+            return false;
+        }
+        com.bslx.XueXiMod.shu.Technique technique =
+                com.bslx.XueXiMod.shu.TechniqueManager.getById(hitEntity.getTechniqueId());
+        return technique != null && technique.getAttribute() == com.bslx.XueXiMod.shu.ShuAttribute.WATER;
+    }
+
+    private static final class WaterArm {
+        private final ElementDamageScope.ElementArm arm;
+        private final ElementDamageScope.Boundary boundary;
+
+        private WaterArm(ElementDamageScope.ElementArm arm, ElementDamageScope.Boundary boundary) {
+            this.arm = arm;
+            this.boundary = boundary;
+        }
+    }
     /** 过期回调、移除、附带效果和湿压都在这里收束。回调异常不阻止移除。 */
     static void onExpire(TechniqueHitEntity hitEntity, ServerLevel level) {
         notifyExpire(hitEntity);
@@ -447,5 +691,81 @@ final class TechniqueHitSettle {
         } catch (Throwable throwable) {
             DebugLog.log("释放实体过期回调异常：" + throwable);
         }
+    }
+
+    private static void notifyBlock(TechniqueHitEntity hitEntity, ServerLevel level, Vec3 point) {
+        if (hitEntity == null || !(hitEntity.listener instanceof TechniqueHitSpec.BlockHitListener blockListener)
+                || point == null) {
+            return;
+        }
+        Vec3 remembered = hitEntity.lastContactNormal();
+        Vec3 normal = remembered != null && remembered.lengthSqr() > 1.0E-8d
+                ? remembered : hitEntity.forward() == null ? new Vec3(0.0d, 1.0d, 0.0d) : hitEntity.forward().scale(-1.0d);
+        try {
+            blockListener.onBlock(point, normal);
+        } catch (Throwable throwable) {
+            DebugLog.log("释放实体方块回调异常：" + throwable);
+        }
+    }
+
+    private static void rememberEntityContact(TechniqueHitEntity hitEntity, LivingEntity target, Vec3 point) {
+        Vec3 normal = faceNormal(target, point, hitEntity.forward());
+        hitEntity.rememberContact(point, normal);
+    }
+
+    private static Vec3 outwardFace(net.minecraft.core.Direction face) {
+        if (face == null) {
+            return new Vec3(0.0d, 1.0d, 0.0d);
+        }
+        double sign = face.getAxisDirection() == net.minecraft.core.Direction.AxisDirection.POSITIVE ? 1.0d : -1.0d;
+        return switch (face.getAxis()) {
+            case X -> new Vec3(sign, 0.0d, 0.0d);
+            case Y -> new Vec3(0.0d, sign, 0.0d);
+            case Z -> new Vec3(0.0d, 0.0d, sign);
+        };
+    }
+
+    private static Vec3 entitySurface(LivingEntity target, Vec3 from, Vec3 to) {
+        net.minecraft.world.phys.AABB bounds = target == null ? null : target.getBoundingBox();
+        if (bounds == null) {
+            return from == null ? to : from;
+        }
+        if (from != null && to != null) {
+            java.util.Optional<Vec3> clipped = bounds.clip(from, to);
+            if (clipped.isPresent()) {
+                return clipped.get();
+            }
+            if (bounds.contains(from)) {
+                return from;
+            }
+        }
+        return bounds.getCenter();
+    }
+
+    private static Vec3 faceNormal(LivingEntity target, Vec3 point, Vec3 travel) {
+        net.minecraft.world.phys.AABB bounds = target == null ? null : target.getBoundingBox();
+        if (bounds != null && point != null) {
+            double[] gaps = {
+                    Math.abs(point.x - bounds.minX), Math.abs(bounds.maxX - point.x),
+                    Math.abs(point.y - bounds.minY), Math.abs(bounds.maxY - point.y),
+                    Math.abs(point.z - bounds.minZ), Math.abs(bounds.maxZ - point.z)
+            };
+            Vec3[] faces = {
+                    new Vec3(-1.0d, 0.0d, 0.0d), new Vec3(1.0d, 0.0d, 0.0d),
+                    new Vec3(0.0d, -1.0d, 0.0d), new Vec3(0.0d, 1.0d, 0.0d),
+                    new Vec3(0.0d, 0.0d, -1.0d), new Vec3(0.0d, 0.0d, 1.0d)
+            };
+            int nearest = 0;
+            for (int index = 1; index < gaps.length; index++) {
+                if (gaps[index] < gaps[nearest]) {
+                    nearest = index;
+                }
+            }
+            if (gaps[nearest] <= 0.08d) {
+                return faces[nearest];
+            }
+        }
+        return travel == null || travel.lengthSqr() < 1.0E-8d
+                ? new Vec3(0.0d, 1.0d, 0.0d) : travel.normalize().scale(-1.0d);
     }
 }

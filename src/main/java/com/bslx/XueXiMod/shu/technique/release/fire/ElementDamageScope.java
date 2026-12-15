@@ -106,6 +106,12 @@ public final class ElementDamageScope {
         return stack.peekFirst();
     }
 
+    /** 当前这次 hurt 是否领到了火元素帧，并且伤害源就是这一下。 */
+    public static boolean currentFire(Object source) {
+        HurtCall call = currentHurt();
+        return call != null && call.frame() != null && call.frame().fire() && call.source() == source;
+    }
+
     private static ElementArm arm(Frame frame, boolean neutral) {
         ElementArm armed = new ElementArm(frame, neutral);
         WAITING.get().addFirst(armed);

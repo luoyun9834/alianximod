@@ -6,7 +6,6 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 
-import com.bslx.XueXiMod.XueXiMod;
 import com.bslx.XueXiMod.animation.core.Pose;
 import com.bslx.XueXiMod.animation.core.model.Armature;
 import com.bslx.XueXiMod.animation.runtime.ActionClientIngress;
@@ -32,7 +31,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 /** 客户端按服务端关卡 gameTime 取样。采样和只读上下文都不推进事件。 */
-@Mod.EventBusSubscriber(modid = XueXiMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
+@Mod.EventBusSubscriber(modid = "xueximod", bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class ActionClientPlayback {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<UUID, View> VIEWS = new HashMap<>();
@@ -45,6 +44,40 @@ public final class ActionClientPlayback {
 
     public static void bindIngress() {
         ActionClientIngress.bind(ActionClientPlayback::accept);
+    }
+
+    /**
+     * 无头证明直接走生产 adopt。连接和世界由调用方给出，不读取 Minecraft 客户端。
+     */
+    public static ActionSampleContext acceptProof(
+            ActionSyncS2CPacket packet,
+            Object connectionLink,
+            String dimensionId,
+            long gameTime) {
+        if (packet == null || connectionLink == null || dimensionId == null || !dimensionId.equals(packet.dimensionId())) {
+            return ActionSampleContext.inactive(packet == null ? null : packet.ownerId());
+        }
+        View previous = VIEWS.get(packet.ownerId());
+        boolean hasView = previous != null;
+        if (!ActionPlaybackGate.admit(
+                hasView,
+                hasView ? previous.sessionEpoch : 0L,
+                hasView ? previous.sequence : 0L,
+                hasView ? previous.revision : 0,
+                hasView && previous.terminal,
+                hasView && previous.cancelled,
+                packet.sessionEpoch(),
+                packet.sequence(),
+                packet.revision(),
+                packet.kind())) {
+            return ActionSampleContext.inactive(packet.ownerId());
+        }
+        View adopted = adopt(packet, previous, gameTime, connectionLink);
+        if (adopted == null) {
+            return ActionSampleContext.inactive(packet.ownerId());
+        }
+        VIEWS.put(packet.ownerId(), adopted);
+        return contextWithoutWorld(adopted, gameTime, 0.0F);
     }
 
     /**
@@ -70,6 +103,77 @@ public final class ActionClientPlayback {
         }
         ActionPlayer.Phase phase = view.player.phase();
         boolean active = entityApplies(view) && (phase == ActionPlayer.Phase.PLAYING || phase == ActionPlayer.Phase.PAUSED);
+        ActionSampleContext context = contextWithoutWorld(view, gameTime, partialTick);
+        if (active == context.active()) {
+            return context;
+        }
+        return ActionSampleContext.capture(
+                active,
+                context.ownerId(),
+                context.entityNetworkId(),
+                context.sessionEpoch(),
+                context.sequence(),
+                context.groupId(),
+                context.actionId(),
+                context.visualActionId(),
+                context.armatureName(),
+                context.hasSlashFrame(),
+                context.directionX(),
+                context.directionY(),
+                context.directionZ(),
+                context.planeX(),
+                context.planeY(),
+                context.planeZ(),
+                context.normalizedProgress(),
+                context.pose(),
+                context.startGameTick(),
+                context.authoritativeDurationSeconds(),
+                context.elapsedSeconds(),
+                view.beatIndex,
+                view.revision,
+                view.hasFrozenYaw,
+                view.frozenYaw);
+    }
+
+
+    public static ResourceLocation previousVisualAction(UUID ownerId) {
+        View view = VIEWS.get(ownerId);
+        return view == null ? null : view.previousVisualActionId;
+    }
+
+    public static float previousElapsedSeconds(UUID ownerId) {
+        View view = VIEWS.get(ownerId);
+        return view == null ? 0.0F : view.previousElapsedSeconds;
+    }
+
+    /** 第一次真正取样敕出时记下客户端时钟。重复取样不改起点。 */
+    public static void noteReleaseSample(UUID ownerId, long gameTime, float partialTick) {
+        View view = VIEWS.get(ownerId);
+        if (view == null || view.releaseSampleGameTick >= 0L) {
+            return;
+        }
+        view.releaseSampleGameTick = gameTime;
+        view.releaseSamplePartialTick = Float.isFinite(partialTick) ? partialTick : 0.0F;
+    }
+
+    /** 从本客户端第一次取样当前敕出开始的本地时间。没有记录时返回负值。 */
+    public static float localShownSeconds(UUID ownerId, long gameTime, float partialTick) {
+        View view = VIEWS.get(ownerId);
+        if (view == null || view.releaseSampleGameTick < 0L || view.player == null) {
+            return -1.0F;
+        }
+        float speed = view.player.speed();
+        if (!Float.isFinite(speed) || speed <= 0.0F) {
+            speed = 1.0F;
+        }
+        float partial = Float.isFinite(partialTick) ? partialTick : 0.0F;
+        float elapsedTicks = gameTime - view.releaseSampleGameTick + partial - view.releaseSamplePartialTick;
+        return Math.max(0.0F, elapsedTicks) / 20.0F * speed;
+    }
+
+    private static ActionSampleContext contextWithoutWorld(View view, long gameTime, float partialTick) {
+        ActionPlayer.Phase phase = view.player.phase();
+        boolean active = phase == ActionPlayer.Phase.PLAYING || phase == ActionPlayer.Phase.PAUSED;
         Pose pose = phase == ActionPlayer.Phase.CANCELLED ? new Pose() : view.player.sample(gameTime, partialTick);
         float elapsed = view.player.unwrappedElapsed(gameTime, partialTick);
         return ActionSampleContext.capture(
@@ -99,7 +203,6 @@ public final class ActionClientPlayback {
                 view.hasFrozenYaw,
                 view.frozenYaw);
     }
-
     public static Armature armature(UUID ownerId) {
         View view = VIEWS.get(ownerId);
         if (view == null || view.definition == null) {
@@ -324,6 +427,21 @@ public final class ActionClientPlayback {
             LOGGER.info("动作 {} 没有可显示的兜底：{}", requestedId, ActionRegistry.gateText());
             return null;
         }
+        long shownTick = gameTime;
+        if (previous != null && previous.player != null && previous.sequence == packet.sequence()
+                && previous.releaseShownGameTick >= 0L) {
+            shownTick = previous.releaseShownGameTick;
+        }
+        long sampleTick = -1L;
+        float samplePartial = 0.0F;
+        if (previous != null && previous.sequence == packet.sequence() && previous.releaseSampleGameTick >= 0L) {
+            sampleTick = previous.releaseSampleGameTick;
+            samplePartial = previous.releaseSamplePartialTick;
+        }
+        ResourceLocation previousVisual = previous == null ? null : previous.visualActionId;
+        float previousElapsed = previous == null || previous.player == null
+                ? 0.0F
+                : previous.player.unwrappedElapsed(gameTime, 0.0F);
         boolean replacing = previous != null && previous.player != null
                 && (previous.player.phase() == ActionPlayer.Phase.PLAYING || previous.player.phase() == ActionPlayer.Phase.PAUSED)
                 && packet.sequence() > previous.sequence;
@@ -352,6 +470,11 @@ public final class ActionClientPlayback {
         View view = previous == null ? new View() : previous;
         view.player = player;
         view.definition = prepared.definition();
+        view.previousVisualActionId = previousVisual;
+        view.previousElapsedSeconds = previousElapsed;
+        view.releaseShownGameTick = shownTick;
+        view.releaseSampleGameTick = sampleTick;
+        view.releaseSamplePartialTick = samplePartial;
         view.visualActionId = prepared.visualActionId();
         view.armatureName = prepared.armatureName();
         rememberFrame(view, packet, connectionLink);
@@ -408,6 +531,11 @@ public final class ActionClientPlayback {
         private int revision;
         private String actionIdText = "";
         private ResourceLocation visualActionId;
+        private ResourceLocation previousVisualActionId;
+        private float previousElapsedSeconds;
+        private long releaseShownGameTick = -1L;
+        private long releaseSampleGameTick = -1L;
+        private float releaseSamplePartialTick;
         private String armatureName = "";
         private UUID groupId;
         private long startGameTick;
@@ -426,3 +554,4 @@ public final class ActionClientPlayback {
         private float frozenYaw;
     }
 }
+

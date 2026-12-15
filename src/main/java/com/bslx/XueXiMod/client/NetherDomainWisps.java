@@ -95,7 +95,7 @@ public final class NetherDomainWisps {
             PoseStack pose = event.getPoseStack();
             Vec3 camera = event.getCamera().getPosition();
             if (sheetType == null) {
-                sheetType = RenderType.entityTranslucentEmissive(SHEET);
+                sheetType = WorldFxMaterial.emissive(SHEET);
             }
             MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
             VertexConsumer flameConsumer = buffers.getBuffer(sheetType);

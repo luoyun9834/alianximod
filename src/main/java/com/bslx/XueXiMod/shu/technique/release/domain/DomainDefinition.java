@@ -6,6 +6,7 @@ import com.bslx.XueXiMod.shu.balance.BalanceUnit;
 import com.bslx.XueXiMod.shu.balance.RawDefault;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.VolumeMotionKind;
+import com.bslx.XueXiMod.shu.technique.release.water.stillness.WaterStillnessBalance;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
@@ -19,26 +20,42 @@ public final class DomainDefinition {
     public static final String GLOOM_ID = "fire_nether_gloom";
     public static final String VORTEX_ID = "water_vortex";
     public static final String BUBBLE_ID = "water_bubble_column";
+    public static final String STILLNESS_ID = "water_stillness";
     public static final double VORTEX_WIDTH = 5.0D;
     public static final double VORTEX_HEIGHT = 3.0D;
+    public static final double VORTEX_BODY_RADIUS = 2.5D;
+    public static final double TORNADO_HEIGHT = 6.0D;
+    public static final int VORTEX_LIFE = 120;
     public static final double BUBBLE_WIDTH = 2.5D;
     public static final double BUBBLE_RADIUS = 1.25D;
     public static final double SHARED_WIDTH = 7.0D;
     public static final double SHARED_DEPTH = 7.0D;
     public static final double TALL_HEIGHT = 8.0D;
-    public static final double PRESSURE_HEIGHT = 3.0D;
+    public static final double PRESSURE_HEIGHT = 5.0D;
     public static final int OPEN_COST = 40;
     public static final int DOMAIN_LIFE = 200;
+    public static final int STILLNESS_LIFE = 140;
+    public static final int STILLNESS_MANA = 40;
     public static final int CONTACT_UNIT = 1;
     public static final String CONTACT_MANA_COST = "contactManaCost";
     public static final String WET_PERIOD = "wetPeriodTicks";
     public static final String MOMENTUM_PERIOD = "momentumPeriodTicks";
     public static final String SLOW_PERIOD = "slowPeriodTicks";
     public static final String BREATH_MULTIPLIER = "breathMultiplier";
+    public static final String CRUSH_DAMAGE = "pressureCrushDamage";
+    public static final String SUFFOCATION_DAMAGE = "pressureSuffocationDamage";
+    public static final String GRIND_BASE = "pressureGrindBase";
+    public static final String GRIND_DIVISOR = "pressureGrindDivisor";
     public static final int WET_PERIOD_TICKS = 10;
     public static final int MOMENTUM_PERIOD_TICKS = 20;
     public static final int SLOW_PERIOD_TICKS = 10;
-    public static final float BREATH_MULTIPLIER_RAW = 2.0F;
+    public static final float BREATH_MULTIPLIER_RAW = 3.0F;
+    public static final float CRUSH_DAMAGE_RAW = 6.0F;
+    public static final float SUFFOCATION_DAMAGE_RAW = 2.0F;
+    public static final float GRIND_BASE_RAW = 3.0F;
+    public static final int GRIND_DIVISOR_RAW = 25;
+    /** Forge 1.20.1 溺水在氧气到 -20 后扣血并把氧气拨回 0，之后每 20 刻一次。 */
+    public static final int DROWN_HURT_INTERVAL = 20;
 
     private final Placer placer;
     private final int initialCost;
@@ -195,7 +212,7 @@ public final class DomainDefinition {
         return stillWater;
     }
 
-    /** 建开放的深压声明。只登记减速、潮湿和耗氧参数，不在这里扣费或封人。 */
+    /** 建开放的深压声明。高 5 格；挤压、窒息和碾磨在运行时结算。 */
     public static DomainDefinition deepPressure() {
         return new DomainDefinition(
                 player -> AxisBoxGeometry.atFeet(player.position(),
@@ -224,19 +241,43 @@ public final class DomainDefinition {
                 .forTechnique(VORTEX_ID);
     }
 
-    /** 建开放的气泡柱声明。上升留到运行时执行，声明本身不收水势。 */
+    /**
+     * 干地和深海贴地用领域寿命，默认 200。
+     * 水龙卷读同一个 lifetimeTicks；配置更长时收到 120，已经更短时不延长。
+     */
+    public static int vortexLifetime(boolean tornado) {
+        int configured = SpecialBalance.integer(VORTEX_ID, BalanceKeys.LIFETIME_TICKS,
+                tornado ? VORTEX_LIFE : DOMAIN_LIFE);
+        if (!tornado || configured <= VORTEX_LIFE) {
+            return Math.max(0, configured);
+        }
+        return VORTEX_LIFE;
+    }
+
+    /** 保留旧编号。施放不再生成上升柱，声明费用为 0。 */
     public static DomainDefinition bubble() {
         return new DomainDefinition(
-                player -> AxisBoxGeometry.atFeet(player.position(),
-                        SpecialBalance.number(BUBBLE_ID, BalanceKeys.BOX_WIDTH, BUBBLE_WIDTH),
-                        SpecialBalance.number(BUBBLE_ID, BalanceKeys.BOX_DEPTH, BUBBLE_WIDTH),
-                        SpecialBalance.number(BUBBLE_ID, BalanceKeys.BOX_HEIGHT, TALL_HEIGHT)),
-                12, DOMAIN_LIFE,
+                player -> null,
+                0, DOMAIN_LIFE,
                 new DomainNativePolicy("volume_updraft", 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0F),
                 DomainAuraSpec.tideNeutral(), true,
                 DomainBoundary.OPEN, DomainVisual.QUIET)
-                .motion(VolumeMotionKind.UPDRAFT)
+                .motion(VolumeMotionKind.NONE)
                 .forTechnique(BUBBLE_ID);
+    }
+
+    /** 脚下的圆形止水。盒子只包住圆的外接范围，真正的守势按水平半径判断。 */
+    public static DomainDefinition stillness() {
+        return new DomainDefinition(
+                player -> {
+                    double radius = SpecialBalance.number(STILLNESS_ID, BalanceKeys.RADIUS, WaterStillnessBalance.RADIUS);
+                    double height = SpecialBalance.number(STILLNESS_ID, BalanceKeys.BOX_HEIGHT, WaterStillnessBalance.HEIGHT);
+                    return AxisBoxGeometry.atFeet(player.position(), radius * 2.0D, radius * 2.0D, height);
+                },
+                STILLNESS_MANA, STILLNESS_LIFE,
+                new DomainNativePolicy("water_stillness", 0, 0, 0, 0, 0, 0),
+                DomainAuraSpec.tideNeutral(), true,
+                DomainBoundary.OPEN, DomainVisual.STILL).forTechnique(STILLNESS_ID);
     }
 
     @FunctionalInterface
@@ -273,6 +314,7 @@ public final class DomainDefinition {
         declareVolume(PRESSURE_ID, PRESSURE_HEIGHT, false, true, true);
         declareVolume(GLOOM_ID, TALL_HEIGHT, false, false, false);
         declareFlowBalances();
+        WaterStillnessBalance.declare();
     }
 
     /** 登记旋流和气泡的平衡参数。只发布声明，不启动运动。 */
@@ -290,16 +332,16 @@ public final class DomainDefinition {
                                                 SpecialBalance.blocks(SpecialBalance.begin(VORTEX_ID),
                                                         BalanceKeys.BOX_WIDTH, VORTEX_WIDTH, "旋流本体宽度，默认是直径 5"),
                                                 BalanceKeys.BOX_DEPTH, VORTEX_WIDTH, "旋流本体纵深"),
-                                        BalanceKeys.BOX_HEIGHT, VORTEX_HEIGHT, "干地本体高度"),
-                                DOMAIN_LIFE, "旋流寿命。打开时读取"),
+                                        BalanceKeys.BOX_HEIGHT, VORTEX_HEIGHT, "干地本体高度。水龙卷高度另读 liftedHeight"),
+                                DOMAIN_LIFE, "干地或深海贴地寿命。水龙卷另收到不超过 120 刻"),
                         0.45F, "旋流水平环绕速度上限"),
                 CONTACT_MANA_COST, CONTACT_UNIT, "领域接触附魔单价");
         builder.numberParameter(BalanceKeys.ATTRACTION_RADIUS, RawDefault.literal(8.0D),
                         BalanceBound.positiveSize(), BalanceUnit.BLOCKS, "水平吸引半径。默认 8，播放时读取，不用本体半径代替")
                 .numberParameter(BalanceKeys.BODY_RADIUS, RawDefault.literal(2.5D),
                         BalanceBound.positiveSize(), BalanceUnit.BLOCKS, "旋流圆柱半径。每拍读取")
-                .numberParameter(BalanceKeys.LIFTED_HEIGHT, RawDefault.literal(8.0D),
-                        BalanceBound.positiveSize(), BalanceUnit.BLOCKS, "挂上有效上升后的柱高。组合成立时读取")
+                .numberParameter(BalanceKeys.LIFTED_HEIGHT, RawDefault.literal(TORNADO_HEIGHT),
+                        BalanceBound.positiveSize(), BalanceUnit.BLOCKS, "水龙卷柱高。雾雨或水源成卷时读取，不改干地本体")
                 .numberParameter(BalanceKeys.PULL_SPEED, RawDefault.literal(0.35D),
                         BalanceBound.positiveSpeed(), BalanceUnit.BLOCKS_PER_TICK, "外围吸引速度上限。每拍读取")
                 .numberParameter(BalanceKeys.ORBIT_ANGULAR_SPEED, RawDefault.literal(0.10D),
@@ -323,7 +365,33 @@ public final class DomainDefinition {
                 .numberParameter(BalanceKeys.EJECT_HORIZONTAL_SPEED, RawDefault.literal(0.45D),
                         BalanceBound.positiveSpeed(), BalanceUnit.BLOCKS_PER_TICK, "到顶抛出的水平速度。只在真实抛出时读取")
                 .numberParameter(BalanceKeys.EJECT_VERTICAL_SPEED, RawDefault.literal(0.20D),
-                        BalanceBound.positiveSpeed(), BalanceUnit.BLOCKS_PER_TICK, "到顶抛出的向上速度。只在真实抛出时读取");
+                        BalanceBound.positiveSpeed(), BalanceUnit.BLOCKS_PER_TICK, "到顶抛出的向上速度。只在真实抛出时读取")
+                .numberParameter(BalanceKeys.VORTEX_DAMAGE, RawDefault.literal(2.0D),
+                        BalanceBound.flatDamage(), BalanceUnit.DAMAGE, "旋流和龙卷每拍水伤")
+                .integerParameter(BalanceKeys.VORTEX_DAMAGE_INTERVAL_TICKS, RawDefault.literal(20),
+                        BalanceBound.positiveTicks(), BalanceUnit.TICKS, "水伤、施湿和坠击的累计间隔")
+                .integerParameter(BalanceKeys.VORTEX_ENTRY_WETNESS, RawDefault.literal(20),
+                        BalanceBound.count(0.0D, 100.0D), BalanceUnit.COUNT, "同一龙卷首次入卷潮湿")
+                .integerParameter(BalanceKeys.VORTEX_WETNESS_PER_SECOND, RawDefault.literal(15),
+                        BalanceBound.count(0.0D, 100.0D), BalanceUnit.COUNT, "卷内每满一个间隔追加的潮湿")
+                .integerParameter(BalanceKeys.VORTEX_FULL_LIFT_SECONDS, RawDefault.literal(6),
+                        BalanceBound.count(1.0D, 120.0D), BalanceUnit.COUNT, "连续升空达到后追加坠击的整秒数")
+                .integerParameter(BalanceKeys.VORTEX_FULL_LIFT_BONUS, RawDefault.literal(2),
+                        BalanceBound.count(0.0D, 100.0D), BalanceUnit.COUNT, "连续升空满额后额外蓄的坠击")
+                .integerParameter(BalanceKeys.VORTEX_LIFT_LIMIT, RawDefault.literal(4),
+                        BalanceBound.count(0.0D, 100.0D), BalanceUnit.COUNT, "同时托举的普通目标上限")
+                .integerParameter(BalanceKeys.VORTEX_REENTRY_IMMUNITY_TICKS, RawDefault.literal(40),
+                        BalanceBound.positiveTicks(), BalanceUnit.TICKS, "脱卷后不受牵引和托举的时长")
+                .numberParameter(BalanceKeys.VORTEX_RETURN_PER_PULSE, RawDefault.literal(1.0D),
+                        BalanceBound.inclusive(0.0D, 100.0D), BalanceUnit.WATER_MOMENTUM, "周期水伤命中后返还的水势")
+                .integerParameter(BalanceKeys.VORTEX_RETURN_CAP, RawDefault.literal(6),
+                        BalanceBound.count(0.0D, 100.0D), BalanceUnit.COUNT, "单卷周期回势次数上限")
+                .numberParameter(BalanceKeys.VORTEX_DEFLECT_MINIMUM, RawDefault.literal(2.0D),
+                        BalanceBound.inclusive(0.0D, 100.0D), BalanceUnit.WATER_MOMENTUM, "合格弹体完整偏转的最低水势")
+                .numberParameter(BalanceKeys.VORTEX_DEFLECT_DIVISOR, RawDefault.literal(3.0D),
+                        BalanceBound.strictlyPositive(100.0D), BalanceUnit.MULTIPLIER, "弹伤换算偏转水势的除数")
+                .integerParameter(BalanceKeys.VORTEX_GROUND_SLOWNESS_AMPLIFIER, RawDefault.literal(1),
+                        BalanceBound.count(0.0D, 4.0D), BalanceUnit.COUNT, "贴地目标的缓慢等级，1 级是减速四成");
         SpecialBalance.publish(builder);
     }
 
@@ -366,7 +434,20 @@ public final class DomainDefinition {
         }
         if (breath) {
             builder = builder.numberParameter(BREATH_MULTIPLIER, RawDefault.literal(BREATH_MULTIPLIER_RAW),
-                    BalanceBound.multiplier(), BalanceUnit.MULTIPLIER, "深压耗氧倍率");
+                    BalanceBound.multiplier(), BalanceUnit.MULTIPLIER,
+                    "氧气降到 0 之前的消耗倍率。降到 0 之后恢复原版消耗，窒息扣血周期不乘这份倍率")
+                    .numberParameter(CRUSH_DAMAGE, RawDefault.literal(CRUSH_DAMAGE_RAW),
+                            BalanceBound.flatDamage(), BalanceUnit.DAMAGE,
+                            "深压每 20 刻的可防御挤压。不含旋流额外碾磨")
+                    .numberParameter(SUFFOCATION_DAMAGE, RawDefault.literal(SUFFOCATION_DAMAGE_RAW),
+                            BalanceBound.flatDamage(), BalanceUnit.DAMAGE,
+                            "进入窒息后才追加的不可防御伤害。免溺水和水肺不结算")
+                    .numberParameter(GRIND_BASE, RawDefault.literal(GRIND_BASE_RAW),
+                            BalanceBound.flatDamage(), BalanceUnit.DAMAGE,
+                            "旋流落在深压里时，每拍额外碾磨的基础伤害")
+                    .integerParameter(GRIND_DIVISOR, RawDefault.literal(GRIND_DIVISOR_RAW),
+                            BalanceBound.count(1.0D, 1000.0D), BalanceUnit.COUNT,
+                            "额外碾磨用实时水势除以这个数再向下取整");
         }
         SpecialBalance.publish(builder);
     }

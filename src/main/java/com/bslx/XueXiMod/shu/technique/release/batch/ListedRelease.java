@@ -266,6 +266,9 @@ public final class ListedRelease implements ReleaseDefinition {
                     BalanceBound.count(0.0d, FireLimits.SEED_CAP), BalanceUnit.COUNT, "火苗本体产种基数");
         }
         SpecialBalance.publish(builder);
+        if (seeds) {
+            com.bslx.XueXiMod.shu.technique.release.fire.PeriodicBurn.declareBalance();
+        }
     }
 
     private static void declareShock(ListedRelease release) {

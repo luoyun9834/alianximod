@@ -11,16 +11,18 @@ import com.bslx.XueXiMod.carrier.GroundDustLayout;
 import com.bslx.XueXiMod.shu.technique.release.domain.NetherDomainTint;
 import com.bslx.XueXiMod.visual.facing.CameraFacingRegistry;
 import com.bslx.XueXiMod.visual.facing.CameraFacingTag;
+import com.bslx.XueXiMod.visual.fire.ShockRingV3Layout;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -33,6 +35,7 @@ import org.joml.Vector3f;
  * 16 帧竖条按 V 分帧。不把 1024 高拉成一个四边形，也不在这里登记渲染器。
  * 火焰条带在幽冥体积内换确认版青蓝图，顶点保持白色。离开领域恢复原图。
  * 土尘、地表锚点和陨岩方块模型不换蓝图，也不乘旧的暗黄绿色。
+ * 热波改用确认版裂锋环浪，不再把旧水平环整张贴在一个四边形上。
  * 只有登记为持续面向玩家的贴图才读取相机朝向。引爆各团单独朝向，世界位置不整组旋转。
  */
 public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisual> {
@@ -76,6 +79,10 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
         if (texture == null || texture.texturePath().isEmpty()) {
             return METEOR_BLOCK_TEXTURE;
         }
+        if (texture == BatchVisualTexture.SHOCK) {
+            return NetherBlueFlame.choose(level, worldX, worldY, worldZ,
+                    ShockRingV3Material.FRONT, ShockRingV3Material.FRONT_SOUL);
+        }
         ResourceLocation ordinary = ResourceLocation.fromNamespaceAndPath(XueXiMod.MOD_ID, texture.texturePath());
         if (!acceptsFlameTint(texture)) {
             return ordinary;
@@ -91,7 +98,7 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
             return NetherBlueFlame.sheet("flame_trail_v3.png");
         }
         if (texture == BatchVisualTexture.SHOCK) {
-            return NetherBlueFlame.sheet("shock_ring_v1.png");
+            return ShockRingV3Material.FRONT_SOUL;
         }
         if (texture == BatchVisualTexture.SEED) {
             return NetherBlueFlame.sheet("seed_sow_v3.png");
@@ -172,15 +179,19 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
             drawGroundDust(visual, partialTick, pose, buffer, packedLight);
             return;
         }
-        int frame = frameIndex(visual.tickCount, partialTick, visual.durationTicks());
-        float topV = frame / (float) BatchCarrierIds.STRIP_FRAMES;
-        float bottomV = (frame + 1) / (float) BatchCarrierIds.STRIP_FRAMES;
         double worldX = visual.xOld + (visual.getX() - visual.xOld) * partialTick;
         double worldY = visual.yOld + (visual.getY() - visual.yOld) * partialTick;
         double worldZ = visual.zOld + (visual.getZ() - visual.zOld) * partialTick;
         if (shape == BatchVisualShape.RING) {
-            worldY += 0.05D;
+            int shockFrame = ShockRingV3Layout.frame(visual.tickCount, partialTick, visual.durationTicks());
+            if (shockFrame >= 0) {
+                drawShockRing(pose, buffer, visual, shockFrame, visual.halfSpan(), worldX, worldY, worldZ);
+            }
+            return;
         }
+        int frame = frameIndex(visual.tickCount, partialTick, visual.durationTicks());
+        float topV = frame / (float) BatchCarrierIds.STRIP_FRAMES;
+        float bottomV = (frame + 1) / (float) BatchCarrierIds.STRIP_FRAMES;
         ResourceLocation sheet = flameSheet(visual.level(), worldX, worldY, worldZ, texture);
         NetherDomainTint.Sample tint = flameChannels(visual.level(), worldX, worldY, worldZ, texture);
         int redChannel = tint.red();
@@ -190,10 +201,7 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
         float half = visual.halfSpan();
         CameraFacingTag facingTag = CameraFacingRegistry.tagOf(texture);
         pose.pushPose();
-        if (shape == BatchVisualShape.RING) {
-            pose.translate(0.0D, 0.05D, 0.0D);
-            drawHorizontal(pose, buffer, sheet, half, topV, bottomV, redChannel, greenChannel, blueChannel, light);
-        } else if (texture == BatchVisualTexture.TRAIL && facingTag == CameraFacingTag.NONE) {
+        if (texture == BatchVisualTexture.TRAIL && facingTag == CameraFacingTag.NONE) {
             drawTrailRibbon(pose, buffer, visual, sheet, half, topV, bottomV, redChannel, greenChannel, blueChannel, light);
         } else if (texture == BatchVisualTexture.SPARK && facingTag == CameraFacingTag.NONE) {
             drawSparkCross(pose, buffer, visual, sheet, half, topV, bottomV, redChannel, greenChannel, blueChannel, light);
@@ -207,6 +215,125 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
             drawBillboard(pose, buffer, sheet, half, topV, bottomV, redChannel, greenChannel, blueChannel, light);
         }
         pose.popPose();
+    }
+
+    /**
+     * 确认版水平面加 32 段向内折面。世界 XZ 不跟镜头，暖火和幽冥成对同帧。
+     */
+    private static void drawShockRing(PoseStack pose, MultiBufferSource buffer, BatchCarrierVisual visual,
+                                      int frame, float halfSpan, double worldX, double worldY, double worldZ) {
+        double planeY = ShockRingV3Layout.samplePlaneY(worldY);
+        boolean soul = NetherBlueFlame.choose(visual.level(), worldX, planeY, worldZ,
+                ShockRingV3Material.FRONT, ShockRingV3Material.FRONT_SOUL) == ShockRingV3Material.FRONT_SOUL;
+        ResourceLocation front = soul ? ShockRingV3Material.FRONT_SOUL : ShockRingV3Material.FRONT;
+        ResourceLocation crest = soul ? ShockRingV3Material.CREST_SOUL : ShockRingV3Material.CREST;
+        int packedLight = LevelRenderer.getLightColor(visual.level(), BlockPos.containing(worldX, planeY, worldZ));
+        pose.pushPose();
+        pose.translate(0.0D, planeY - worldY, 0.0D);
+        drawShockFloor(pose, buffer, front, frame, halfSpan, packedLight);
+        drawShockCrest(pose, buffer, crest, frame, halfSpan, packedLight);
+        pose.popPose();
+        if (buffer instanceof MultiBufferSource.BufferSource bufferSource) {
+            bufferSource.endBatch(ShockRingV3Material.of(front));
+            bufferSource.endBatch(ShockRingV3Material.of(crest));
+        }
+    }
+
+    private static void drawShockFloor(PoseStack pose, MultiBufferSource buffer, ResourceLocation texture,
+                                       int frame, float halfSpan, int packedLight) {
+        VertexConsumer consumer = buffer.getBuffer(ShockRingV3Material.of(texture));
+        Matrix4f matrix = pose.last().pose();
+        Matrix3f normal = pose.last().normal();
+        float positiveZV = ShockRingV3Layout.floorTextureV(frame, halfSpan);
+        float negativeZV = ShockRingV3Layout.floorTextureV(frame, -halfSpan);
+        putShockQuad(consumer, matrix, normal,
+                -halfSpan, 0.0F, halfSpan, ShockRingV3Layout.floorLeft(), positiveZV,
+                halfSpan, 0.0F, halfSpan, ShockRingV3Layout.floorRight(), positiveZV,
+                halfSpan, 0.0F, -halfSpan, ShockRingV3Layout.floorRight(), negativeZV,
+                -halfSpan, 0.0F, -halfSpan, ShockRingV3Layout.floorLeft(), negativeZV,
+                packedLight);
+    }
+
+    private static void drawShockCrest(PoseStack pose, MultiBufferSource buffer, ResourceLocation texture,
+                                       int frame, float halfSpan, int packedLight) {
+        VertexConsumer consumer = buffer.getBuffer(ShockRingV3Material.of(texture));
+        Matrix4f matrix = pose.last().pose();
+        Matrix3f normal = pose.last().normal();
+        float lowerRadius = ShockRingV3Layout.lowerRadius(frame, halfSpan);
+        float upperRadius = ShockRingV3Layout.upperRadius(frame, halfSpan);
+        float top = ShockRingV3Layout.crestTop(frame);
+        float bottom = ShockRingV3Layout.crestBottom(frame);
+        for (int segment = 0; segment < ShockRingV3Layout.SEGMENT_COUNT; segment++) {
+            double start = Math.PI * 2.0D * segment / ShockRingV3Layout.SEGMENT_COUNT;
+            double end = Math.PI * 2.0D * (segment + 1) / ShockRingV3Layout.SEGMENT_COUNT;
+            float startCosine = (float) Math.cos(start);
+            float startSine = (float) Math.sin(start);
+            float endCosine = (float) Math.cos(end);
+            float endSine = (float) Math.sin(end);
+            float left = ShockRingV3Layout.crestLeft(segment);
+            float right = ShockRingV3Layout.crestRight(segment);
+            putShockQuad(consumer, matrix, normal,
+                    lowerRadius * startCosine, ShockRingV3Layout.LOWER_ABOVE_BASE, lowerRadius * startSine,
+                    left, bottom,
+                    lowerRadius * endCosine, ShockRingV3Layout.LOWER_ABOVE_BASE, lowerRadius * endSine,
+                    right, bottom,
+                    upperRadius * endCosine, ShockRingV3Layout.UPPER_ABOVE_BASE, upperRadius * endSine,
+                    right, top,
+                    upperRadius * startCosine, ShockRingV3Layout.UPPER_ABOVE_BASE, upperRadius * startSine,
+                    left, top,
+                    packedLight);
+        }
+    }
+
+    private static void putShockQuad(VertexConsumer consumer, Matrix4f matrix, Matrix3f normal,
+                                     float firstX, float firstY, float firstZ, float firstU, float firstV,
+                                     float secondX, float secondY, float secondZ, float secondU, float secondV,
+                                     float thirdX, float thirdY, float thirdZ, float thirdU, float thirdV,
+                                     float fourthX, float fourthY, float fourthZ, float fourthU, float fourthV,
+                                     int packedLight) {
+        float edgeAX = secondX - firstX;
+        float edgeAY = secondY - firstY;
+        float edgeAZ = secondZ - firstZ;
+        float edgeBX = fourthX - firstX;
+        float edgeBY = fourthY - firstY;
+        float edgeBZ = fourthZ - firstZ;
+        float normalX = edgeAY * edgeBZ - edgeAZ * edgeBY;
+        float normalY = edgeAZ * edgeBX - edgeAX * edgeBZ;
+        float normalZ = edgeAX * edgeBY - edgeAY * edgeBX;
+        float length = (float) Math.sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ);
+        if (length > 1.0E-5F) {
+            normalX /= length;
+            normalY /= length;
+            normalZ /= length;
+        } else {
+            normalX = 0.0F;
+            normalY = 1.0F;
+            normalZ = 0.0F;
+        }
+        putShockVertex(consumer, matrix, normal, firstX, firstY, firstZ, firstU, firstV,
+                normalX, normalY, normalZ, packedLight);
+        putShockVertex(consumer, matrix, normal, secondX, secondY, secondZ, secondU, secondV,
+                normalX, normalY, normalZ, packedLight);
+        putShockVertex(consumer, matrix, normal, thirdX, thirdY, thirdZ, thirdU, thirdV,
+                normalX, normalY, normalZ, packedLight);
+        putShockVertex(consumer, matrix, normal, fourthX, fourthY, fourthZ, fourthU, fourthV,
+                normalX, normalY, normalZ, packedLight);
+        putShockVertex(consumer, matrix, normal, fourthX, fourthY, fourthZ, fourthU, fourthV,
+                -normalX, -normalY, -normalZ, packedLight);
+        putShockVertex(consumer, matrix, normal, thirdX, thirdY, thirdZ, thirdU, thirdV,
+                -normalX, -normalY, -normalZ, packedLight);
+        putShockVertex(consumer, matrix, normal, secondX, secondY, secondZ, secondU, secondV,
+                -normalX, -normalY, -normalZ, packedLight);
+        putShockVertex(consumer, matrix, normal, firstX, firstY, firstZ, firstU, firstV,
+                -normalX, -normalY, -normalZ, packedLight);
+    }
+
+    private static void putShockVertex(VertexConsumer consumer, Matrix4f matrix, Matrix3f normal,
+                                       float pointX, float pointY, float pointZ, float textureU, float textureV,
+                                       float normalX, float normalY, float normalZ, int packedLight) {
+        consumer.vertex(matrix, pointX, pointY, pointZ).color(255, 255, 255, 255)
+                .uv(textureU, textureV).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight)
+                .normal(normal, normalX, normalY, normalZ).endVertex();
     }
 
     /**
@@ -581,7 +708,7 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
             translateSparkMeshAnchor(pose, sparkAnchorUp(lockedLaunch));
         }
         float sideOffset = ((visual.sampleOrder() & 31) + 1) * 0.00025F;
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityCutout(sheet));
+        VertexConsumer consumer = buffer.getBuffer(WorldFxMaterial.litCull(sheet));
         Matrix4f matrix = pose.last().pose();
         Matrix3f normal = pose.last().normal();
         putTrailFace(consumer, matrix, normal, tangent, upAxis, sideNormal, half, sideOffset, true,
@@ -675,7 +802,7 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
         pose.pushPose();
         try {
             translateSparkMeshAnchor(pose, upAxis);
-            VertexConsumer consumer = buffer.getBuffer(RenderType.entityCutout(sheet));
+            VertexConsumer consumer = buffer.getBuffer(WorldFxMaterial.litCull(sheet));
             Matrix4f matrix = pose.last().pose();
             Matrix3f normal = pose.last().normal();
             putSparkFin(consumer, matrix, normal, tangent, firstFin, secondFin, half,
@@ -809,7 +936,7 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
         float yTop = 0.04F + halfSpan * 2.0F;
         float diagonal = halfSpan * (float) INV_SQRT_2;
         float axis = (float) INV_SQRT_2;
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityCutout(sheet));
+        VertexConsumer consumer = buffer.getBuffer(WorldFxMaterial.litCull(sheet));
         Matrix4f matrix = pose.last().pose();
         Matrix3f normal = pose.last().normal();
         putSurfacePlane(consumer, matrix, normal,
@@ -866,7 +993,7 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
     private static void drawBillboard(PoseStack pose, MultiBufferSource buffer, ResourceLocation sheet, float half,
                                       float topV, float bottomV, int redChannel, int greenChannel, int blueChannel,
                                       int packedLight) {
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucent(sheet));
+        VertexConsumer consumer = buffer.getBuffer(WorldFxMaterial.lit(sheet));
         Matrix4f matrix = pose.last().pose();
         Matrix3f normal = pose.last().normal();
         putQuad(consumer, matrix, normal,
@@ -874,16 +1001,6 @@ public class BatchCarrierVisualRenderer extends EntityRenderer<BatchCarrierVisua
                 half, -half, 0.0F,
                 half, half, 0.0F,
                 -half, half, 0.0F,
-                topV, bottomV, redChannel, greenChannel, blueChannel, packedLight);
-    }
-
-    private static void drawHorizontal(PoseStack pose, MultiBufferSource buffer, ResourceLocation sheet, float half,
-                                       float topV, float bottomV, int redChannel, int greenChannel, int blueChannel,
-                                       int packedLight) {
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucent(sheet));
-        Matrix4f matrix = pose.last().pose();
-        Matrix3f normal = pose.last().normal();
-        putQuad(consumer, matrix, normal, -half, 0.0F, -half, half, 0.0F, -half, half, 0.0F, half, -half, 0.0F, half,
                 topV, bottomV, redChannel, greenChannel, blueChannel, packedLight);
     }
 

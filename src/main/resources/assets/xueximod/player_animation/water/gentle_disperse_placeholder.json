@@ -1,0 +1,15 @@
+{
+  "name": "gentle_disperse_placeholder",
+  "version": 1,
+  "emote": {
+    "beginTick": 0,
+    "endTick": 16,
+    "stopTick": 16,
+    "degrees": true,
+    "moves": [
+      { "tick": 0, "easing": "linear", "rightArm": { "pitch": -55, "bend": 15, "axis": 0 }, "leftArm": { "pitch": -55, "bend": -15, "axis": 0 } },
+      { "tick": 8, "easing": "linear", "rightArm": { "pitch": -15, "bend": 5, "axis": 20 }, "leftArm": { "pitch": -15, "bend": -5, "axis": -20 } },
+      { "tick": 16, "easing": "linear", "rightArm": { "pitch": 10, "bend": 0, "axis": 0 }, "leftArm": { "pitch": 10, "bend": 0, "axis": 0 } }
+    ]
+  }
+}

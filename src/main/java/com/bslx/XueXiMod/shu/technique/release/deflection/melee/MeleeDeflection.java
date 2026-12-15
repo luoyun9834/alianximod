@@ -6,13 +6,17 @@ import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionEligibility;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionHost;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionHosts;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionService;
+import com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark;
 import com.bslx.XueXiMod.shu.technique.release.deflection.HostContact;
 import com.bslx.XueXiMod.shu.technique.release.deflection.hosts.IncomingPassage;
+import com.bslx.XueXiMod.shu.technique.release.deflection.IncomingStrikeOffer;
+import com.bslx.XueXiMod.shu.technique.release.deflection.PriorityStrikeClaims;
 import com.bslx.XueXiMod.shu.technique.release.deflection.hosts.RingDeflectionHost;
 import com.bslx.XueXiMod.shu.technique.release.guard.GuardPose;
 import com.bslx.XueXiMod.shu.technique.release.guard.GuardStates;
 import com.bslx.XueXiMod.shu.technique.release.prison.deflection.PrisonStrike;
 import com.bslx.XueXiMod.status.WetnessTiers;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -37,18 +41,52 @@ public final class MeleeDeflection {
     private MeleeDeflection() {
     }
 
-    /** 旧攻击入口先留下这次近战尝试，再做几何和报价。 */
+    /** 火焰附魔写入前只留下这次尝试。原始伤害要等 hurt 参数，由 {@link #noteRawDamage} 再报价。 */
     public static void arm(LivingEntity attacker, Entity target, boolean restoreFire) {
+        arm(attacker, target, 0f, null, restoreFire);
+    }
+
+    /** 留下近战尝试。这里不报价，避免还没有 hurt 原伤时先占住水势。 */
+    public static void arm(LivingEntity attacker, Entity target, float rawDamage, DamageSource source,
+                           boolean restoreFire) {
         if (!legalServerPair(attacker, target)) {
             return;
         }
         LivingEntity victim = (LivingEntity) target;
-        AttemptToken token = pushAttempt(attacker.getUUID(), victim.getUUID(), target,
-                target.getRemainingFireTicks(), restoreFire);
-        if (token == null) {
+        pushAttempt(attacker.getUUID(), victim.getUUID(), target,
+                target.getRemainingFireTicks(), rawDamage, source, restoreFire);
+    }
+
+    /**
+     * 进入 hurt 前补上难度缩放前的原始伤害，并在已有尝试上报价。
+     * 没有尝试或已经报价时不另开一笔。
+     */
+    public static void noteRawDamage(Entity attacker, Entity target, float rawDamage, DamageSource source) {
+        Pending pending = matching(attacker, target);
+        if (pending == null || pending.booking != null) {
             return;
         }
-        attachBooking(token, attacker, victim);
+        pending.rawDamage = rawDamage;
+        pending.source = source;
+        if (attacker instanceof LivingEntity livingAttacker && target instanceof LivingEntity victim) {
+            attachBooking(new AttemptToken(pending), livingAttacker, victim);
+        }
+    }
+
+    /**
+     * 只在真正调用这一次 hurt 之前交接预认领。
+     * 没有预认领时返回空，调用方仍按普通 hurt 进入。
+     */
+    public static GuardSkipMark.Hold handoff(Entity attacker, Entity target) {
+        Pending pending = matching(attacker, target);
+        if (pending == null || pending.claimHold == null || pending.claimHanded) {
+            return null;
+        }
+        if (!GuardSkipMark.handoff(pending.claimHold)) {
+            return null;
+        }
+        pending.claimHanded = true;
+        return pending.claimHold;
     }
 
     /**
@@ -56,11 +94,20 @@ public final class MeleeDeflection {
      * 返回真只表示这一帧的账已经提交。调用方负责取消事件。
      */
     public static boolean settleOwnedDirect(LivingEntity attacker, LivingEntity victim) {
+        return settleOwnedDirect(attacker, victim, 0f, null);
+    }
+
+    /**
+     * 补充入口自己的一次尝试。已有同对尝试则什么都不压、也不关外层。
+     * rawDamage 是事件里的原始伤害。返回真只表示这一帧的账已经提交。
+     */
+    public static boolean settleOwnedDirect(LivingEntity attacker, LivingEntity victim, float rawDamage,
+                                            DamageSource source) {
         if (!legalServerPair(attacker, victim)) {
             return false;
         }
         return ownAttempt(attacker.getUUID(), victim.getUUID(), victim, victim.getRemainingFireTicks(), false,
-                token -> attachBooking(token, attacker, victim));
+                rawDamage, source, token -> attachBooking(token, attacker, victim));
     }
 
     /** 已提交的顶层近战才取消原伤害。没有账时为假。 */
@@ -119,10 +166,15 @@ public final class MeleeDeflection {
     }
 
     static AttemptToken pushAttempt(UUID attackerId, UUID victimId, Entity struck, int fireTicks, boolean restoreFire) {
+        return pushAttempt(attackerId, victimId, struck, fireTicks, 0f, null, restoreFire);
+    }
+
+    static AttemptToken pushAttempt(UUID attackerId, UUID victimId, Entity struck, int fireTicks, float rawDamage,
+                                    DamageSource source, boolean restoreFire) {
         if (attackerId == null || victimId == null || attackerId.equals(victimId)) {
             return null;
         }
-        Pending pending = new Pending(attackerId, victimId, struck, fireTicks, restoreFire);
+        Pending pending = new Pending(attackerId, victimId, struck, fireTicks, rawDamage, source, restoreFire);
         STACK.get().addLast(pending);
         return new AttemptToken(pending);
     }
@@ -143,13 +195,18 @@ public final class MeleeDeflection {
 
     static boolean ownAttempt(UUID attackerId, UUID victimId, Entity struck, int fireTicks, boolean restoreFire,
                               AttemptFill fill) {
+        return ownAttempt(attackerId, victimId, struck, fireTicks, restoreFire, 0f, null, fill);
+    }
+
+    static boolean ownAttempt(UUID attackerId, UUID victimId, Entity struck, int fireTicks, boolean restoreFire,
+                              float rawDamage, DamageSource source, AttemptFill fill) {
         if (attackerId == null || victimId == null || attackerId.equals(victimId)) {
             return false;
         }
         if (attemptLive(attackerId, victimId)) {
             return false;
         }
-        AttemptToken token = pushAttempt(attackerId, victimId, struck, fireTicks, restoreFire);
+        AttemptToken token = pushAttempt(attackerId, victimId, struck, fireTicks, rawDamage, source, restoreFire);
         if (token == null) {
             return false;
         }
@@ -175,6 +232,11 @@ public final class MeleeDeflection {
         if (token == null || token.pending == null || token.pending.booking != null) {
             return;
         }
+        if (PriorityStrikeClaims.claim(new IncomingStrikeOffer(victim, attacker, token.pending.source,
+                token.pending.rawDamage, IncomingStrikeOffer.Kind.MELEE, false))) {
+            token.pending.claimHold = GuardSkipMark.reserve(victim, token.pending.source, -1.0F);
+            return;
+        }
         if (!(attacker.level() instanceof ServerLevel serverLevel) || serverLevel.isClientSide()) {
             return;
         }
@@ -184,7 +246,8 @@ public final class MeleeDeflection {
                 bodyBox.minZ, bodyBox.maxX, bodyBox.maxY, bodyBox.maxZ);
         Vec3 toward = new Vec3(nearestPoint[0], nearestPoint[1], nearestPoint[2]);
         Entity struck = token.pending.struck == null ? victim : token.pending.struck;
-        DeflectionAttack attack = new DeflectionAttack(attacker, struck, victim, DeflectionAttack.Kind.MELEE);
+        DeflectionAttack attack = new DeflectionAttack(attacker, struck, victim, DeflectionAttack.Kind.MELEE,
+                token.pending.rawDamage, token.pending.source);
         List<HostContact> orderedContacts = DeflectionHosts.meleeOrdered(serverLevel, attack, eyeFrom, toward,
                 serverLevel.getGameTime());
         if (orderedContacts.isEmpty()) {
@@ -194,6 +257,9 @@ public final class MeleeDeflection {
         AttackKey attackKey = AttackKey.melee(attacker.getUUID(), victim.getUUID(), CONTACT_IDENTITY.incrementAndGet());
         for (HostContact contact : orderedContacts) {
             DeflectionHost host = contact.host();
+            if (GuardSkipMark.skips(victim, token.pending.source)) {
+                return;
+            }
             if (host == null || !DeflectionEligibility.allows(host, attack)) {
                 continue;
             }
@@ -201,7 +267,7 @@ public final class MeleeDeflection {
                 continue;
             }
             DeflectionService.Transaction booking = DeflectionService.tryAcquire(
-                    host, contact, attackKey, 0f, 0, true, profile);
+                    host, contact, attackKey, token.pending.rawDamage, token.pending.rawDamage, 0, true, profile);
             if (!booking.acquired()) {
                 boolean settled = booking.passedOver();
                 booking.close();
@@ -255,6 +321,8 @@ public final class MeleeDeflection {
             return;
         }
         if (pending.booking == null) {
+            GuardSkipMark.release(pending.claimHold);
+            pending.claimHold = null;
             pending.closed = true;
             pending.retired = true;
             removeFrame(pending);
@@ -299,19 +367,30 @@ public final class MeleeDeflection {
         private final Entity struck;
         private final int fireTicks;
         private final boolean restoreFire;
+        private float rawDamage;
+        private DamageSource source;
         private AttackKey attackKey;
         private DeflectionService.Transaction booking;
         private DeflectionHost host;
         private Vec3 incoming;
+        private GuardSkipMark.Hold claimHold;
+        private boolean claimHanded;
         private boolean closed;
         private boolean retired;
         private boolean poseChecked;
 
         private Pending(UUID attackerId, UUID victimId, Entity struck, int fireTicks, boolean restoreFire) {
+            this(attackerId, victimId, struck, fireTicks, 0f, null, restoreFire);
+        }
+
+        private Pending(UUID attackerId, UUID victimId, Entity struck, int fireTicks, float rawDamage,
+                        DamageSource source, boolean restoreFire) {
             this.attackerId = attackerId;
             this.victimId = victimId;
             this.struck = struck;
             this.fireTicks = fireTicks;
+            this.rawDamage = rawDamage;
+            this.source = source;
             this.restoreFire = restoreFire;
         }
 

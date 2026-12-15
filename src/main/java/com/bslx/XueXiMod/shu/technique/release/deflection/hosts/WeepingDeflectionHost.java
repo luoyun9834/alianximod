@@ -195,7 +195,18 @@ public final class WeepingDeflectionHost implements DeflectionHost {
         return Optional.of(new SlabHit(segmentT, point, unitNormal));
     }
 
-    static boolean coversPoint(WaterSegment segment, Vec3 point, double projectileRadius) {
+    /** 跨包可复用的最早薄盒接触。点、参数和法线都来自现有裁剪。 */
+    public static Optional<HostContact> contact(DeflectionHost host, WaterSegment segment,
+                                                Vec3 from, Vec3 toward, double projectileRadius) {
+        Optional<SlabHit> hit = intersectSegment(segment, from, toward, projectileRadius);
+        if (hit.isEmpty()) {
+            return Optional.empty();
+        }
+        SlabHit found = hit.get();
+        return Optional.of(new HostContact(host, found.segmentT(), found.point(), found.unitNormal()));
+    }
+
+    public static boolean coversPoint(WaterSegment segment, Vec3 point, double projectileRadius) {
         if (!usable(segment) || !finite(point) || !Double.isFinite(projectileRadius) || projectileRadius < 0.0) {
             return false;
         }
@@ -204,7 +215,7 @@ public final class WeepingDeflectionHost implements DeflectionHost {
                 segment.thick() + padding, segment.across() + padding, segment.activeHeight() + padding, point);
     }
 
-    static boolean usable(WaterSegment segment) {
+    public static boolean usable(WaterSegment segment) {
         if (segment == null || !finite(segment.center()) || !finite(segment.ahead())) {
             return false;
         }
@@ -213,15 +224,15 @@ public final class WeepingDeflectionHost implements DeflectionHost {
                 && Double.isFinite(segment.thick()) && segment.thick() > 0.0;
     }
 
-    static double boxTop(WaterSegment segment) {
+    public static double boxTop(WaterSegment segment) {
         return segment.center().y + segment.activeHeight() * 0.5;
     }
 
-    static double boxBottom(WaterSegment segment) {
+    public static double boxBottom(WaterSegment segment) {
         return segment.center().y - segment.activeHeight() * 0.5;
     }
 
-    static Vec3 horizontalAhead(Vec3 ahead) {
+    public static Vec3 horizontalAhead(Vec3 ahead) {
         return WaterSegment.horizontalAhead(ahead);
     }
 

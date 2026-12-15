@@ -5,7 +5,7 @@ import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneHandle;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 捕获分发的最终结果。成功时计费链只有宿主这一条。
+ * 捕获分发的最终结果。成功时只提交一次释放，冷却已包含各槽原胚，调用方再应用一次载体缩减。
  */
 public record CaptureDispatchResult(
         boolean accepted,

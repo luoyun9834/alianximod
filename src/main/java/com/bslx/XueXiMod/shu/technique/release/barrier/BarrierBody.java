@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.shu.technique.release.barrier;
 
 import com.bslx.XueXiMod.player.MagicPool;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangEntity;
 import com.bslx.XueXiMod.shu.balance.BalanceKeys;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.enchant.EnchantmentSnapshot;
@@ -25,10 +26,13 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkHooks;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
-/** 固定在施法位置的薄墙实体。主人走动不会带走它。 */
+/** 薄墙实体。玩家水幕可以沿放出方向推进，道长水幕保持固定。主人走动不会带走它。 */
 public class BarrierBody extends Entity implements ContactCarrier {
     private static final EntityDataAccessor<Optional<UUID>> OWNER =
             SynchedEntityData.defineId(BarrierBody.class, EntityDataSerializers.OPTIONAL_UUID);
@@ -40,6 +44,8 @@ public class BarrierBody extends Entity implements ContactCarrier {
             SynchedEntityData.defineId(BarrierBody.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> WALL_THICK =
             SynchedEntityData.defineId(BarrierBody.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Boolean> ADVANCES =
+            SynchedEntityData.defineId(BarrierBody.class, EntityDataSerializers.BOOLEAN);
 
     private AxisAlignedWall wall = new AxisAlignedWall(new AABB(0, 0, 0, 1, 1, 1));
     private int expireTick;
@@ -50,6 +56,12 @@ public class BarrierBody extends Entity implements ContactCarrier {
     private boolean deflectIncoming;
     private long deflectionGeneration = 1L;
     private WallDeflectionHost deflectionHost;
+    private double forwardX;
+    private double forwardZ;
+    private double traveledBlocks;
+    private boolean advanceParked;
+    private int nextCloudTick = Integer.MAX_VALUE;
+    private final Map<UUID, Integer> immersionTicks = new HashMap<>();
 
     public BarrierBody(EntityType<? extends BarrierBody> type, Level level) {
         super(type, level);
@@ -80,6 +92,114 @@ public class BarrierBody extends Entity implements ContactCarrier {
         if (snapshot != null && this.level() instanceof ServerLevel) {
             this.contact = ContactEnchantState.open(this, snapshot);
         }
+    }
+
+    /**
+     * 只给玩家水幕打开推进。方向是墙的薄轴，速度和距离在每拍读取。
+     * 推进中的幕不再作为硬碰撞，挡路生物才能在背后无路时留在幕内。
+     */
+    public void armAdvance(double signedForwardX, double signedForwardZ, int currentTick) {
+        double horizontal = Math.sqrt(signedForwardX * signedForwardX + signedForwardZ * signedForwardZ);
+        if (horizontal < 1.0E-6D) {
+            this.forwardX = 0.0D;
+            this.forwardZ = 1.0D;
+        } else {
+            this.forwardX = signedForwardX / horizontal;
+            this.forwardZ = signedForwardZ / horizontal;
+        }
+        this.traveledBlocks = 0.0D;
+        this.advanceParked = false;
+        this.nextCloudTick = currentTick;
+        this.noPhysics = true;
+        this.entityData.set(ADVANCES, true);
+    }
+
+    /** 这面墙是否按玩家水幕推进。 */
+    public boolean advances() {
+        return this.entityData.get(ADVANCES);
+    }
+
+    /** 推进方向的水平单位向量，X 分量。 */
+    public double forwardX() {
+        return forwardX;
+    }
+
+    /** 推进方向的水平单位向量，Z 分量。 */
+    public double forwardZ() {
+        return forwardZ;
+    }
+
+    /** 已经向前推进的距离。 */
+    public double traveledBlocks() {
+        return traveledBlocks;
+    }
+
+    /** 加上这一拍实际走过的距离。 */
+    public void addTraveled(double distance) {
+        if (Double.isFinite(distance) && distance > 0.0D) {
+            this.traveledBlocks += distance;
+        }
+    }
+
+    /** 遮挡或距离到顶后永久停驻。 */
+    public boolean advanceParked() {
+        return advanceParked;
+    }
+
+    /** 记下永久停驻。之后不再前进。 */
+    public void parkAdvance() {
+        this.advanceParked = true;
+    }
+
+    /** 下一次允许清场的服务器刻。 */
+    public int nextCloudTick() {
+        return nextCloudTick;
+    }
+
+    /** 这一轮清场结束后再等一个周期。 */
+    public void scheduleCloudTick(int tick) {
+        this.nextCloudTick = tick;
+    }
+
+    /** 某个生物已经连续浸没的刻数。没有记录时是 0。 */
+    public int immersionTicks(UUID targetId) {
+        if (targetId == null) {
+            return 0;
+        }
+        return immersionTicks.getOrDefault(targetId, 0);
+    }
+
+    /** 写下连续浸没刻数。传入 0 时去掉记录。 */
+    public void setImmersionTicks(UUID targetId, int ticks) {
+        if (targetId == null) {
+            return;
+        }
+        if (ticks <= 0) {
+            immersionTicks.remove(targetId);
+            return;
+        }
+        immersionTicks.put(targetId, ticks);
+    }
+
+    /** 这一拍没有被夹住的生物从连续浸没里去掉。 */
+    public void retainImmersion(Set<UUID> present) {
+        if (present == null || present.isEmpty()) {
+            immersionTicks.clear();
+            return;
+        }
+        immersionTicks.keySet().retainAll(present);
+    }
+
+    /** 把墙盒移到新位置，并同步给客户端。 */
+    public void moveCurtain(AABB nextBox) {
+        if (nextBox == null) {
+            return;
+        }
+        this.wall = new AxisAlignedWall(nextBox);
+        Vec3 center = this.wall.center();
+        this.setPos(center.x, center.y, center.z);
+        this.setBoundingBox(nextBox);
+        writeExtents(nextBox);
     }
 
     /** 墙主人。 */
@@ -176,6 +296,7 @@ public class BarrierBody extends Entity implements ContactCarrier {
         this.entityData.define(WALL_WIDTH, 3.2f);
         this.entityData.define(WALL_HEIGHT, 2.8f);
         this.entityData.define(WALL_THICK, 0.25f);
+        this.entityData.define(ADVANCES, false);
     }
 
     @Override
@@ -195,6 +316,12 @@ public class BarrierBody extends Entity implements ContactCarrier {
         ServerLevel serverLevel = (ServerLevel) this.level();
         int now = serverLevel.getServer().getTickCount();
         UUID owner = ownerId();
+        if (serverLevel.getEntity(owner) instanceof DaozhangEntity daozhang) {
+            if (!daozhang.isAlive() || daozhang.isRemoved() || daozhang.level() != serverLevel || !withinLife(now, expireTick)) {
+                discard();
+            }
+            return;
+        }
         ServerPlayer player = owner == null ? null : serverLevel.getServer().getPlayerList().getPlayer(owner);
         if (player == null || !player.isAlive() || player.level() != serverLevel || !withinLife(now, expireTick)) {
             discard();
@@ -208,11 +335,16 @@ public class BarrierBody extends Entity implements ContactCarrier {
             }
             nextUpkeepTick = now + BarrierDefinition.curtain().upkeepPeriod();
         }
+        if (this.advances()) {
+            CurtainMotion.tick(this);
+            CurtainWard.maintain(this);
+        }
     }
 
     /** 移除时关闭偏转、附魔接触和活动登记。 */
     @Override
     public void remove(RemovalReason reason) {
+        immersionTicks.clear();
         closeDeflection();
         if (contact != null) {
             contact.close();
@@ -224,7 +356,7 @@ public class BarrierBody extends Entity implements ContactCarrier {
 
     @Override
     public boolean canBeCollidedWith() {
-        return true;
+        return !this.entityData.get(ADVANCES);
     }
 
     @Override

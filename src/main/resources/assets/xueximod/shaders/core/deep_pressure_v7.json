@@ -1,0 +1,26 @@
+{
+  "vertex": "xueximod:world_fx_fullscreen",
+  "fragment": "xueximod:deep_pressure_v7",
+  "attributes": ["Position"],
+  "samplers": [
+    { "name": "SceneColor" },
+    { "name": "SceneDepth" },
+    { "name": "Mask0" },
+    { "name": "Mask1" },
+    { "name": "Mask2" },
+    { "name": "Mask3" },
+    { "name": "Mask4" },
+    { "name": "Mask5" },
+    { "name": "Mask6" },
+    { "name": "Mask7" }
+  ],
+  "uniforms": [
+    { "name": "InverseProjection", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+    { "name": "ViewToWorld", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+    { "name": "Camera", "type": "float", "count": 3, "values": [0,0,0] },
+    { "name": "Screen", "type": "float", "count": 2, "values": [1,1] },
+    { "name": "NearFar", "type": "float", "count": 2, "values": [0.05,256] },
+    { "name": "FieldCount", "type": "int", "count": 1, "values": [0] },
+    { "name": "Fields", "type": "float", "count": 96, "values": [0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0] }
+  ]
+}

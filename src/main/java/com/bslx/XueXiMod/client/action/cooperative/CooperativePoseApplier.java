@@ -3,10 +3,15 @@ package com.bslx.XueXiMod.client.action.cooperative;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 
+import com.bslx.XueXiMod.client.action.PoseWriteRoute;
+import com.bslx.XueXiMod.client.playeranim.PlayerAnimClient;
+
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 
 /**
  * 把确认曲线写进共享人体模型。根偏航只转模型，不移动实体脚点，也不改相机。
@@ -14,10 +19,6 @@ import net.minecraft.world.entity.LivingEntity;
  * 根偏航不经过矩阵反解，完整 360 度曲线按原角度交给渲染栈。
  */
 public final class CooperativePoseApplier {
-    private static final float ARM_OUTSET = 5.0F;
-    private static final float ARM_DROP = 2.0F;
-    private static final float LEG_OUTSET = 1.9F;
-    private static final float LEG_DROP = 12.0F;
     private static HumanoidModel<?> pendingModel;
     private static float pendingSpinRadians;
 
@@ -25,13 +26,19 @@ public final class CooperativePoseApplier {
     }
 
     public static float rootSpinRadians(CooperativePose pose) {
-        if (pose == null) {
-            return 0.0F;
-        }
-        return (float) Math.toRadians(-pose.rootYawDegrees() + pose.facingYawDegrees());
+        return CooperativePoseMap.rootSpinRadians(pose);
     }
 
     public static void apply(HumanoidModel<?> model, LivingEntity living, float partialTick) {
+        write(model, living, partialTick, false);
+    }
+
+    /** 原版第一人称没有 Player Animator 的模型写入，手部仍用同一映射摆放。 */
+    public static void applyVanillaHands(HumanoidModel<?> model, LivingEntity living, float partialTick) {
+        write(model, living, partialTick, true);
+    }
+
+    private static void write(HumanoidModel<?> model, LivingEntity living, float partialTick, boolean vanillaHands) {
         if (model == null) {
             return;
         }
@@ -42,13 +49,16 @@ public final class CooperativePoseApplier {
         }
         pendingModel = model;
         pendingSpinRadians = rootSpinRadians(pose);
-        place(model.body, 0.0F, 0.0F, 0.0F, pose.bodyX(), pose.bodyY(), pose.bodyZ());
-        place(model.head, 0.0F, 0.0F, 0.0F, pose.headX(), pose.headY(), pose.headZ());
-        place(model.hat, 0.0F, 0.0F, 0.0F, pose.headX(), pose.headY(), pose.headZ());
-        place(model.rightArm, -ARM_OUTSET, ARM_DROP, 0.0F, pose.armRightX(), pose.armRightY(), pose.armRightZ());
-        place(model.leftArm, ARM_OUTSET, ARM_DROP, 0.0F, pose.armLeftX(), pose.armLeftY(), pose.armLeftZ());
-        place(model.rightLeg, -LEG_OUTSET, LEG_DROP, 0.0F, pose.legRightX(), pose.legRightY(), pose.legRightZ());
-        place(model.leftLeg, LEG_OUTSET, LEG_DROP, 0.0F, pose.legLeftX(), pose.legLeftY(), pose.legLeftZ());
+        if (!placesMainBones(living, vanillaHands)) {
+            return;
+        }
+        place(model.body, CooperativePoseMap.Part.TORSO, pose);
+        place(model.head, CooperativePoseMap.Part.HEAD, pose);
+        place(model.hat, CooperativePoseMap.Part.HEAD, pose);
+        place(model.rightArm, CooperativePoseMap.Part.RIGHT_ARM, pose);
+        place(model.leftArm, CooperativePoseMap.Part.LEFT_ARM, pose);
+        place(model.rightLeg, CooperativePoseMap.Part.RIGHT_LEG, pose);
+        place(model.leftLeg, CooperativePoseMap.Part.LEFT_LEG, pose);
         if (model instanceof PlayerModel<?> playerModel) {
             copyPart(playerModel.body, playerModel.jacket);
             copyPart(playerModel.rightArm, playerModel.rightSleeve);
@@ -56,6 +66,16 @@ public final class CooperativePoseApplier {
             copyPart(playerModel.rightLeg, playerModel.rightPants);
             copyPart(playerModel.leftLeg, playerModel.leftPants);
         }
+    }
+
+    private static boolean placesMainBones(LivingEntity living, boolean vanillaHands) {
+        if (!(living instanceof Player player)) {
+            return true;
+        }
+        ResourceLocation action = CooperativeActionViews.actionOf(player);
+        boolean owns = PlayerAnimClient.ownsLegacy(player, action);
+        return PoseWriteRoute.placesLegacyMainBones(
+                PoseWriteRoute.mainBones(owns, owns && !vanillaHands, vanillaHands));
     }
 
     public static void spinSubmittedModel(Object rendered, PoseStack poseStack) {
@@ -72,23 +92,17 @@ public final class CooperativePoseApplier {
         }
     }
 
-    private static void place(
-            ModelPart part,
-            float bindAcross,
-            float bindUp,
-            float bindAhead,
-            float sourceX,
-            float sourceY,
-            float sourceZ) {
+    private static void place(ModelPart part, CooperativePoseMap.Part bone, CooperativePose pose) {
         if (part == null) {
             return;
         }
-        part.x = bindAcross;
-        part.y = bindUp;
-        part.z = bindAhead;
-        part.xRot = (float) Math.toRadians(-sourceX);
-        part.yRot = (float) Math.toRadians(-sourceY);
-        part.zRot = (float) Math.toRadians(-sourceZ);
+        CooperativePoseMap.Placement placed = CooperativePoseMap.placement(bone, pose);
+        part.x = placed.x();
+        part.y = placed.y();
+        part.z = placed.z();
+        part.xRot = placed.pitch();
+        part.yRot = placed.yaw();
+        part.zRot = placed.roll();
     }
 
     private static void copyPart(ModelPart source, ModelPart destination) {

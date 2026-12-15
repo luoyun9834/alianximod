@@ -71,6 +71,7 @@ final class BindingStructureCompiler implements BindingLayout.Compiler {
         }
         List<Technique> keptTechniques = new ArrayList<>();
         List<ShuAttribute> keptEmbryos = new ArrayList<>();
+        List<Integer> keptSlots = new ArrayList<>();
         int[] originalIndexes = new int[techniques.size() - countCaptured(captured)];
         int projectedIndex = 0;
         for (int techniqueIndex = 0; techniqueIndex < techniques.size(); techniqueIndex++) {
@@ -79,10 +80,12 @@ final class BindingStructureCompiler implements BindingLayout.Compiler {
             }
             keptTechniques.add(techniques.get(techniqueIndex));
             keptEmbryos.add(rawSkill.getEmbryo(techniqueIndex));
+            keptSlots.add(rawSkill.assemblySlot(techniqueIndex));
             originalIndexes[projectedIndex] = techniqueIndex;
             projectedIndex++;
         }
-        Skill projected = new Skill(rawSkill.getName(), rawSkill.getType(), keptTechniques, keptEmbryos);
+        Skill projected = new Skill(rawSkill.getName(), rawSkill.getType(), keptTechniques, keptEmbryos, keptSlots,
+                rawSkill.routesBySegment());
         return BindingLayout.ready(projected, originalIndexes, plans);
     }
 
@@ -210,7 +213,8 @@ final class BindingStructureCompiler implements BindingLayout.Compiler {
             frozenTechniques.add(techniques.get(spanIndex));
             frozenEmbryos.add(rawSkill.getEmbryo(spanIndex));
         }
-        Skill frozenSkill = new Skill(rawSkill.getName(), rawSkill.getType(), frozenTechniques, frozenEmbryos);
+        Skill frozenSkill = new Skill(rawSkill.getName(), rawSkill.getType(), frozenTechniques, frozenEmbryos)
+                .withSegmentRouting(rawSkill.routesBySegment());
         List<ChainSegment> segments = TechniqueChain.split(frozenSkill);
         List<Technique> frozenList = frozenSkill.getTechniques();
         int frozenStart = bindIndex + 1;
@@ -228,7 +232,7 @@ final class BindingStructureCompiler implements BindingLayout.Compiler {
         }
         plans.put(domainIndex, BoundReleasePlan.create(domainIndex, bindIndex, members, frozenTechniques, frozenEmbryos,
                 firstDual >= 0, rawSkill.getType(), rawSkill.getName(), frozenOriginals, endInclusive + 1,
-                frozenOriginals, List.of()));
+                frozenOriginals, List.of()).routeBySegment(rawSkill.routesBySegment()));
         return null;
     }
 
@@ -301,7 +305,8 @@ final class BindingStructureCompiler implements BindingLayout.Compiler {
             frozenTechniques.add(techniques.get(rawIndex));
             frozenEmbryos.add(rawSkill.getEmbryo(rawIndex));
         }
-        Skill frozenSkill = new Skill(rawSkill.getName(), rawSkill.getType(), frozenTechniques, frozenEmbryos);
+        Skill frozenSkill = new Skill(rawSkill.getName(), rawSkill.getType(), frozenTechniques, frozenEmbryos)
+                .withSegmentRouting(rawSkill.routesBySegment());
         List<ChainSegment> frozenSegments = TechniqueChain.split(frozenSkill);
         CompiledReleaseStep compiled = CompiledReleaseStep.compile(frozenSkill, frozenTechniques, frozenSegments, 0.0);
         if (compiled != null && compiled.chargeRefusal != null) {
@@ -318,7 +323,7 @@ final class BindingStructureCompiler implements BindingLayout.Compiler {
         members = CooperativeCastRouter.stampDomain(frozenSkill, members);
         plans.put(domainIndex, BoundReleasePlan.create(domainIndex, bindIndex, members, frozenTechniques, frozenEmbryos,
                 true, rawSkill.getType(), rawSkill.getName(), frozenOriginals, nextOriginal, frozenOriginals,
-                chargedOriginals));
+                chargedOriginals).routeBySegment(rawSkill.routesBySegment()));
         return null;
     }
 
@@ -330,7 +335,8 @@ final class BindingStructureCompiler implements BindingLayout.Compiler {
         appendRaw(energyTechniques, techniques, localRaw);
         energyTechniques.add(host);
         int hostLocal = energyTechniques.size() - 1;
-        Skill energySkill = new Skill(rawSkill.getName(), rawSkill.getType(), energyTechniques);
+        Skill energySkill = new Skill(rawSkill.getName(), rawSkill.getType(), energyTechniques)
+                .withSegmentRouting(rawSkill.routesBySegment());
         return SkillChainPlan.frozenChainInput(energySkill, energyTechniques, hostLocal);
     }
 

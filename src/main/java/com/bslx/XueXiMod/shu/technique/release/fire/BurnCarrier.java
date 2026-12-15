@@ -33,7 +33,7 @@ public final class BurnCarrier {
         }
         long turn = entity.level().getServer() == null ? 0L : entity.level().getServer().getTickCount();
         BurnDispatch.tick(new EntityMemory(entity), pulse ->
-                FireDamage.strikeOnce(entity, pulse.casterId(), pulse.damage(), 0.0d, true),
+                strike(entity, pulse),
                 new EntityPurse(entity), turn);
     }
 
@@ -44,8 +44,33 @@ public final class BurnCarrier {
         }
         long turn = entity.level().getServer() == null ? 0L : entity.level().getServer().getTickCount();
         BurnDispatch.settleOpening(new EntityMemory(entity), pulse ->
-                FireDamage.strikeOnce(entity, pulse.casterId(), pulse.damage(), 0.0d, true),
+                strike(entity, pulse),
                 new EntityPurse(entity), turn);
+    }
+
+    /** 焚天、燎原和引燃在已捕获根且本体份为正时入账。其他轨道仍打原伤害。 */
+    private static void strike(LivingEntity entity, BurnPulse pulse) {
+        String techniqueId = activeTechnique(pulse.effectKey());
+        if (techniqueId == null || pulse.trainingRootId() == null || pulse.casterId() == null
+                || !Double.isFinite(pulse.damage()) || pulse.damage() <= 0.0d || pulse.damage() > Float.MAX_VALUE) {
+            FireDamage.strikeOnce(entity, pulse.casterId(), pulse.damage(), 0.0d, true);
+            return;
+        }
+        FireDamage.strikeAttributed(entity, pulse.casterId(), pulse.damage(), 0.0d, true,
+                pulse.trainingRootId(), techniqueId, pulse.directDamage(), entity.getUUID(), pulse.ordinal());
+    }
+
+    private static String activeTechnique(String effectKey) {
+        if ("xueximod:fire_fentian".equals(effectKey)) {
+            return "fire_fentian";
+        }
+        if ("xueximod:fire_liaoyuan".equals(effectKey)) {
+            return "fire_liaoyuan";
+        }
+        if (ResourceEffectKeys.KINDLE.equals(effectKey)) {
+            return "fire_kindle";
+        }
+        return null;
     }
 
     public static BurnLedger read(LivingEntity entity) {
@@ -150,6 +175,9 @@ public final class BurnCarrier {
             if (state.dynamicDemand()) {
                 tag.putInt("pricing", SharedSpec.DYNAMIC_CEILING);
             }
+        if (state.trainingRootId() != null) {
+            tag.putUUID("trainingRoot", state.trainingRootId());
+        }
             return tag;
         }
         ListTag damages = new ListTag();
@@ -172,11 +200,12 @@ public final class BurnCarrier {
         String kind = FuelMode.kind(version, tag.getString("fuel"));
         if (FuelMode.SHARED.equals(kind)) {
             int pricing = tag.contains("pricing", Tag.TAG_INT) ? tag.getInt("pricing") : SharedSpec.FIXED_FULL;
+            UUID trainingRootId = tag.hasUUID("trainingRoot") ? tag.getUUID("trainingRoot") : null;
             return new BurnTrackState(effectKey, false, tag.getUUID("cast"), casterId, tag.getUUID("target"),
                     tag.getInt("amount"), tag.getInt("tiers"), tag.getInt("remainder"), tag.getDouble("furnace"),
                     tag.getInt("interval"), tag.getInt("wait"), tag.getInt("cursor"), List.of(), FuelMode.SHARED,
                     tag.getInt("demand"), tag.getDouble("full"), tag.getInt("limit"), tag.getLong("layer"),
-                    pricing, tag.getDouble("furnace"));
+                    pricing, tag.getDouble("furnace"), trainingRootId);
         }
         ListTag damages = tag.getList("damages", Tag.TAG_DOUBLE);
         if (damages.isEmpty() || damages.size() > FireLimits.SEGMENT_CAP) {
@@ -188,7 +217,8 @@ public final class BurnCarrier {
         }
         return new BurnTrackState(effectKey, tag.getBoolean("exclusive"), tag.getUUID("cast"), casterId,
                 tag.getUUID("target"), tag.getInt("amount"), tag.getInt("tiers"), tag.getInt("remainder"),
-                tag.getDouble("furnace"), tag.getInt("interval"), tag.getInt("wait"), tag.getInt("cursor"), values);
+                tag.getDouble("furnace"), tag.getInt("interval"), tag.getInt("wait"), tag.getInt("cursor"), values,
+                tag.hasUUID("trainingRoot") ? tag.getUUID("trainingRoot") : null);
     }
 
     private static final class EntityMemory implements BurnDispatch.Memory {

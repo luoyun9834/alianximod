@@ -1,7 +1,10 @@
 package com.bslx.XueXiMod.shu.technique.release.contact;
 
 import com.bslx.XueXiMod.shu.technique.release.barrier.BarrierBody;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangEntity;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterPassage;
 import com.bslx.XueXiMod.shu.technique.release.relations.Relations;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
@@ -39,7 +42,13 @@ public final class ContactPolicy {
     }
 
     public static boolean mayBodyPass(Entity mover, BarrierBody wall) {
-        return wall != null && mayBodyPass(wall.ownerId(), mover);
+        if (wall == null) {
+            return false;
+        }
+        if (wall.level() instanceof ServerLevel level && level.getEntity(wall.ownerId()) instanceof DaozhangEntity) {
+            return DaozhangWaterPassage.mayPass(mover, wall);
+        }
+        return mayBodyPass(wall.ownerId(), mover);
     }
 
     public static boolean mayContactAffect(UUID ownerId, LivingEntity target) {

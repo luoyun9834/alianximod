@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.shu.technique.enchant.TideMarkSuccess;
 import com.bslx.XueXiMod.shu.technique.query.LivingCandidateQueries;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CaptureEndReason;
+import com.bslx.XueXiMod.shu.technique.release.clone.core.CapturedAttackSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneEntity;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneRuntime;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneService;
@@ -36,7 +37,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 服务端静止体积。只由分身运行时调用，自己不注册服务器 tick。
+ * 服务端捕获体积。只由分身运行时调用，自己不注册服务器 tick。
  * 空表立即返回。结束只交还同一张部署租约。
  */
 public final class ActorVolumeRuntime {
@@ -53,8 +54,10 @@ public final class ActorVolumeRuntime {
     private ActorVolumeRuntime() {
     }
 
-    public static boolean submit(@Nullable ActorVolumeSpec spec, @Nullable DeploymentLease lease) {
-        if (spec == null || lease == null || !ActorVolumeGeometry.usable(spec)) {
+    public static boolean submit(@Nullable ActorVolumeSpec spec, @Nullable DeploymentLease lease,
+                                 CapturedAttackSnapshot payload) {
+        if (spec == null || lease == null || !ActorVolumeGeometry.usable(spec)
+                || spec.adapterVersion() != payload.adapterVersion()) {
             return false;
         }
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
@@ -75,7 +78,7 @@ public final class ActorVolumeRuntime {
         if (ACTIVE.containsKey(spec.deploymentId())) {
             return false;
         }
-        ACTIVE.put(spec.deploymentId(), new ActiveVolume(spec, lease));
+        ACTIVE.put(spec.deploymentId(), new ActiveVolume(spec, lease, payload));
         return true;
     }
 
@@ -145,7 +148,7 @@ public final class ActorVolumeRuntime {
     }
 
     private static VolumeStep evaluate(MinecraftServer server, ActiveVolume active) {
-        ActorVolumeSpec spec = active.spec;
+        ActorVolumeSpec spec = active.spec.sweepForward(active.elapsedTicks * active.flightSpeed, active.flightSpeed);
         DeploymentLease lease = active.lease;
         if (released(lease)) {
             return VolumeStep.dropReleased();
@@ -160,7 +163,7 @@ public final class ActorVolumeRuntime {
         if (runtime == null || runtime.sessionToken() != spec.sessionToken()) {
             return VolumeStep.end(CaptureEndReason.SERVER_STOP);
         }
-        ActorPayloadAdapter adapter = ActorPayloadRegistry.find(TideSeverActorAdapter.TECHNIQUE_ID);
+        ActorPayloadAdapter adapter = ActorPayloadRegistry.find(active.payloadTechniqueId);
         if (adapter == null || adapter.version() != spec.adapterVersion()) {
             return VolumeStep.end(CaptureEndReason.ADAPTER_MISMATCH);
         }
@@ -190,6 +193,10 @@ public final class ActorVolumeRuntime {
         }
         if (!regionLoaded(level, bounds)) {
             return VolumeStep.end(CaptureEndReason.AREA_UNLOADED);
+        }
+        if (active.flightSpeed > 0.0D && (!pathLoaded(level, active.spec.eyeOrigin(), spec.eyeOrigin())
+                || solidBetween(level, owner, active.spec.eyeOrigin(), spec.eyeOrigin()))) {
+            return VolumeStep.end(CaptureEndReason.VOLUME_FINISHED);
         }
         VolumeStep settled = settle(server, level, owner, active, spec, bounds);
         if (!settled.retain()) {
@@ -236,10 +243,10 @@ public final class ActorVolumeRuntime {
                 continue;
             }
             Vec3 aimPoint = ActorVolumeGeometry.overlapPoint(spec, targetBounds);
-            if (aimPoint == null || !pathLoaded(level, spec.eyeOrigin(), aimPoint)) {
+            if (aimPoint == null || !pathLoaded(level, active.spec.eyeOrigin(), aimPoint)) {
                 continue;
             }
-            if (solidBetween(level, owner, spec.eyeOrigin(), aimPoint)) {
+            if (solidBetween(level, owner, active.spec.eyeOrigin(), aimPoint)) {
                 continue;
             }
             if (!DamagePermission.allows(owner, target) || CloneEntity.rejectsPulseTarget(owner, target)
@@ -368,12 +375,16 @@ public final class ActorVolumeRuntime {
     private static final class ActiveVolume {
         private final ActorVolumeSpec spec;
         private final DeploymentLease lease;
+        private final String payloadTechniqueId;
+        private final double flightSpeed;
         private final Set<UUID> attemptedIds = new LinkedHashSet<>();
         private int elapsedTicks;
 
-        private ActiveVolume(ActorVolumeSpec spec, DeploymentLease lease) {
+        private ActiveVolume(ActorVolumeSpec spec, DeploymentLease lease, CapturedAttackSnapshot payload) {
             this.spec = spec;
             this.lease = lease;
+            this.payloadTechniqueId = payload.payloadTechniqueId();
+            this.flightSpeed = payload.flightSpeed();
         }
     }
 

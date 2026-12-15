@@ -48,6 +48,7 @@ public final class GuardMitigation {
         boolean partialSuppress = MitigationCreditScope.suppressesMitigated(event.getEntity(), event.getSource());
         note.suppressCredit = drowningSuppress || partialSuppress;
         note.deflectionSuppress = partialSuppress;
+        note.roseSuppress = com.bslx.XueXiMod.status.wood.vine.VineMarkDamage.matches(event.getSource());
         note.poseKind = poseKind;
         note.incoming = incoming == null ? Vec3.ZERO : incoming;
         note.hurtAmount = event.getAmount();
@@ -77,7 +78,8 @@ public final class GuardMitigation {
                 if (note.event == null) {
                     continue;
                 }
-                if (MitigationCreditScope.allowsMitigatedCredit(note.credit, note.suppressCredit, note.deflectionSuppress)) {
+                if (MitigationCreditScope.allowsMitigatedCredit(note.credit, note.suppressCredit,
+                        note.deflectionSuppress) && !note.roseSuppress) {
                     ServerPlayer player = note.event.getEntity() instanceof ServerPlayer owner ? owner : null;
                     if (player != null) {
                         WaterMomentum.creditMitigated(player, note.credit);
@@ -151,5 +153,6 @@ public final class GuardMitigation {
         private boolean consumed;
         private boolean suppressCredit;
         private boolean deflectionSuppress;
+        private boolean roseSuppress;
     }
 }

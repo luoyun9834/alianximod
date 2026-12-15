@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.shu.technique.release.clone.capture.ActorPayloadRegistr
 import com.bslx.XueXiMod.shu.technique.release.clone.capture.ActorVolumeRuntime;
 import com.bslx.XueXiMod.shu.technique.release.clone.capture.ActorVolumeSpec;
 import com.bslx.XueXiMod.shu.technique.release.clone.capture.CapturedActionAuthority;
+import com.bslx.XueXiMod.network.WaterPhantomSegmentRelease;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -233,8 +234,15 @@ public final class CapturedResponseRuntime {
             failOpen(runtime, deployment, ticket, failure);
             return false;
         }
+        if (ticket.release() != null) {
+            return releaseGeneric(runtime, deployment, ticket);
+        }
         ActorPayloadAdapter adapter = ActorPayloadRegistry.find(ticket.payload().payloadTechniqueId());
-        if (adapter == null || adapter.version() != ticket.payload().adapterVersion()) {
+        if (adapter == null) {
+            failOpen(runtime, deployment, ticket, CaptureEndReason.ADAPTER_MISMATCH);
+            return false;
+        }
+        if (adapter.version() != ticket.payload().adapterVersion()) {
             failOpen(runtime, deployment, ticket, CaptureEndReason.ADAPTER_MISMATCH);
             return false;
         }
@@ -254,7 +262,7 @@ public final class CapturedResponseRuntime {
         }
         boolean submitted;
         try {
-            submitted = ActorVolumeRuntime.submit(volumeSpec, deployment.lease);
+            submitted = ActorVolumeRuntime.submit(volumeSpec, deployment.lease, ticket.payload());
         } catch (RuntimeException exception) {
             LOGGER.error("水幻形体积没有提交 deployment={}", ticket.deploymentId(), exception);
             submitted = false;
@@ -266,6 +274,25 @@ public final class CapturedResponseRuntime {
         PerformanceRecorder.add(PerfCounter.CLONE_RESPONSE_COMMITS, 1L);
         ClonePresentation.emitVolume(runtime.server(), ticket, deployment.body.spec, volumeCenter(ticket),
                 volumeSpec.volumeVisual());
+        scatter(runtime, deployment, ticket);
+        if (deployment.body.life == CloneLifeState.ACTIVE) {
+            runtime.endActor(deployment.body, CloneEndReason.BUDGET_SPENT);
+        }
+        return true;
+    }
+
+    private static boolean releaseGeneric(CloneRuntime runtime, CapturedDeployment deployment,
+                                          CapturedResponseTicket ticket) {
+        ServerPlayer owner = runtime.server().getPlayerList().getPlayer(ticket.ownerId());
+        boolean released = WaterPhantomSegmentRelease.release(owner, ticket.release(),
+                ticket.actorFrame().feetPosition(), ticket.actorFrame().eyeOrigin(),
+                ticket.actorFrame().lookUnit(), ticket.rootEventId());
+        if (!released || !deployment.lease.release()) {
+            failOpen(runtime, deployment, ticket, CaptureEndReason.FAILED_SUBMIT);
+            return false;
+        }
+        runtime.board.deployments.remove(deployment.lease.deploymentId());
+        dropDetached(runtime, deployment);
         scatter(runtime, deployment, ticket);
         if (deployment.body.life == CloneLifeState.ACTIVE) {
             runtime.endActor(deployment.body, CloneEndReason.BUDGET_SPENT);
@@ -337,6 +364,9 @@ public final class CapturedResponseRuntime {
             return CaptureEndReason.AREA_UNLOADED;
         }
         CapturedAttackSnapshot payload = ticket.payload();
+        if (ticket.release() != null) {
+            return null;
+        }
         if (!finitePositive(payload.depthBlocks()) || !finitePositive(payload.heightBlocks())
                 || !finitePositive(payload.widthBlocks()) || payload.lifetimeTicks() <= 0
                 || payload.configuredDamage() == null) {

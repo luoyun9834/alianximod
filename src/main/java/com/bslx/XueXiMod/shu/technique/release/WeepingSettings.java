@@ -29,4 +29,33 @@ public final class WeepingSettings {
     public static int drainStartFor(int lifeTicks) {
         return lifeTicks - drainSpan();
     }
+
+    /**
+     * 这一帘的填充、排空和最大落差。玩家垂丝仍用 {@link #standard()} 的原默认值。
+     */
+    public record FlowWindow(int fillTicks, int drainTicks, double fallLimit) {
+        public FlowWindow {
+            if (fillTicks < 1) {
+                fillTicks = 1;
+            }
+            if (drainTicks < 1) {
+                drainTicks = 1;
+            }
+            if (!Double.isFinite(fallLimit) || fallLimit <= 0.0) {
+                fallLimit = FALL_DISTANCE_LIMIT;
+            }
+        }
+
+        /** 排空从这一帘寿命的末尾回推。 */
+        public int drainStart(int lifeTicks) {
+            int safeLife = lifeTicks < 1 ? 1 : lifeTicks;
+            int start = safeLife - this.drainTicks;
+            return start < 0 ? 0 : start;
+        }
+    }
+
+    /** 玩家垂丝使用的原填充、排空和最大落差。 */
+    public static FlowWindow standard() {
+        return new FlowWindow(FILL_TICKS, drainSpan(), FALL_DISTANCE_LIMIT);
+    }
 }

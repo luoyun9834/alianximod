@@ -9,6 +9,8 @@ import com.bslx.XueXiMod.animation.core.math.Vec3f;
 import com.bslx.XueXiMod.animation.core.model.Armature;
 import com.bslx.XueXiMod.animation.runtime.ActionSampleContext;
 import com.bslx.XueXiMod.client.action.spacecut.SpaceCutScope;
+import com.bslx.XueXiMod.client.action.spacecut.SkeletalPoseLibrary;
+import com.bslx.XueXiMod.animation.runtime.DaojueActionIds;
 
 import net.minecraft.resources.ResourceLocation;
 
@@ -54,6 +56,9 @@ public final class ActionRenderQueries {
     public static RetargetedPose thirdPersonPose(Player player, float partialTick) {
         ActionSampleContext context = inspect(player, partialTick);
         if (!context.active()) {
+            return RetargetedPose.empty();
+        }
+        if (DaojueActionIds.matches(context.visualActionId()) && !SkeletalPoseLibrary.bound(context.visualActionId())) {
             return RetargetedPose.empty();
         }
         ResourceLocation visualId = context.visualActionId();

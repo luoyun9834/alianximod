@@ -10,13 +10,17 @@ import java.util.UUID;
  * 消费者不能通过这个对象改分身运行状态。
  */
 public record CooperationReservation(UUID token, long bodyGeneration, FamilyKey family, @Nullable CloneHandle body,
-                                     long expiryTick, boolean actorPresent) {
+                                     long expiryTick, @Nullable CancelReason rejection) {
     public CooperationReservation {
         if (token == null || family == null) {
             throw new IllegalArgumentException("协同预约不完整");
         }
-        if (actorPresent == (body == null)) {
+        if ((body == null) == (rejection == null)) {
             throw new IllegalArgumentException("协同预约的身体和占用标记不一致");
         }
+    }
+
+    public boolean actorPresent() {
+        return body != null;
     }
 }

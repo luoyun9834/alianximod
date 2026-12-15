@@ -32,6 +32,7 @@ import com.bslx.XueXiMod.shu.technique.release.clone.water.WaterPhantomDefinitio
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainDefinition;
 import com.bslx.XueXiMod.shu.technique.release.selfstatus.SelfStatusDefinition;
 import com.bslx.XueXiMod.shu.technique.sword.SwordEntity;
+import com.bslx.XueXiMod.shu.technique.release.sword.SwordLightProfile;
 
 /** 内置释放定义登记处。启动时写入注册表；不执行链，也不解释外部自定义实现。 */
 public final class ReleaseDefinitions {
@@ -70,7 +71,7 @@ public final class ReleaseDefinitions {
         ReleaseRegistry.register(define("rule_domain_bind", ReleaseKind.RULE, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.RULE_DOMAIN_BIND, false, false));
         ReleaseRegistry.register(define("rule_gather_energy", ReleaseKind.RULE, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.ATTACK, false, false, ChainCompatibility.ORDINARY, 1f, 2f));
         ReleaseRegistry.register(define("trajectory_3d_interleave", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.TRAJECTORY_SCATTER, false, false));
-        ReleaseRegistry.register(define("parasite_seed", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.DROP, true, 160, 0f, 0.5f, 0, false, true, false, false, ChainRole.ATTACK, true, false));
+        ReleaseRegistry.register(define("parasite_seed", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.DROP, true, 1, 0f, 0.5f, 0, false, false, false, false, ChainRole.EVENT_RESPONSE, false, false, ChainCompatibility.SPELL_WINDOW, 1f, 1f, false, false, false, false, 0f, 0, 0, false, false, false, 8, -1, false, false, false, null, null, false));
         ReleaseRegistry.register(cohortSword("tide_sever", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 6, 0f, 0.4f, 0, false, false, false, false, ChainRole.ATTACK, false, false));
         ReleaseRegistry.register(new WaterPhantomDefinition());
         ReleaseRegistry.register(cohortSword("stone_hammer", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 10, 0f, 1f, 0, false, false, false, false, ChainRole.ATTACK, false, false));
@@ -79,7 +80,7 @@ public final class ReleaseDefinitions {
         ReleaseRegistry.register(define("sword_come", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 20, 0f, 0.5f, 0, false, false, false, false, ChainRole.ATTACK, false, true, ChainCompatibility.MANIPULATION));
         ReleaseRegistry.register(define("sword_return_all", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 40, 0f, 0.5f, 0, false, false, false, false, ChainRole.ATTACK, false, true, ChainCompatibility.MANIPULATION));
         ReleaseRegistry.register(define("fire_pick_lamp", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 4, 0f, 0f, 0, false, false, false, false, ChainRole.ATTACK, false, false, ChainCompatibility.ORDINARY, 1f, 1f, true, true, true, true, 0f, 0, 0, false, false, false, 10, 2, true, false, false, null, null, false));
-        ReleaseRegistry.register(define("water_wave", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 4, 0f, 0f, 0, false, false, false, false, ChainRole.ATTACK, false, false, ChainCompatibility.ORDINARY, 1f, 1f, true, true, true, true, 0f, 0, 0, false, false, false, 8, 1, false, false, false, null, null, false));
+        ReleaseRegistry.register(define("water_wave", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 4, 0f, 0f, 0, false, false, false, false, ChainRole.ATTACK, false, false, ChainCompatibility.ORDINARY, 1f, 1f, true, true, true, false, 0f, 0, 0, false, false, false, 8, 1, false, false, false, null, null, false));
         ReleaseRegistry.register(define("water_disperse", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 4, 0f, 0f, 0, false, false, false, false, ChainRole.ATTACK, false, false, ChainCompatibility.ORDINARY, 1f, 1f, true, true, true, true, 0f, 0, 0, false, false, false, 12, 1, false, false, false, null, null, false));
         ReleaseRegistry.register(define("phantom_sword_surge", ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 1.5f, 0f, 0, false, false, false, false, ChainRole.ATTACK, false, true, ChainCompatibility.MANIPULATION, 1f, 1f, true, true, true, true, 0f, 0, 0, false, false, false, 12, 2, false, false, false, null, null, false));
         ReleaseRegistry.register(define("sword_guard", ReleaseKind.SELF_STATUS, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.EVENT_RESPONSE, false, false, ChainCompatibility.MANIPULATION, 1f, 1f, true, true, true, true, 0f, 0, 0, false, false, false, 4, 1, false, false, false, null, null, false));
@@ -103,7 +104,23 @@ public final class ReleaseDefinitions {
         ReleaseRegistry.register(ListedRelease.enchant("fire_detonate", ReleaseTag.TRIGGER));
         ReleaseRegistry.register(ListedRelease.gloomDomain(DomainDefinition.gloom()));
         ReleaseRegistry.register(ListedRelease.enchant("earth_break_ground", ReleaseTag.TRIGGER));
+        ReleaseRegistry.register(ListedRelease.enchant("peach_zhuozhuo", ReleaseTag.SUSTAINED));
         CloneReleaseDefinition.registerAll();
+        ReleaseRegistry.register(swordLight(SwordLightProfile.FLYING_EDGE_ID, 4));
+        ReleaseRegistry.register(swordLight(SwordLightProfile.CONDENSED_EDGE_ID, 7));
+        ReleaseRegistry.register(define("trajectory_piercing", ReleaseKind.RULE, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.TRAJECTORY_PIERCING, false, false));
+        ReleaseRegistry.register(define("rule_sequential_amplify", ReleaseKind.RULE, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.RULE_SEQUENTIAL_AMPLIFY, false, false));
+        ReleaseRegistry.register(define("rule_guided_release", ReleaseKind.RULE, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.RULE_GUIDED_RELEASE, false, false));
+        ReleaseRegistry.register(define(com.bslx.XueXiMod.shu.technique.effects.RoseThornBalance.WHIP_ID, ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT, false, 1, 0f, 0f, 0, false, false, false, false, ChainRole.ATTACK, false, false, ChainCompatibility.ORDINARY, 1f, 1f, false, false, false, false, 0f, 0, 0, false, false, false, 4, 0, false, false, false, null, null, false));
+        ReleaseRegistry.register(new com.bslx.XueXiMod.shu.technique.effects.RoseThornDrawRelease());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.snap());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.startled());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.flying());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.gathered());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.crimson());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.returning());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.wuling());
+        ReleaseRegistry.register(com.bslx.XueXiMod.shu.technique.effects.PeachHostRelease.kurong());
     }
 
     /** 命中实体上的剑术斩面、水弧或水带。幻剑和召回不走这里。 */
@@ -117,6 +134,39 @@ public final class ReleaseDefinitions {
                 role, trajectoryMutable, manipulatesSwordEntities, ChainCompatibility.ORDINARY, 1f, 1f,
                 true, true, true, true, 0f, 0, 0, true, false, false, -1, -1, false, false, false,
                 null, null, false);
+    }
+
+    /** 飞锋与凝锋。法力报价写死批准值，避免 4.5 取整后变成 9 或 10。 */
+    private static ReleaseDefinition swordLight(String releaseId, int explicitMana) {
+        ReleaseDefinition base = define(releaseId, ReleaseKind.HIT_VOLUME, ReleaseTag.TRIGGER, Trajectory.STRAIGHT,
+                true, SwordLightProfile.SWEEP_TICKS, (float) SwordLightProfile.SPEED_BLOCKS_PER_TICK,
+                (float) SwordLightProfile.DEFAULT_WIDTH_BLOCKS, 0,
+                false, false, false, false, ChainRole.ATTACK, false, false,
+                ChainCompatibility.ORDINARY, 1f, 1f, false, false, false, false, 0f, 0, 0,
+                false, false, false, explicitMana, 1, true, false, false, null, null, false);
+        return new ReleaseDefinition() {
+            @Override public String id() { return base.id(); }
+            @Override public ReleaseKind kind() { return base.kind(); }
+            @Override public ReleaseTag tag() { return base.tag(); }
+            @Override public Trajectory trajectory() { return base.trajectory(); }
+            @Override public boolean moving() { return base.moving(); }
+            @Override public int lifetimeTicks() { return base.lifetimeTicks(); }
+            @Override public float speed() { return base.speed(); }
+            @Override public float thickness() { return base.thickness(); }
+            @Override public ChainRole role() { return base.role(); }
+            @Override public boolean trajectoryMutable() { return false; }
+            @Override public int explicitManaCost() { return explicitMana; }
+            @Override public int explicitAssemblyCost() { return base.explicitAssemblyCost(); }
+            @Override public boolean requiresHeldSword() { return true; }
+            @Override public boolean acceptsPiercing() { return true; }
+            @Override public boolean acceptsSizedSweep() { return true; }
+            @Override public boolean prefersEarliestContact() { return true; }
+            @Override public boolean energyScalesLength() { return false; }
+            @Override public boolean energyScalesWidth() { return false; }
+            @Override public boolean energyScalesHeight() { return false; }
+            @Override public boolean energyScalesModel() { return false; }
+            @Override public boolean supportsStructuralPlanCache() { return true; }
+        };
     }
 
     private static ReleaseDefinition define(String releaseId, ReleaseKind kind, ReleaseTag tag, Trajectory trajectory,
@@ -389,11 +439,13 @@ public final class ReleaseDefinitions {
         motion("water_yielding_ribbon", true, false, false, "柔带");
         motion("water_weeping_arc", true, false, true, "垂丝");
         motion("space_cut", true, false, false, "空间切割");
-        motion("parasite_seed", true, false, true, "寄生种子");
+        motion("parasite_seed", false, false, true, "蔷薇伏棘");
         motion("tide_sever", true, false, true, "断潮");
         motion("stone_hammer", true, false, false, "岩槌");
         motion("metal_needle", true, true, true, "金针");
         motion("phantom_sword", true, true, false, "幻剑");
+        motion(SwordLightProfile.FLYING_EDGE_ID, true, true, false, "飞锋");
+        motion(SwordLightProfile.CONDENSED_EDGE_ID, true, true, false, "凝锋");
         motion("fire_liaoyuan", true, false, false, "燎原");
         motion("fire_liaoli", true, false, true, "燎里");
         ListedRelease.declareSpecialBalances();

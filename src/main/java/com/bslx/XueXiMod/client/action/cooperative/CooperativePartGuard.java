@@ -48,6 +48,7 @@ public final class CooperativePartGuard {
         private final float pitchRadians;
         private final float yawRadians;
         private final float rollRadians;
+        private final boolean visible;
 
         private SavedPart(ModelPart part) {
             this.part = part;
@@ -57,6 +58,7 @@ public final class CooperativePartGuard {
             this.pitchRadians = part.xRot;
             this.yawRadians = part.yRot;
             this.rollRadians = part.zRot;
+            this.visible = part.visible;
         }
 
         private void restore() {
@@ -66,6 +68,7 @@ public final class CooperativePartGuard {
             this.part.xRot = this.pitchRadians;
             this.part.yRot = this.yawRadians;
             this.part.zRot = this.rollRadians;
+            this.part.visible = this.visible;
         }
     }
 }

@@ -4,9 +4,13 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 
+import com.bslx.XueXiMod.status.wood.spectrum.FlowerSpectrumKind;
+import com.bslx.XueXiMod.status.wood.spectrum.FlowerSpectrumRecord;
+import com.bslx.XueXiMod.status.wood.spectrum.FlowerSpectrumStore;
+
 import java.util.UUID;
 
-/** 野蔷薇花谱。只记在玩家持久数据上，不写武器一次性附魔。 */
+/** 蓄薇花谱。只记在玩家持久数据上，不写武器一次性附魔，也不清掉其他花谱。 */
 public final class VineMarkSpectrum {
     private static final String ROOT = "xueximod_rose_spectrum";
     private static final String EXPIRE = "ExpireGameTime";
@@ -83,17 +87,31 @@ public final class VineMarkSpectrum {
         long duration = VineMarkBalance.spectrumDurationTicks();
         long gameTime = player.serverLevel().getGameTime();
         player.getPersistentData().putLong(key(), gameTime + duration);
+        FlowerSpectrumStore.replace(player, new FlowerSpectrumRecord(
+                FlowerSpectrumKind.ROSE, gameTime, gameTime + duration, ""));
     }
 
     public static boolean active(Player player) {
-        if (player == null || player.level().isClientSide() || !(player instanceof ServerPlayer serverPlayer)) {
+        if (player == null || player.level().isClientSide()) {
+            return false;
+        }
+        if (FlowerSpectrumStore.active(player, FlowerSpectrumKind.ROSE)) {
+            return true;
+        }
+        if (!(player instanceof ServerPlayer serverPlayer)) {
             return false;
         }
         CompoundTag data = serverPlayer.getPersistentData();
         if (!data.contains(key())) {
             return false;
         }
-        return serverPlayer.serverLevel().getGameTime() < data.getLong(key());
+        boolean live = serverPlayer.serverLevel().getGameTime() < data.getLong(key());
+        if (live) {
+            long opened = Math.max(0L, data.getLong(key()) - VineMarkBalance.spectrumDurationTicks());
+            FlowerSpectrumStore.replace(serverPlayer, new FlowerSpectrumRecord(
+                    FlowerSpectrumKind.ROSE, opened, data.getLong(key()), ""));
+        }
+        return live;
     }
 
     private static String key() {

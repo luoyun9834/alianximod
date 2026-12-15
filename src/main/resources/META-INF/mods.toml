@@ -67,6 +67,22 @@ description='''${mod_description}'''
     ordering="NONE"
     side="BOTH"
 
+# 玩家动画只在客户端播放。服务端只发轻量指令，不引用这个库。
+[[dependencies.${mod_id}]]
+    modId="playeranimator"
+    mandatory=true
+    versionRange="[1.0.2-rc1+1.20]"
+    ordering="AFTER"
+    side="CLIENT"
+
+# 肘、腰弯曲。缺了会被 playerAnimator 静默退成直臂，所以客户端必须装。
+[[dependencies.${mod_id}]]
+    modId="bendylib"
+    mandatory=true
+    versionRange="[4.0.0,)"
+    ordering="AFTER"
+    side="CLIENT"
+
 # Features are specific properties of the game environment, that you may want to declare you require. This example declares
 # that your mod requires GL version 3.2 or higher. Other features will be added. They are side aware so declaring this won't
 # stop your mod loading on the server for example.

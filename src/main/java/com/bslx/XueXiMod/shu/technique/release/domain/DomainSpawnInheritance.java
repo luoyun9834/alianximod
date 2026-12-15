@@ -335,6 +335,11 @@ public final class DomainSpawnInheritance {
         if (!transferable(typeId)) {
             return false;
         }
+        EnchantmentDefinition listed = EnchantmentRegistry.get(typeId);
+        if (listed != null && listed.explicitManaCost() >= 0 && listed.magicDamage(
+                ElementReaction.of(ShuAttribute.NONE, listed.element())) <= 0) {
+            return false;
+        }
         ReleaseDefinition release = ReleaseRegistry.get(typeId);
         if (release != null && release.tag() == ReleaseTag.SUSTAINED) {
             return false;

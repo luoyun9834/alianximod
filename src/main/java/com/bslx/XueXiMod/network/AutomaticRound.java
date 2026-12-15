@@ -28,6 +28,7 @@ import com.bslx.XueXiMod.shu.technique.release.entity.HostCast;
 import com.bslx.XueXiMod.shu.technique.release.field.FieldZones;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
 import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -99,8 +100,10 @@ final class AutomaticRound implements BoundReleases.Executor {
                 BoundMember scheduledMember = plan.members().get(memberOrdinal);
                 int launchTick = nowTick + launchGap(compiled, memberOrdinal, scheduledMember.memberOrdinal());
                 int scheduledOrdinal = memberOrdinal;
+                UUID memberCastId = UUID.randomUUID();
+                TrainingDamage.beginCast(memberCastId);
                 ChainScheduler.schedule(server, launchTick, () -> launchMemberGuarded(round, plan, context, token,
-                        frozenSkill, techniques, segments, batch, hostCast, compiled, scheduledOrdinal));
+                        frozenSkill, techniques, segments, batch, hostCast, compiled, scheduledOrdinal, memberCastId));
             }
             return round;
         } catch (RuntimeException failure) {
@@ -180,10 +183,10 @@ final class AutomaticRound implements BoundReleases.Executor {
     private static void launchMemberGuarded(OpenRound round, BoundReleasePlan plan, ReleaseExecutionContext context,
                                              LifetimeToken token, Skill frozenSkill, List<Technique> techniques,
                                              List<ChainSegment> segments, ReleaseBatch batch, HostCast hostCast,
-                                             CompiledReleaseStep compiled, int memberIndex) {
+                                             CompiledReleaseStep compiled, int memberIndex, UUID trainingCastId) {
         try {
             launchMember(round, plan, context, token, frozenSkill, techniques, segments, batch, hostCast, compiled,
-                    memberIndex);
+                    memberIndex, trainingCastId);
         } catch (Throwable failure) {
             round.haltRemainder();
             round.closeMember(memberIndex);
@@ -193,7 +196,8 @@ final class AutomaticRound implements BoundReleases.Executor {
     private static void launchMember(OpenRound round, BoundReleasePlan plan, ReleaseExecutionContext context,
                                      LifetimeToken token, Skill frozenSkill, List<Technique> techniques,
                                      List<ChainSegment> segments, ReleaseBatch batch, HostCast hostCast,
-                                     CompiledReleaseStep compiled, int memberIndex) {
+                                     CompiledReleaseStep compiled, int memberIndex, UUID trainingCastId) {
+        try (TrainingDamage.Scope trainingCast = TrainingDamage.cast(trainingCastId)) {
         if (round.blocksLaunch()) {
             round.closeMember(memberIndex);
             return;
@@ -217,7 +221,9 @@ final class AutomaticRound implements BoundReleases.Executor {
             return;
         }
         if (chargeTicks > 0) {
+            final UUID inheritedCastId = trainingCastId;
             ChainScheduler.schedule(server, nowTick + chargeTicks, () -> {
+                try (TrainingDamage.Scope delayedCast = TrainingDamage.cast(inheritedCastId)) {
                 try {
                     if (round.blocksLaunch()) {
                         round.closeMember(memberIndex);
@@ -242,11 +248,13 @@ final class AutomaticRound implements BoundReleases.Executor {
                     round.haltRemainder();
                     round.closeMember(memberIndex);
                 }
+                }
             });
             return;
         }
         finishMember(round, plan, context, token, frozenSkill, techniques, segments, batch, hostCast, compiled,
                 memberIndex);
+        }
     }
 
     private static void finishMember(OpenRound round, BoundReleasePlan plan, ReleaseExecutionContext context,
@@ -453,6 +461,7 @@ final class AutomaticRound implements BoundReleases.Executor {
         ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
         BirthLayout.Slot slot = new BirthLayout.Slot();
         slot.rootCastId = rootCastId;
+        slot.trainingCastId = TrainingDamage.castId();
         slot.resourceCommit = true;
         slot.resourceLoad = ownLoad;
         slot.bodyScaledBase = definition == null ? 0 : definition.bodyScaledSeedBase();
@@ -504,7 +513,8 @@ final class AutomaticRound implements BoundReleases.Executor {
         }
         castTechniques.add(techniques.get(view.hostIndex));
         castEmbryos.add(frozenSkill.getEmbryo(view.hostIndex));
-        Skill castSkill = new Skill(frozenSkill.getName(), frozenSkill.getType(), castTechniques, castEmbryos);
+        Skill castSkill = new Skill(frozenSkill.getName(), frozenSkill.getType(), castTechniques, castEmbryos)
+                .withSegmentRouting(frozenSkill.routesBySegment());
         return new MemberCastSlice(castSkill, castTechniques, castTechniques.size() - 1, List.copyOf(enchantLocals),
                 view.copyCount, view.chainInput, view.entityLock, view.drop);
     }

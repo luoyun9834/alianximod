@@ -5,11 +5,18 @@ import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionAttack;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionHost;
 import com.bslx.XueXiMod.shu.technique.release.deflection.HostContact;
 import com.bslx.XueXiMod.shu.technique.release.deflection.HostKey;
+import com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark;
+import com.bslx.XueXiMod.shu.technique.release.deflection.RingAoeBypass;
 import com.bslx.XueXiMod.shu.technique.release.event.ResponseWindowService;
 import com.bslx.XueXiMod.shu.technique.effects.SwordGuardEffect;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
@@ -90,6 +97,9 @@ public final class RingDeflectionHost implements DeflectionHost {
     /** 近战只走主人包络。没有合法受击者时为空。 */
     @Override
     public Optional<HostContact> intersectMelee(DeflectionAttack attack, Vec3 from, Vec3 toward, long gameTick) {
+        if (RingAoeBypass.matches(attack)) {
+            return Optional.empty();
+        }
         if (attack == null || attack.kind() != DeflectionAttack.Kind.MELEE || attack.victim() == null) {
             return Optional.empty();
         }
@@ -129,6 +139,15 @@ public final class RingDeflectionHost implements DeflectionHost {
         return new RingOrbitRoute(follow, contact.point(), incomingVelocity, gameTick, randomUnit, majorRadius);
     }
 
+    /** AOE 穿透不偏转、不扣水势、不叠紊乱。普通近战和单体箭仍接受。 */
+    @Override
+    public boolean eligible(DeflectionAttack context) {
+        if (RingAoeBypass.matches(context)) {
+            return false;
+        }
+        return context == null || !GuardSkipMark.skips(context.victim(), context.source());
+    }
+
     private boolean guardWindowOpen() {
         if (owner == null || serverLevel == null) {
             return false;
@@ -137,6 +156,61 @@ public final class RingDeflectionHost implements DeflectionHost {
     }
 
     private AABB readOwnerBody() {
+        ServerPlayer player = ownerPlayer();
+        if (player == null) {
+            return null;
+        }
+        return player.getBoundingBox();
+    }
+
+    /**
+     * 本 tick 还碰不到原版拾取盒，但沿飞行继续会在方块之前进入。
+     * 只决定水环是否让路，本身不是命中。
+     */
+    public boolean ownerHitStillAhead(Vec3 from, Vec3 toward, boolean blockLimited, Entity clipSource) {
+        if (!active() || blockLimited || clipSource == null || !finite(from) || !finite(toward)) {
+            return false;
+        }
+        AABB body = readOwnerBody();
+        ServerPlayer player = ownerPlayer();
+        if (body == null || player == null || serverLevel == null) {
+            return false;
+        }
+        AABB vanillaBody = body.inflate(RingBodyShell.PICK_INFLATE);
+        if (RingBodyShell.mayReachBody(vanillaBody, from, toward)) {
+            return false;
+        }
+        Vec3 travel = toward.subtract(from);
+        double travelLength = travel.length();
+        if (!Double.isFinite(travelLength) || travelLength < 1.0E-6D) {
+            return false;
+        }
+        double lookahead = player.position().distanceTo(from) + player.getBbWidth() + player.getBbHeight() + 1.0D;
+        if (lookahead < travelLength) {
+            lookahead = travelLength;
+        }
+        Vec3 farPoint = from.add(travel.scale(lookahead / travelLength));
+        Vec3 bodyEntry = RingBodyShell.entryPoint(vanillaBody, from, farPoint);
+        if (bodyEntry == null) {
+            return false;
+        }
+        BlockHitResult blockHit = serverLevel.clip(new ClipContext(from, bodyEntry, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, clipSource));
+        if (blockHit.getType() == HitResult.Type.MISS) {
+            return true;
+        }
+        double blockDistance = from.distanceToSqr(blockHit.getLocation());
+        double bodyDistance = from.distanceToSqr(bodyEntry);
+        return blockDistance + 1.0E-6D >= bodyDistance;
+    }
+
+    /** 这一击的受击者就是当前水环主人。 */
+    public boolean ownedBy(LivingEntity struck) {
+        ServerPlayer player = ownerPlayer();
+        return player != null && struck == player;
+    }
+
+    private ServerPlayer ownerPlayer() {
         if (serverLevel == null || owner == null || serverLevel.getServer() == null) {
             return null;
         }
@@ -144,7 +218,7 @@ public final class RingDeflectionHost implements DeflectionHost {
         if (player == null || !player.isAlive() || player.level() != serverLevel) {
             return null;
         }
-        return player.getBoundingBox();
+        return player;
     }
 
     private Vec3 readCenter() {

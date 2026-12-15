@@ -8,6 +8,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
 import net.minecraftforge.network.simple.SimpleChannel;
+import io.netty.buffer.Unpooled;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -17,10 +18,17 @@ import java.util.function.Supplier;
 
 /**
  * 术数据同步包 - 服务端→客户端
- * 同步剑术等级、法术等级、使用次数、已学术列表
+ * 同步剑术等级、法术等级、使用次数、已学术列表和按编号记下的许可
  * 供术管理GUI显示使用
  */
 public class ShuSyncPacket {
+    /** 客户端自定义负载上限。通道写在术数据前的一个区分字节也算在里面。 */
+    public static final int CLIENT_PAYLOAD_LIMIT = 1048576;
+    public static final int CHANNEL_INDEX_BYTES = 1;
+    private static final int SECTION_COUNT_BYTES = 4;
+    private static final int STRING_LENGTH_PREFIX = 1;
+    private static final int USAGE_VALUE_BYTES = 4;
+
     private final int swordLevel;
     private final int magicLevel;
     private final int swordUsage;
@@ -29,6 +37,7 @@ public class ShuSyncPacket {
     private final int magicUpperBound;
     private final Map<String, Integer> usageCounts;
     private final Set<String> learnedIds;
+    private final Set<String> permitIds;
 
     public ShuSyncPacket(PlayerShuData data) {
         this.swordLevel = data.getSwordLevel();
@@ -39,10 +48,11 @@ public class ShuSyncPacket {
         this.magicUpperBound = data.getMagicMax();
         this.usageCounts = new HashMap<>(data.getAllUsageCounts());
         this.learnedIds = new HashSet<>(data.getLearnedTechniqueIds());
+        this.permitIds = new HashSet<>(data.getDomainPermitIds());
     }
 
     private ShuSyncPacket(int swordLevel, int magicLevel, int swordUsage, int magicUsage, int magic, int magicUpperBound,
-                          Map<String, Integer> usageCounts, Set<String> learnedIds) {
+                          Map<String, Integer> usageCounts, Set<String> learnedIds, Set<String> permitIds) {
         this.swordLevel = swordLevel;
         this.magicLevel = magicLevel;
         this.swordUsage = swordUsage;
@@ -51,6 +61,18 @@ public class ShuSyncPacket {
         this.magicUpperBound = magicUpperBound;
         this.usageCounts = usageCounts;
         this.learnedIds = learnedIds;
+        this.permitIds = permitIds;
+    }
+
+    /** 这份玩家数据编成术数据负载后的字节数。超过客户端上限就不能先保存。 */
+    public static int payloadBytes(PlayerShuData data) {
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            new ShuSyncPacket(data).encode(buffer);
+            return buffer.readableBytes();
+        } finally {
+            buffer.release();
+        }
     }
 
     public void encode(FriendlyByteBuf buf) {
@@ -73,6 +95,11 @@ public class ShuSyncPacket {
             buf.writeUtf(entry.getKey());
             buf.writeInt(entry.getValue());
         }
+
+        buf.writeInt(permitIds.size());
+        for (String techniqueId : permitIds) {
+            buf.writeUtf(techniqueId);
+        }
     }
 
     public static ShuSyncPacket decode(FriendlyByteBuf buf) {
@@ -84,31 +111,52 @@ public class ShuSyncPacket {
         int magicUpperBound = buf.readInt();
 
         int learnedCount = buf.readInt();
-        if (learnedCount < 0 || learnedCount > 256) {
-            throw new io.netty.handler.codec.DecoderException("learnedCount 越界: " + learnedCount);
+        int learnedLimit = countLimit(buf, STRING_LENGTH_PREFIX, 2);
+        if (learnedCount < 0 || learnedCount > learnedLimit) {
+            throw new io.netty.handler.codec.DecoderException("learnedCount 无效: " + learnedCount);
         }
         Set<String> learnedIds = new HashSet<>();
         for (int learnedIndex = 0; learnedIndex < learnedCount; learnedIndex++) {
-            learnedIds.add(buf.readUtf());
+            learnedIds.add(readBoundedText(buf, 2));
         }
 
         int usageCount = buf.readInt();
-        if (usageCount < 0 || usageCount > 256) {
-            throw new io.netty.handler.codec.DecoderException("usageCount 越界: " + usageCount);
+        int usageLimit = countLimit(buf, STRING_LENGTH_PREFIX + USAGE_VALUE_BYTES, 1);
+        if (usageCount < 0 || usageCount > usageLimit) {
+            throw new io.netty.handler.codec.DecoderException("usageCount 无效: " + usageCount);
         }
         Map<String, Integer> usageCounts = new HashMap<>();
         for (int usageIndex = 0; usageIndex < usageCount; usageIndex++) {
-            usageCounts.put(buf.readUtf(), buf.readInt());
+            String techniqueId = readBoundedText(buf, 1);
+            if (buf.readableBytes() < USAGE_VALUE_BYTES + SECTION_COUNT_BYTES) {
+                throw new io.netty.handler.codec.DecoderException("usageCount 被截断: " + usageCount);
+            }
+            usageCounts.put(techniqueId, buf.readInt());
         }
 
-        return new ShuSyncPacket(swordLevel, magicLevel, swordUsage, magicUsage, magic, magicUpperBound, usageCounts, learnedIds);
+        int permitCount = buf.readInt();
+        int permitLimit = countLimit(buf, STRING_LENGTH_PREFIX, 0);
+        if (permitCount < 0 || permitCount > permitLimit) {
+            throw new io.netty.handler.codec.DecoderException("permitCount 无效: " + permitCount);
+        }
+        Set<String> permitIds = new HashSet<>();
+        for (int permitIndex = 0; permitIndex < permitCount; permitIndex++) {
+            permitIds.add(readBoundedText(buf, 0));
+        }
+        if (buf.isReadable()) {
+            throw new io.netty.handler.codec.DecoderException("术数据同步包超出已解析字段");
+        }
+
+        return new ShuSyncPacket(swordLevel, magicLevel, swordUsage, magicUsage, magic, magicUpperBound,
+                usageCounts, learnedIds, permitIds);
     }
 
     public void handle(Supplier<NetworkEvent.Context> contextSupplier) {
         contextSupplier.get().enqueueWork(() -> {
             // 在客户端存储同步数据
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
-                ClientShuCache.update(swordLevel, magicLevel, swordUsage, magicUsage, magic, magicUpperBound, usageCounts, learnedIds);
+                ClientShuCache.update(swordLevel, magicLevel, swordUsage, magicUsage, magic, magicUpperBound,
+                        usageCounts, learnedIds, permitIds);
             });
         });
         contextSupplier.get().setPacketHandled(true);
@@ -121,6 +169,57 @@ public class ShuSyncPacket {
                 ShuSyncPacket::decode,
                 ShuSyncPacket::handle
         );
+    }
+
+    /** 按已到达的剩余字节、每条最小开销和后续必须字段，限制本段条数。 */
+    private static int countLimit(FriendlyByteBuf buf, int entryOverhead, int followingSections) {
+        int reservedBytes = followingSections * SECTION_COUNT_BYTES;
+        int availableBytes = buf.readableBytes() - reservedBytes;
+        if (availableBytes < 0 || entryOverhead < 1) {
+            return 0;
+        }
+        return availableBytes / entryOverhead;
+    }
+
+    /** 读取一条编号，并给后续必须的计数字段留出字节。长度仍由现有 UTF 限制检查。 */
+    private static String readBoundedText(FriendlyByteBuf buf, int followingSections) {
+        int reservedBytes = followingSections * SECTION_COUNT_BYTES;
+        if (buf.readableBytes() < STRING_LENGTH_PREFIX + reservedBytes) {
+            throw new io.netty.handler.codec.DecoderException("术式编号被截断");
+        }
+        int markedReader = buf.readerIndex();
+        int textBytes = readTextLength(buf, reservedBytes);
+        if (buf.readableBytes() < textBytes + reservedBytes) {
+            buf.readerIndex(markedReader);
+            throw new io.netty.handler.codec.DecoderException("术式编号长度被截断: " + textBytes);
+        }
+        buf.readerIndex(markedReader);
+        return buf.readUtf();
+    }
+
+    /** 先读现有 UTF 的变长长度，确认正文和后续计数字段都还在包里。 */
+    private static int readTextLength(FriendlyByteBuf buf, int reservedBytes) {
+        int markedReader = buf.readerIndex();
+        int length = 0;
+        int shift = 0;
+        for (int prefixIndex = 0; prefixIndex < 5; prefixIndex++) {
+            if (buf.readableBytes() <= reservedBytes) {
+                buf.readerIndex(markedReader);
+                throw new io.netty.handler.codec.DecoderException("术式编号长度被截断");
+            }
+            int current = buf.readUnsignedByte();
+            length |= (current & 0x7F) << shift;
+            if ((current & 0x80) == 0) {
+                if (length < 0) {
+                    buf.readerIndex(markedReader);
+                    throw new io.netty.handler.codec.DecoderException("术式编号长度无效");
+                }
+                return length;
+            }
+            shift += 7;
+        }
+        buf.readerIndex(markedReader);
+        throw new io.netty.handler.codec.DecoderException("术式编号长度无效");
     }
 
     public static class Registration implements NetworkPacket {
@@ -143,9 +242,10 @@ public class ShuSyncPacket {
         private static int magicUpperBound = 0;
         private static final Map<String, Integer> usageCounts = new HashMap<>();
         private static final Set<String> learnedIds = new HashSet<>();
+        private static Set<String> permitIds = Set.of();
 
         public static void update(int swordLevel, int magicLevel, int swordUsage, int magicUsage, int magic, int magicUpperBound,
-                                  Map<String, Integer> usageCounts, Set<String> learnedIds) {
+                                  Map<String, Integer> usageCounts, Set<String> learnedIds, Set<String> permitIds) {
             ClientShuCache.swordLevel = swordLevel;
             ClientShuCache.magicLevel = magicLevel;
             ClientShuCache.swordUsage = swordUsage;
@@ -156,6 +256,7 @@ public class ShuSyncPacket {
             ClientShuCache.usageCounts.putAll(usageCounts);
             ClientShuCache.learnedIds.clear();
             ClientShuCache.learnedIds.addAll(learnedIds);
+            ClientShuCache.permitIds = Set.copyOf(permitIds);
         }
 
         public static int getSwordLevel() { return swordLevel; }
@@ -168,11 +269,16 @@ public class ShuSyncPacket {
         public static boolean hasLearned(String techniqueId) { return learnedIds.contains(techniqueId); }
         public static Set<String> getLearnedIds() { return learnedIds; }
         public static Map<String, Integer> getUsageCounts() { return usageCounts; }
+        public static Set<String> getPermitIds() { return permitIds; }
+        public static boolean hasPermit(String techniqueId) { return permitIds.contains(techniqueId); }
 
         /**
          * 检查术是否已解锁（客户端版本）
          */
         public static boolean isUnlocked(Technique technique) {
+            if (permitIds.contains(technique.getId())) {
+                return true;
+            }
             if (technique.getType() == com.bslx.XueXiMod.shu.TechniqueType.UNIVERSAL
                     || technique.getType() == com.bslx.XueXiMod.shu.TechniqueType.MOVEMENT) {
                 return true;

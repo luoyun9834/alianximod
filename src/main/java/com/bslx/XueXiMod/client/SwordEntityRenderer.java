@@ -4,20 +4,12 @@ import com.bslx.XueXiMod.XueXiMod;
 import com.bslx.XueXiMod.shu.technique.release.entity.ReleaseEntities;
 import com.bslx.XueXiMod.shu.technique.sword.SwordEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.ItemRenderer;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
-import net.minecraft.world.item.DiggerItem;
-import net.minecraft.world.item.ItemDisplayContext;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.SwordItem;
-import net.minecraft.world.item.TridentItem;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -44,37 +36,12 @@ public class SwordEntityRenderer extends EntityRenderer<SwordEntity> {
     @Override
     public void render(SwordEntity entity, float entityYaw, float partialTicks, PoseStack pose,
                        MultiBufferSource buffer, int packedLight) {
-        pose.pushPose();
-        ItemStack shown = entity.swordItem();
-        if (entity.uprightFace()) {
-            CameraFacingClient.orientUprightCameraYaw(
-                    pose,
-                    entity.uprightFacingEffect(),
-                    this.entityRenderDispatcher.camera.getPosition(),
-                    entity.getX(),
-                    entity.getZ());
+        if (SwordFlightVisual.rendersMount(entity)) {
+            SwordFlightVisual.render(entity, partialTicks, pose, buffer, packedLight, this.itemRenderer);
         } else {
-            float yaw = Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot());
-            float pitch = Mth.lerp(partialTicks, entity.xRotO, entity.getXRot());
-            // Vertex order: straighten the diagonal sword sprite onto +Y, cancel FIXED's Y 180, lay that axis along entity forward.
-            pose.mulPose(Axis.YP.rotationDegrees(-yaw));
-            pose.mulPose(Axis.XP.rotationDegrees(pitch + 90.0F));
-            pose.mulPose(Axis.YP.rotationDegrees(180.0F));
+            SwordArrayVisual.render(entity, partialTicks, pose, buffer, packedLight, this.itemRenderer);
         }
-        if (usesDiagonalSprite(shown)) {
-            pose.mulPose(Axis.ZP.rotationDegrees(-45.0F));
-        }
-        this.itemRenderer.renderStatic(shown, ItemDisplayContext.FIXED, packedLight,
-                OverlayTexture.NO_OVERLAY, pose, buffer, entity.level(), entity.getId());
-        pose.popPose();
         super.render(entity, entityYaw, partialTicks, pose, buffer, packedLight);
-    }
-
-    /** 原版剑和工具贴图是斜的。立体模型的外部武器不再多转 45 度。 */
-    private static boolean usesDiagonalSprite(ItemStack stack) {
-        if (stack.isEmpty()) return false;
-        var item = stack.getItem();
-        return item instanceof SwordItem || item instanceof DiggerItem || item instanceof TridentItem;
     }
 
     @Override

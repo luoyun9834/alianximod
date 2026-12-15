@@ -4,6 +4,7 @@ import com.bslx.XueXiMod.network.DomainSyncPacket;
 import com.bslx.XueXiMod.player.MagicPool;
 import com.bslx.XueXiMod.shu.balance.BalanceKeys;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.player.ManaPaymentReceipt;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.shu.Technique;
@@ -18,6 +19,9 @@ import com.bslx.XueXiMod.shu.technique.release.domain.motion.ReleaseMotionLedger
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.StillWaterLease;
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.VolumeMotionKind;
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.VolumeMotionRuntime;
+import com.bslx.XueXiMod.shu.technique.release.domain.motion.VortexWaterRuntime;
+import com.bslx.XueXiMod.shu.technique.release.water.stillness.WaterStillnessDomains;
+import com.bslx.XueXiMod.shu.technique.release.water.stillness.WaterStillnessRuntime;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -167,6 +171,9 @@ public final class DomainService {
         if (player == null || source == null || definition == null || !(player.level() instanceof ServerLevel level)) {
             return false;
         }
+        if (com.bslx.XueXiMod.shu.technique.release.domain.DomainDefinition.BUBBLE_ID.equals(definition.balanceId())) {
+            return false;
+        }
         ReleaseInput frozen = input == null ? ReleaseInput.BASE : input;
         int scaledLife = frozenLife(definition, frozen);
         if (!PlayerShuData.get(player).isUnlocked(source)) {
@@ -174,6 +181,10 @@ public final class DomainService {
             return false;
         }
         int count = Math.max(1, copies);
+        boolean stillness = WaterStillnessDomains.matches(definition);
+        if (stillness) {
+            count = 1;
+        }
         int now = level.getServer().getTickCount();
         if (placedTick != now) {
             PLACED_THIS_TICK.clear();
@@ -190,6 +201,10 @@ public final class DomainService {
         if (PLACED_THIS_TICK.contains(claim)) {
             return true;
         }
+        if (stillness && !WaterStillnessDomains.canOpen(player)) {
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§c水势不足"));
+            return false;
+        }
         int unitCost = definition.balanceId().isEmpty()
                 ? definition.initialCost()
                 : SpecialBalance.mana(definition.balanceId(), BalanceKeys.MANA_COST, definition.initialCost());
@@ -204,6 +219,7 @@ public final class DomainService {
             return false;
         }
         List<DomainInstance> pending = new ArrayList<>();
+        ManaPaymentReceipt receipt = null;
         for (int copyOrdinal = 0; copyOrdinal < count; copyOrdinal++) {
             Vec3 targetFeet = feet;
             if (castContext != null) {
@@ -227,11 +243,19 @@ public final class DomainService {
             pending.add(new DomainInstance(player.getUUID(), level, geometry, definition, now, scaledLife, boundPlan));
         }
         if (!reserved) {
-            ManaPaymentReceipt receipt = ManaPaymentReceipt.charge(player, bill, true);
+            receipt = ManaPaymentReceipt.charge(player, bill, true);
             if (receipt == null) {
                 discard(pending);
                 return false;
             }
+        }
+        if (stillness && !WaterStillnessDomains.spendOpening(player)) {
+            if (receipt != null) {
+                receipt.refund(player);
+            }
+            discard(pending);
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§c水势不足"));
+            return false;
         }
         int placedOrdinal = 0;
         for (DomainInstance domain : pending) {
@@ -242,8 +266,12 @@ public final class DomainService {
             }
             NetherDomainCycle.attach(domain, load, rootCastId);
             ACTIVE.add(domain);
+            DaojueCastPose.published(player);
             if (domain.definition().motionKind() == VolumeMotionKind.VORTEX_HOST) {
                 ReleaseMotionLedger.retain(domain);
+                if (VortexWaterRuntime.formsTornado(domain)) {
+                    domain.capRemainingLife(now, level.getGameTime(), DomainDefinition.vortexLifetime(true));
+                }
             }
             if (domain.definition().placesStillWater()) {
                 StillWaterLease.fill(domain);
@@ -256,6 +284,9 @@ public final class DomainService {
         }
         if (!reserved && bill > 0) {
             MagicPool.showBalance(player);
+        }
+        if (stillness) {
+            WaterStillnessDomains.replaceOlder(player, pending.get(0));
         }
         PLACED_THIS_TICK.add(claim);
         return true;
@@ -289,11 +320,13 @@ public final class DomainService {
             }
         }
         DomainPulses.fire(ACTIVE, now);
+        PressureStrike.tick(server, ACTIVE, now);
         List<DomainInstance> activeSnapshot = List.copyOf(ACTIVE);
         DomainBindingRuntime.tick(server, now, activeSnapshot);
         NetherDomainCycle.tick(server);
         VolumeMotionRuntime.tick(server);
         DomainEnchantPulse.tick(server, now);
+        WaterStillnessRuntime.tick(server);
     }
 
     /** 按实例标识查找活动领域。标识为空或找不到时返回空。 */

@@ -9,7 +9,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
@@ -133,11 +132,11 @@ public final class LiaoliRingTrail {
         }
         pose.popPose();
         if (drewOrdinary) {
-            buffers.endBatch(RenderType.entityTranslucentEmissive(
+            buffers.endBatch(WorldFxMaterial.emissive(
                     new ResourceLocation(XueXiMod.MOD_ID, LiaoliV6Layout.REAR_RING)));
         }
         if (drewBlue) {
-            buffers.endBatch(RenderType.entityTranslucentEmissive(NetherBlueFlame.sheet("liaoli_rear_ring.png")));
+            buffers.endBatch(WorldFxMaterial.emissive(NetherBlueFlame.sheet("liaoli_rear_ring.png")));
         }
     }
 

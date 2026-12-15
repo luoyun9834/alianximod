@@ -69,6 +69,13 @@ public class SwordEntity extends Entity {
             SynchedEntityData.defineId(SwordEntity.class, EntityDataSerializers.OPTIONAL_UUID);
     private static final EntityDataAccessor<Boolean> DATA_UPRIGHT_FACE =
             SynchedEntityData.defineId(SwordEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Byte> DATA_FLIGHT_VISUAL =
+            SynchedEntityData.defineId(SwordEntity.class, EntityDataSerializers.BYTE);
+    private static final byte FLIGHT_SHOWN = 1;
+    private static final byte FLIGHT_PROPELLED = 2;
+    private static final byte FLIGHT_SUPPORTED = 4;
+    private static final byte FLIGHT_LIFT = 8;
+    private static final byte FLIGHT_DRIVE = 16;
 
     UUID owner = UUID.randomUUID();
     private int hoverTicks;
@@ -107,6 +114,9 @@ public class SwordEntity extends Entity {
     public boolean vineSpectrumEligible;
     float copiedDamage = 1f;
     int tideMarks;
+    UUID directCastId;
+    String directTechniqueId;
+    UUID recallCastId;
     boolean surgeFlight;
     double surgeSpeed;
     float surgeDamage;
@@ -118,6 +128,10 @@ public class SwordEntity extends Entity {
     private boolean keepDropHeading;
     private SwordFlightMount flightMount;
     private final ClientTrack clientTrack = new ClientTrack();
+    private boolean clientArrayFromKnown;
+    private int clientArrayFromState = -1;
+    private double clientArrayFromY;
+    private double clientArrayTargetY;
 
     public SwordEntity(EntityType<? extends SwordEntity> type, Level level) {
         super(type, level);
@@ -149,6 +163,7 @@ public class SwordEntity extends Entity {
             weaponDamage *= frame.fieldDamageScale;
         }
         sword.copiedDamage = SpecialBalance.contributed("phantom_sword", weaponDamage);
+        SwordDamageAccount.captureBirth(sword, "phantom_sword");
         sword.burnSeconds = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.FIRE_ASPECT, copy) * 4;
         if (frame != null) {
             sword.trackingEnabled = frame.tracking;
@@ -185,6 +200,7 @@ public class SwordEntity extends Entity {
         sword.entityData.set(DATA_ITEM, stack.copy());
         sword.entityData.set(DATA_STATE, HOVER);
         sword.copiedDamage = 0.0F;
+        SwordDamageAccount.captureBirth(sword, "sword_flight");
         sword.flyDirection = new Vec3(0.0D, 1.0D, 0.0D);
         sword.noPhysics = false;
         sword.setNoGravity(true);
@@ -199,11 +215,13 @@ public class SwordEntity extends Entity {
             this.noPhysics = false;
             this.setNoGravity(true);
             this.copiedDamage = 0.0F;
+            publishFlightVisual();
         }
     }
 
     public void detachFlightMount() {
         this.flightMount = null;
+        this.entityData.set(DATA_FLIGHT_VISUAL, (byte) 0);
     }
 
     public SwordFlightMount flightMount() {
@@ -212,6 +230,52 @@ public class SwordEntity extends Entity {
 
     public boolean carriesFlight() {
         return this.flightMount != null;
+    }
+
+    /** 客户端只读的承载外观。0 表示这不是一把正在展示的御剑。 */
+    public boolean flightPresentation() {
+        return (this.entityData.get(DATA_FLIGHT_VISUAL) & FLIGHT_SHOWN) != 0;
+    }
+
+    public boolean flightPropelled() {
+        return (this.entityData.get(DATA_FLIGHT_VISUAL) & FLIGHT_PROPELLED) != 0;
+    }
+
+    public boolean flightSupported() {
+        return (this.entityData.get(DATA_FLIGHT_VISUAL) & FLIGHT_SUPPORTED) != 0;
+    }
+
+    /** 客户端只读的短风方向。0 表示当前没有新风。 */
+    public int flightAirMode() {
+        byte visual = this.entityData.get(DATA_FLIGHT_VISUAL);
+        if ((visual & FLIGHT_DRIVE) != 0) {
+            return SwordFlightEffect.AIR_DRIVE;
+        }
+        if ((visual & FLIGHT_LIFT) != 0) {
+            return SwordFlightEffect.AIR_LIFT;
+        }
+        return SwordFlightEffect.AIR_CLEAR;
+    }
+
+    public void publishFlightVisual() {
+        if (this.flightMount == null) {
+            this.entityData.set(DATA_FLIGHT_VISUAL, (byte) 0);
+            return;
+        }
+        byte visual = FLIGHT_SHOWN;
+        if (this.flightMount.propelled()) {
+            visual |= FLIGHT_PROPELLED;
+        }
+        if (this.flightMount.supported()) {
+            visual |= FLIGHT_SUPPORTED;
+        }
+        int airMode = this.flightMount.airMode();
+        if (airMode == SwordFlightEffect.AIR_DRIVE) {
+            visual |= FLIGHT_DRIVE;
+        } else if (airMode == SwordFlightEffect.AIR_LIFT) {
+            visual |= FLIGHT_LIFT;
+        }
+        this.entityData.set(DATA_FLIGHT_VISUAL, visual);
     }
 
     /** 承载朝向只取玩家水平视线，玩家模型继续直立。 */
@@ -240,6 +304,7 @@ public class SwordEntity extends Entity {
         sword.entityData.set(DATA_STATE, FLY);
         sword.flyDirection = player.getLookAngle().normalize();
         sword.copiedDamage = SwordEntityMotion.damageOf(stack);
+        SwordDamageAccount.captureBirth(sword, "sword_flight");
         sword.burnSeconds = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.FIRE_ASPECT, stack) * 4;
         sword.setYRot(player.getYRot());
         sword.setXRot(player.getXRot());
@@ -248,6 +313,20 @@ public class SwordEntity extends Entity {
 
     public UUID ownerUuid() {
         return this.entityData.get(DATA_OWNER).orElse(this.owner);
+    }
+
+    void rememberDirectCast(UUID castId, String techniqueId) {
+        if (castId == null || techniqueId == null || techniqueId.isBlank()) {
+            return;
+        }
+        this.directCastId = castId;
+        this.directTechniqueId = techniqueId;
+    }
+
+    void rememberRecallCast(UUID castId) {
+        if (castId != null) {
+            this.recallCastId = castId;
+        }
     }
 
     @Override
@@ -330,6 +409,7 @@ public class SwordEntity extends Entity {
         this.surgeDamage = PhantomSwordSurgeEffect.FLIGHT_DAMAGE;
         setUprightFace(false);
         setState(FLY);
+        SwordDamageAccount.captureBirth(this, "phantom_sword_surge");
         this.setDeltaMovement(Vec3.ZERO);
         SwordEntityMotion.aim(this, this.flyDirection);
     }
@@ -441,6 +521,7 @@ public class SwordEntity extends Entity {
         setUprightFace(false);
         this.returnSpot = SwordEntityMotion.approachPoint(this, eyeSpot);
         setState(RETURN);
+        SwordDamageAccount.captureRecall(this);
         this.realFalls = false;
         this.setDeltaMovement(Vec3.ZERO);
     }
@@ -472,6 +553,7 @@ public class SwordEntity extends Entity {
         SwordVortex.assignOrbit(this);
         SwordVortex.arm(this);
         setState(VORTEX);
+        SwordDamageAccount.captureBirth(this, "sword_return_all");
         this.setDeltaMovement(Vec3.ZERO);
         if (attempt != null) {
             attempt.reportAccepted();
@@ -576,6 +658,17 @@ public class SwordEntity extends Entity {
     }
 
     @Override
+    public boolean shouldRiderSit() {
+        return this.flightMount == null && !flightPresentation();
+    }
+
+    /** 承载只由服务端推进。返回乘客会让 1.20.1 客户端成为载具权威，并把剑吸回没有飞行逻辑的静止位置。 */
+    @Override
+    public LivingEntity getControllingPassenger() {
+        return null;
+    }
+
+    @Override
     protected boolean canAddPassenger(Entity passenger) {
         return this.flightMount != null && this.getPassengers().isEmpty();
     }
@@ -604,6 +697,54 @@ public class SwordEntity extends Entity {
 
     int state() {
         return this.entityData.get(DATA_STATE);
+    }
+
+    /** 已同步到客户端的状态。只读，不推进服务端状态。 */
+    public int syncedState() {
+        return state();
+    }
+
+    /** 位置包覆盖坐标前记下这把剑的状态和高度，供同帧升剑使用。 */
+    public void noteClientArrayAnchor() {
+        if (!this.level().isClientSide() || this.clientArrayFromKnown) {
+            return;
+        }
+        this.clientArrayFromKnown = true;
+        this.clientArrayFromState = state();
+        this.clientArrayFromY = this.getY();
+        this.clientArrayTargetY = this.getY();
+    }
+
+    /** 插值起点写回后确认本帧终点。状态包晚到时仍保留这个起点。 */
+    public void settleClientArrayAnchor() {
+        if (!this.level().isClientSide() || !this.clientArrayFromKnown) {
+            return;
+        }
+        this.clientArrayTargetY = this.getY();
+        this.clientArrayFromKnown = false;
+    }
+
+    public boolean hasClientArrayAnchor() {
+        return this.clientArrayFromKnown;
+    }
+
+    public int clientArrayFromState() {
+        return this.clientArrayFromState;
+    }
+
+    public double clientArrayFromY() {
+        return this.clientArrayFromY;
+    }
+
+    public double clientArrayTargetY() {
+        return this.clientArrayTargetY;
+    }
+
+    public void clearClientArrayAnchor() {
+        this.clientArrayFromKnown = false;
+        this.clientArrayFromState = -1;
+        this.clientArrayFromY = 0.0D;
+        this.clientArrayTargetY = 0.0D;
     }
 
     void setState(int state) {
@@ -639,6 +780,7 @@ public class SwordEntity extends Entity {
         this.entityData.define(DATA_PHANTOM, true);
         this.entityData.define(DATA_OWNER, Optional.empty());
         this.entityData.define(DATA_UPRIGHT_FACE, false);
+        this.entityData.define(DATA_FLIGHT_VISUAL, (byte) 0);
     }
 
     /** 客户端先记下插值起点，避免非生物实体瞬移。 */
@@ -667,6 +809,7 @@ public class SwordEntity extends Entity {
         super.tick();
         if (this.level().isClientSide()) {
             this.clientTrack.afterClientTick(this);
+            this.settleClientArrayAnchor();
             return;
         }
         if (this.flightMount != null) {
@@ -945,6 +1088,7 @@ public class SwordEntity extends Entity {
         this.surgeDamage = tag.contains("SurgeDamage")
                 ? tag.getFloat("SurgeDamage")
                 : PhantomSwordSurgeEffect.FLIGHT_DAMAGE;
+        SwordDamageAccount.load(this, tag);
         boolean arrayKeepsSurge = state() == ARRAY_HOLD && this.arrayResumeState == FLY;
         if (!this.surgeFlight || (state() != FLY && !arrayKeepsSurge)) {
             this.surgeFlight = false;
@@ -1031,11 +1175,13 @@ public class SwordEntity extends Entity {
         }
         tag.putDouble("SurgeSpeed", this.surgeSpeed);
         tag.putFloat("SurgeDamage", this.surgeDamage);
+        SwordDamageAccount.save(this, tag);
         SwordEntityMotion.saveFlight(this, tag);
     }
 
     @Override
     public void remove(Entity.RemovalReason reason) {
+        this.clearClientArrayAnchor();
         HitPayloads.clear(this);
         super.remove(reason);
     }

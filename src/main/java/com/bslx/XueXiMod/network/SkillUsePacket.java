@@ -12,6 +12,7 @@ import com.bslx.XueXiMod.player.ManaPaymentReceipt;
 import com.bslx.XueXiMod.player.PlayerBoundSkills;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.shu.Technique;
+import com.bslx.XueXiMod.shu.TechniqueManager;
 import com.bslx.XueXiMod.skill.SkillType;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkActions;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime;
@@ -33,7 +34,9 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseKind;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.TrajectoryRulePreview;
+import com.bslx.XueXiMod.shu.technique.release.chain.ChainModifierPlan;
 import com.bslx.XueXiMod.shu.technique.release.barrier.BarrierService;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.release.bind.BindingLayout;
 import com.bslx.XueXiMod.shu.technique.release.bind.BoundReleasePlan;
 import com.bslx.XueXiMod.shu.technique.release.bind.BoundReleases;
@@ -62,6 +65,8 @@ import com.bslx.XueXiMod.shu.technique.release.selfstatus.SelfStatusCommit;
 import com.bslx.XueXiMod.shu.technique.release.water.CastSource;
 import com.bslx.XueXiMod.shu.technique.release.water.WaterBeatBridge;
 import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.training.TrainingDamage;
+import com.bslx.XueXiMod.training.TrainingDummyInteraction;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -88,8 +93,11 @@ public class SkillUsePacket {
     public static final int GESTURE_ONCE = 0;
     public static final int GESTURE_HOLD = 1;
     public static final int GESTURE_DROP = 2;
+    public static final int GESTURE_CANCEL = 3;
 
     private static final ThreadLocal<Boolean> ANNOUNCE = ThreadLocal.withInitial(() -> Boolean.TRUE);
+    private static final ThreadLocal<Boolean> CHARGE_RELEASE = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> CHARGE_PERMIT = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private final int slotIndex;
     private final int holdGesture;
@@ -116,16 +124,40 @@ public class SkillUsePacket {
                 if (player == null) {
                     return;
                 }
+                if (holdGesture == GESTURE_CANCEL) {
+                    DaojueChargeSession.release(player, slotIndex, false);
+                    HoldRepeat.suspend(player, slotIndex);
+                    HoldRepeat.cancelPress(player.getUUID(), slotIndex);
+                    HoldRepeat.closeGuided(player.getUUID(), slotIndex);
+                    return;
+                }
                 if (holdGesture == GESTURE_DROP) {
-                    HoldRepeat.drop(player, slotIndex);
+                    if (slotIndex == 0) {
+                        CHARGE_PERMIT.set(Boolean.TRUE);
+                        try {
+                            DaojueChargeSession.release(player, slotIndex, true);
+                        } finally {
+                            CHARGE_PERMIT.set(Boolean.FALSE);
+                        }
+                    }
+                    HoldRepeat.dropPhysical(player, slotIndex);
+                    HoldRepeat.closeGuided(player.getUUID(), slotIndex);
                     return;
                 }
                 if (holdGesture == GESTURE_HOLD) {
+                    if (slotIndex == 0 && DaojueChargeSession.begin(player, slotIndex)) {
+                        HoldRepeat.suspend(player, slotIndex);
+                        return;
+                    }
+                    if (slotIndex == 0 && com.bslx.XueXiMod.item.DaojueChargeStaff.marked(player.getMainHandItem())) {
+                        HoldRepeat.suspend(player, slotIndex);
+                        return;
+                    }
                     HoldRepeat.arm(player, slotIndex);
                 }
                 boolean keep = offer(player, slotIndex, true);
                 if (holdGesture == GESTURE_HOLD && !keep) {
-                    HoldRepeat.drop(player, slotIndex);
+                    HoldRepeat.suspend(player, slotIndex);
                 }
             } finally {
                 PerformanceRecorder.end(PerfMetric.RELEASE_REQUEST, releaseStart);
@@ -136,12 +168,44 @@ public class SkillUsePacket {
 
     /** 尝试放当前这一发。冷却中或魔力不够时仍保持按住；装配不合法时松开。 */
     static boolean offer(ServerPlayer player, int slotIndex, boolean announce) {
+        return offer(player, slotIndex, announce, false);
+    }
+
+    /**
+     * 测试命令的单次入口。仍走槽 0 的真实施法，返回现有接受或拒绝结果。
+     * 按住会话未松开时不进入施法。
+     */
+    public static CastTiming offerOnce(ServerPlayer player, int slotIndex) {
+        if (player == null || slotIndex != 0 || HoldRepeat.held(player.getUUID(), slotIndex)
+                || com.bslx.XueXiMod.network.DaojueChargeSession.holding(player)) {
+            return CastTiming.rejected();
+        }
         boolean previous = ANNOUNCE.get();
+        boolean previousCharge = CHARGE_RELEASE.get();
+        ANNOUNCE.set(Boolean.TRUE);
+        CHARGE_RELEASE.set(Boolean.FALSE);
+        try {
+            return new SkillUsePacket(slotIndex, GESTURE_ONCE).offerTimed(player);
+        } finally {
+            ANNOUNCE.set(previous);
+            CHARGE_RELEASE.set(previousCharge);
+        }
+    }
+
+    /** 蓄满松手的这一次仍走原施法链，但成功视觉改记为敕出。 */
+    static boolean offer(ServerPlayer player, int slotIndex, boolean announce, boolean chargeRelease) {
+        if (chargeRelease && !Boolean.TRUE.equals(CHARGE_PERMIT.get())) {
+            return false;
+        }
+        boolean previous = ANNOUNCE.get();
+        boolean previousCharge = CHARGE_RELEASE.get();
         ANNOUNCE.set(announce);
+        CHARGE_RELEASE.set(chargeRelease);
         try {
             return new SkillUsePacket(slotIndex, GESTURE_ONCE).offerNow(player);
         } finally {
             ANNOUNCE.set(previous);
+            CHARGE_RELEASE.set(previousCharge);
         }
     }
 
@@ -153,30 +217,44 @@ public class SkillUsePacket {
     }
 
     private boolean offerNow(ServerPlayer player) {
+        CastTiming timing = offerTimed(player);
+        if (timing.kind() == CastTiming.HELD) {
+            return true;
+        }
+        return timing.accepted() ? true : timing.lacksMana();
+    }
+
+    private CastTiming offerTimed(ServerPlayer player) {
         ItemStack mainHand = player.getItemInHand(InteractionHand.MAIN_HAND);
         boolean staff = StaffItem.holds(mainHand);
         double cooldownReduction = 0.0;
         Double attributeDamageBonus = null;
         if (staff) {
             if (slotIndex != 0) {
-                return false;
+                return CastTiming.rejected();
             }
             String staffRefusal = StaffSkills.castRefusal(player, mainHand);
             if (staffRefusal != null) {
                 player.displayClientMessage(Component.translatable(staffRefusal), true);
-                return false;
+                return CastTiming.rejected();
             }
             StaffData data = ((StaffItem) mainHand.getItem()).data();
             cooldownReduction = data.cooldownReduction();
             attributeDamageBonus = data.attributeDamageBonus();
         } else {
+            if (slotIndex == 0 && com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.readsMixedChain(player)) {
+                return castPeachMixed(player, mainHand);
+            }
             if (slotIndex < 0 || slotIndex > 3) {
-                return false;
+                return CastTiming.rejected();
             }
             if (!SkillCarrier.canRelease(mainHand)) {
+                if (slotIndex == 0 && mainHand.isEmpty() && TrainingDummyInteraction.aimedAtDummy(player)) {
+                    return CastTiming.rejected();
+                }
                 Skill peek = PlayerBoundSkills.get(player, slotIndex);
                 if (peek == null || !SkillSegmentMath.allowsEmptyHandSwordCast(player, peek)) {
-                    return false;
+                    return CastTiming.rejected();
                 }
             }
         }
@@ -184,27 +262,31 @@ public class SkillUsePacket {
         Skill skill = staff ? StaffSkills.asSkill(mainHand) : PlayerBoundSkills.get(player, slotIndex);
         if (skill == null) {
             tell(player, "§c这个槽位还没有装配剑技");
-            return false;
+            return CastTiming.rejected();
         }
         if (!TechniqueAccess.skillAllowed(skill)) {
             tell(player, TechniqueAccess.DENIAL_TEXT);
-            return false;
+            return CastTiming.rejected();
         }
-        String heldSwordRefusal = HeldSwordGate.refusal(mainHand, skill.getTechniques());
-        if (heldSwordRefusal != null) {
-            if (Boolean.TRUE.equals(ANNOUNCE.get())) {
-                HeldSwordGate.tellLimited(player, heldSwordRefusal);
-            }
-            return false;
-        }
+        List<Integer> capturedSwordIndexes = List.of();
         if (staff) {
             CaptureCarrierCheck checked = ActorCaptureCarrierGate.inspect(skill, true, false);
             if (checked.decision() == CaptureCarrierDecision.REFUSED
                     || checked.decision() == CaptureCarrierDecision.DRAFT) {
                 tell(player, checked.playerText());
-                return false;
+                return CastTiming.rejected();
             }
             List<Technique> listedChain = skill.getTechniques();
+            if (checked.decision() == CaptureCarrierDecision.READY && checked.plan() != null) {
+                List<Integer> exemptions = new ArrayList<>();
+                for (int techniqueIndex = 0; techniqueIndex < listedChain.size(); techniqueIndex++) {
+                    Technique listed = listedChain.get(techniqueIndex);
+                    if (ActorCaptureCarrierGate.permitsCapturedType(checked, techniqueIndex, listed)) {
+                        exemptions.add(techniqueIndex);
+                    }
+                }
+                capturedSwordIndexes = exemptions;
+            }
             for (int techniqueIndex = 0; techniqueIndex < listedChain.size(); techniqueIndex++) {
                 Technique listed = listedChain.get(techniqueIndex);
                 if (listed == null || listed.getType() != TechniqueType.SWORD) {
@@ -215,15 +297,29 @@ public class SkillUsePacket {
                     continue;
                 }
                 tell(player, "§c剑术不能由法杖释放");
-                return false;
+                return CastTiming.rejected();
             }
+        }
+        String heldSwordRefusal = HeldSwordGate.refusal(mainHand, skill.getTechniques(), capturedSwordIndexes);
+        if (heldSwordRefusal != null) {
+            if (Boolean.TRUE.equals(ANNOUNCE.get())) {
+                HeldSwordGate.tellLimited(player, heldSwordRefusal);
+            }
+            return CastTiming.rejected();
         }
 
         if (CastCooldown.busy(player, mainHand, slotIndex)) {
             if (Boolean.TRUE.equals(ANNOUNCE.get())) {
                 DebugLog.log("释放中断：槽" + (slotIndex + 1) + " 链条尚未结束");
             }
-            return true;
+            if (staff && slotIndex == 0 && com.bslx.XueXiMod.item.DaojueChargeStaff.marked(mainHand)) {
+                return CastTiming.rejected();
+            }
+            return CastTiming.held();
+        }
+        if (staff && slotIndex == 0 && com.bslx.XueXiMod.item.DaojueChargeStaff.marked(mainHand)
+                && !Boolean.TRUE.equals(CHARGE_RELEASE.get())) {
+            return CastTiming.rejected();
         }
         DebugLog.log("释放槽" + (slotIndex + 1) + " " + skill.getName());
 
@@ -233,15 +329,9 @@ public class SkillUsePacket {
         try {
         CastTiming timing = executeSkill(player, skill, mainHand, slotIndex, cooldownReduction, attributeDamageBonus);
         if (!timing.accepted()) {
-            return timing.lacksMana();
+            return timing;
         }
-        if (!timing.settlesLater()) {
-            CastCooldown.mark(player, mainHand, slotIndex, timing.replayTick());
-            DebugLog.log("释放时刻 开始=" + timing.startedTick() + " 末段=" + timing.finishedTick() + " 重放=" + timing.replayTick());
-        } else {
-            DebugLog.log("双重释放已接受，冷却等到这一发结束");
-        }
-
+        finishAcceptedCast(player, mainHand, slotIndex, timing);
         PlayerShuData data = PlayerShuData.get(player);
         boolean leveledUp = false;
         for (Technique technique : timing.fired()) {
@@ -255,10 +345,86 @@ public class SkillUsePacket {
         if (leveledUp) {
             ModNetwork.sendToPlayer(player, new ShuSyncPacket(data));
         }
-        return true;
+        return timing;
         } finally {
             VineMarkActions.disarmSword();
         }
+    }
+
+    private CastTiming castPeachMixed(ServerPlayer player, ItemStack mainHand) {
+        if (!com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.holdsBoundSword(player)) {
+            return CastTiming.rejected();
+        }
+        Skill skill = com.bslx.XueXiMod.status.wood.peach.PeachMixedChain.read(player);
+        if (skill == null) {
+            tell(player, "§c灼灼混合链还没有装配");
+            return CastTiming.rejected();
+        }
+        String refusal = ChainAdmission.refusal(skill.getTechniques());
+        if (refusal != null) {
+            tell(player, "§c" + refusal);
+            return CastTiming.rejected();
+        }
+        if (CastCooldown.busy(player, mainHand, 0)) {
+            return CastTiming.held();
+        }
+        CastTiming timing = executeSkill(player, skill, mainHand, 0, 0.0d, null);
+            if (timing.accepted()) {
+                finishAcceptedCast(player, mainHand, 0, timing);
+                syncProficiency(player, timing.fired());
+            }
+            return timing;
+    }
+
+    /** 和普通载体同一套熟练度同步。条件链的 fired 为空，不会把结算时已经记下的术式再记一次。 */
+    private static void syncProficiency(ServerPlayer player, List<Technique> fired) {
+        if (player == null || fired == null || fired.isEmpty()) {
+            return;
+        }
+        PlayerShuData data = PlayerShuData.get(player);
+        boolean leveledUp = false;
+        for (Technique technique : fired) {
+            if (technique == null) {
+                continue;
+            }
+            data.incrementUsage(technique.getId());
+            if (data.addUsageAndTryLevelUp(technique.getType(), player)) {
+                leveledUp = true;
+            }
+        }
+        PlayerShuData.save(player, data);
+        if (leveledUp) {
+            ModNetwork.sendToPlayer(player, new ShuSyncPacket(data));
+        }
+    }
+
+    /** 普通载体和烁灼混合链共用成功收尾。延迟会话仍由实际结算者提交一次冷却。 */
+    private static void finishAcceptedCast(ServerPlayer player, ItemStack weapon, int slot, CastTiming timing) {
+        if (!timing.settlesLater()) {
+            CastCooldown.mark(player, weapon, slot, timing.replayTick());
+            DebugLog.log("释放时刻 开始=" + timing.startedTick() + " 末段=" + timing.finishedTick() + " 重放=" + timing.replayTick());
+            return;
+        }
+        DebugLog.log("双重释放已接受，冷却等到这一发结束");
+    }
+
+    private CastTiming castPeachToggle(ServerPlayer player) {
+        com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.ToggleResult result =
+                com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.tryToggle(player);
+        if (result == com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.ToggleResult.REFUSED) {
+            return CastTiming.rejected();
+        }
+        int nowTick = player.getServer().getTickCount();
+        return CastTiming.accepted(nowTick, nowTick, nowTick, List.of(TechniqueManager.getById("peach_zhuozhuo")));
+    }
+
+    private static boolean peachToggleOnly(List<Technique> techniques) {
+        return SkillSegmentMath.peachToggleOnly(techniques);
+    }
+
+    /** 原始链是否应在批量编译和分步前交给灼灼桃花开关。切片后的单步不能反过来冒充整链。 */
+    static boolean routesPeachToggle(Skill skill) {
+        return skill != null && peachToggleOnly(skill.getTechniques());
     }
 
     /**
@@ -266,7 +432,8 @@ public class SkillUsePacket {
      * 计划或拒绝都不再回到主人循环。
      */
     private CastTiming routeCapture(ServerPlayer player, Skill skill, ItemStack weapon, int slot,
-                                    double cooldownReduction, Double attributeDamageBonus, float weaponBonus) {
+                                    double cooldownReduction, Double attributeDamageBonus, float weaponBonus,
+                                    List<List<Integer>> steps, int cursor) {
         boolean staffCarrier = StaffItem.holds(weapon) && slot == 0;
         if (StaffItem.holds(weapon)) {
             String rawFault = StaffSkills.rawEntryFault(weapon);
@@ -275,6 +442,13 @@ public class SkillUsePacket {
                 tell(player, rawFault != null ? rawFault : ActorCaptureTexts.CHAIN_MISMATCH);
                 return CastTiming.rejected();
             }
+        }
+        ActorCaptureInspection inspection = ActorCaptureCompiler.inspect(skill);
+        if (inspection.status() == ActorCaptureStatus.NOT_APPLICABLE) {
+            return null;
+        }
+        if (!captureStep(skill, steps, cursor)) {
+            return null;
         }
         Vec3 rawLook = player.getLookAngle();
         Vec3 lookUnit = rawLook;
@@ -295,10 +469,6 @@ public class SkillUsePacket {
                 slot,
                 staffCarrier,
                 serverGameTick);
-        ActorCaptureInspection inspection = ActorCaptureCompiler.inspect(skill);
-        if (inspection.status() == ActorCaptureStatus.NOT_APPLICABLE) {
-            return null;
-        }
         HoldRepeat.drop(player, slot);
         if (inspection.status() != ActorCaptureStatus.PLAN || inspection.plan() == null) {
             tell(player, inspection.playerText());
@@ -321,6 +491,23 @@ public class SkillUsePacket {
             return CastTiming.rejected();
         }
         return CastTiming.accepted(nowTick, nowTick, replayTick, List.of(fired));
+    }
+
+    private static boolean captureStep(Skill skill, List<List<Integer>> steps, int cursor) {
+        if (skill == null || steps == null || steps.isEmpty()) {
+            return true;
+        }
+        if (cursor < 0 || cursor >= steps.size()) {
+            return false;
+        }
+        List<Technique> techniques = skill.getTechniques();
+        for (int index : steps.get(cursor)) {
+            if (index >= 0 && index < techniques.size()
+                    && ActorCaptureCompiler.hostsCapture(techniques.get(index))) {
+                return true;
+            }
+        }
+        return false;
     }
 
 
@@ -368,11 +555,26 @@ public class SkillUsePacket {
         }
         double weaponDamage = player.getAttribute(Attributes.ATTACK_DAMAGE).getValue();
         float weaponBonus = (float) Math.max(0, weaponDamage - 1.0);
-        CastTiming captureTiming = routeCapture(player, skill, weapon, slot, cooldownReduction, attributeDamageBonus, weaponBonus);
+        boolean openedHere = DaojueCastPose.currentMark() == 0;
+        int daojueMark = openedHere ? DaojueCastPose.open(player) : DaojueCastPose.currentMark();
+        try {
+        if (routesPeachToggle(skill)) {
+            return castPeachToggle(player);
+        }
+        List<List<Integer>> captureSteps = ChainSteps.list(skill);
+        String captureSignature = ChainSteps.signature(skill);
+        int captureCursor = captureSteps.isEmpty() ? 0
+                : ChainProgress.current(player, weapon, slot, captureSignature, captureSteps.size());
+        Skill captureSkill = captureSteps.isEmpty() ? skill : ChainSteps.slice(skill, captureSteps.get(captureCursor));
+        CastTiming captureTiming = routeCapture(player, skill, weapon, slot,
+                cooldownReduction, attributeDamageBonus, weaponBonus, captureSteps, captureCursor);
         if (captureTiming != null) {
+            if (captureTiming.accepted() && !captureSteps.isEmpty()) {
+                ChainProgress.advance(player, weapon, slot, captureSignature, captureSteps.size());
+            }
             return captureTiming;
         }
-        BatchReleasePlan batchPlan = BatchReleaseCompiler.compile(skill, cooldownReduction);
+        BatchReleasePlan batchPlan = BatchReleaseCompiler.compile(captureSkill, cooldownReduction);
         if (batchPlan != null) {
             if (batchPlan.refusalKey() != null) {
                 player.displayClientMessage(Component.translatable(batchPlan.refusalKey()), true);
@@ -380,7 +582,7 @@ public class SkillUsePacket {
             }
             return BatchCastSession.open(player, weapon, slot, skill, batchPlan, weaponBonus, attributeDamageBonus);
         }
-        BindingLayout bindingLayout = BindingLayout.compile(skill);
+        BindingLayout bindingLayout = BindingLayout.compile(captureSkill);
         if (bindingLayout.failed()) {
             List<StructureFault> layoutFaults = bindingLayout.faults();
             String faultText = layoutFaults.isEmpty() ? "领域绑定后面没有可绑定的攻击" : layoutFaults.get(0).message();
@@ -399,7 +601,7 @@ public class SkillUsePacket {
         }
         CastSource castSource = WaterBeatBridge.capture(player, slot);
 
-        Skill offeredSkill = skill;
+        Skill offeredSkill = captureSkill;
         CompiledCastPlan castPlan = CastPlanCache.lookup(player.getServer(), offeredSkill);
         boolean plannedStepped = false;
         int plannedCooldown = 0;
@@ -482,6 +684,9 @@ public class SkillUsePacket {
         if (!stepped && segments.isEmpty() && legalEnchantChain(techniques)) {
             return imprintEnchantChain(player, skill, techniques, cooldownReduction);
         }
+        if (!stepped && peachToggleOnly(techniques)) {
+            return castPeachToggle(player);
+        }
         boolean hasSwordManip = SkillSegmentMath.hasSwordManipulation(techniques);
         if (!hasPlayable) {
             tell(player, "§c当前剑技没有可释放的伤害术式");
@@ -517,8 +722,9 @@ public class SkillUsePacket {
                 tell(player, "§c" + memberRefusal);
                 return CastTiming.rejected();
             }
-            return CastExecutionSession.open(player, weapon, slot, castSource, skill, techniques, segments, dualPlan, weaponBonus,
+            CastTiming dualTiming = CastExecutionSession.open(player, weapon, slot, castSource, skill, techniques, segments, dualPlan, weaponBonus,
                     stepSignature, stepCount, planContext, domainOpening);
+            return dualTiming;
         }
 
         String contactRefusal = ContactCast.refusal(skill, segments);
@@ -545,6 +751,7 @@ public class SkillUsePacket {
             return CastTiming.insufficient();
         }
         ManaPaymentReceipt pressReceipt = MagicPool.lastReceipt(player.getUUID());
+        DaojueCastPose.noteCharge(daojueMark, pressReceipt);
         if (cost > 0) {
             MagicPool.showBalance(player);
         }
@@ -584,10 +791,17 @@ public class SkillUsePacket {
         int lastStartTick = openedTick;
         Technique tailTechnique = null;
         int failedFromIndex = -1;
+        boolean stepFailed = false;
+        final UUID trainingCastId = UUID.randomUUID();
+        TrainingDamage.beginCast(trainingCastId);
+        TrainingDamage.rememberOrigin(trainingCastId, weapon, skill == null || skill.getName() == null ? "" : skill.getName(), slot);
         try {
+        try (TrainingDamage.Scope trainingCast = TrainingDamage.cast(trainingCastId)) {
         ReleaseBatch.open(player, skill);
         if (ReleaseBatch.current() != null) {
             ReleaseBatch.current().bindSustainSlot(slot);
+            ReleaseBatch.current().installPiercing(ChainModifierPlan.compile(techniques,
+                    skill.assemblySlots(), ChainModifierPlan.layoutColumns(skill)));
             ExplicitHostOffers.capture(ReleaseBatch.current(), skill, techniques, segments, domainOpening, player,
                     "chain:" + domainOpening.laneToken());
         }
@@ -596,7 +810,6 @@ public class SkillUsePacket {
         ChainSegment previous = null;
         boolean removedRuleWarned = false;
         boolean enchantImprinted = false;
-        boolean stepFailed = false;
 
         int segmentIndex = 0;
         while (segmentIndex < segments.size()) {
@@ -622,6 +835,13 @@ public class SkillUsePacket {
             }
 
             ReleaseDefinition actionDef = ReleaseRegistry.get(action.getId());
+            if (action != null && "peach_zhuozhuo".equals(action.getId())) {
+                com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.tryToggle(player);
+                tailTechnique = action;
+                segmentIndex += 1;
+                previous = segment;
+                continue;
+            }
             if (action.isEnchantment() && (actionDef == null || actionDef.domain() == null)) {
                 if (!enchantImprinted) {
                     SkillChainPlan.imprintEnchant(player, skill, techniques, 1);
@@ -692,10 +912,11 @@ public class SkillUsePacket {
             }
             if (SkillSegmentMath.isOperationHost(role) || (actionDef != null && actionDef.manipulatesSwordEntities())) {
                 ReleaseInput chainInput = SkillChainPlan.frozenChainInput(skill, techniques, segment.actionIndex(), planContext);
-                ChainScheduler.schedule(player.getServer(), startTick,
+                                ChainScheduler.schedule(player.getServer(), startTick,
+                        SkillSegmentRunner.withTrainingCast(trainingCastId,
                         SkillSegmentRunner.buildSegmentRunner(player, action, techniques, segment.actionIndex(), weapon, 0f, false,
                                 EnchantmentResolution.empty(), null, false, false, null, 0, 1, ReleaseBatch.current(),
-                                EnchantBonus.NONE, 0, null, chainInput, planContext));
+                                EnchantBonus.NONE, 0, null, chainInput, planContext)));
                 if (conditionalChain) {
                     rememberOrdinarySuccess(ordinarySucceeded, action);
                 }
@@ -704,7 +925,7 @@ public class SkillUsePacket {
                 previous = segment;
                 continue;
             }
-            if (role == ChainRole.ACTION) {
+            if (ChainSteps.opensActionWindow(action)) {
                 SkillChainPlan.ModifierPlan plan = SkillChainPlan.collectModifiers(skill, segments, techniques, segmentIndex + 1, planContext);
                 if (plan.attackSegment >= 0) {
                     SkillChainPlan.ModifierPlan captured = plan;
@@ -718,12 +939,14 @@ public class SkillUsePacket {
                             failedFromIndex = segmentIndex;
                             break;
                         }
-                        int memberCount = Math.max(0, captured.volleys) * Math.max(0, captured.copies);
+                        Technique pricedAttack = techniques.get(segments.get(captured.attackSegment).actionIndex());
+                        int memberCount = Math.max(0, captured.volleys)
+                                * Math.max(0, SkillChainPlan.pricedCopies(pricedAttack, captured.copies));
                         UncommittedShare.Pool reservedShares = UncommittedShare.reserve(pressReceipt, attackShare, memberCount);
                         AttackBudgetWindow window = AttackBudgetWindow.open(player, castLevel, castEpoch, reservedShares,
-                                castSkill, techniques, segments, captured, weaponBonus, castSource, planContext);
+                                castSkill, techniques, segments, captured, weaponBonus, castSource, planContext, pressReceipt);
                         ReleaseInput actionInput = SkillChainPlan.frozenChainInput(skill, techniques, segment.actionIndex(), planContext);
-                        ChainScheduler.schedule(player.getServer(), startTick, () -> {
+                                                ChainScheduler.schedule(player.getServer(), startTick, SkillSegmentRunner.withTrainingCast(trainingCastId, () -> {
                             if (!window.ownerPresent() || !HeldSwordGate.allows(action, player.getMainHandItem())) {
                                 window.finish();
                                 return;
@@ -731,20 +954,23 @@ public class SkillUsePacket {
                             if (!SkillSegmentRunner.playAction(player, action, techniques, segment.actionIndex(), weapon, window, actionInput, planContext)) {
                                 window.finish();
                             }
-                        });
+                        }));
                     } else {
                         ReleaseInput actionInput = SkillChainPlan.frozenChainInput(skill, techniques, segment.actionIndex(), planContext);
-                        ChainScheduler.schedule(player.getServer(), startTick,
+                                                ChainScheduler.schedule(player.getServer(), startTick,
+                                SkillSegmentRunner.withTrainingCast(trainingCastId,
                                 SkillSegmentRunner.buildSegmentRunner(player, action, techniques, segment.actionIndex(), weapon, 0f, false,
                                         EnchantmentResolution.empty(), position -> {
                                             if (!player.isAlive() || player.level() != castLevel
                                                     || !ChargeGate.same(player.getUUID(), castEpoch)) {
+                                                SkillChainPlan.refundDualQuote(player, techniques, segments, captured,
+                                                        planContext, pressReceipt);
                                                 return;
                                             }
                                             SkillChainPlan.firePlan(player, castSkill, techniques, segments, captured, weaponBonus,
                                                     player.getServer().getTickCount(), pressReceipt, castSource, planContext);
                                         },
-                                        false, false, null, 0, 1, ReleaseBatch.current(), EnchantBonus.NONE, 0, null, actionInput, planContext));
+                                        false, false, null, 0, 1, ReleaseBatch.current(), EnchantBonus.NONE, 0, null, actionInput, planContext)));
                     }
                     if (conditionalChain) {
                         rememberOrdinarySuccess(ordinarySucceeded, action);
@@ -759,7 +985,12 @@ public class SkillUsePacket {
                 SkillChainPlan.ModifierPlan plan = SkillChainPlan.collectModifiers(skill, segments, techniques, segmentIndex, planContext);
                 if (plan.attackSegment < 0) {
                     if (plan.dualRuleSegment >= 0) {
-                        int firedUntil = SkillChainPlan.fireDualSequence(player, skill, techniques, segments, plan, weaponBonus, startTick, castSource, planContext, domainOpening);
+                        int firedUntil = SkillChainPlan.fireDualSequence(player, skill, techniques, segments, plan, weaponBonus, startTick, castSource, planContext, domainOpening, pressReceipt);
+                        if (firedUntil == SkillChainPlan.DUAL_SEQUENCE_SETTLED) {
+                            stepFailed = true;
+                            failedFromIndex = plan.resume;
+                            break;
+                        }
                         if (firedUntil < 0) {
                             stepFailed = true;
                             failedFromIndex = segmentIndex;
@@ -782,6 +1013,11 @@ public class SkillUsePacket {
                     continue;
                 }
                     int firedUntil = SkillChainPlan.firePlan(player, skill, techniques, segments, plan, weaponBonus, startTick, pressReceipt, castSource, planContext);
+                if (firedUntil == SkillChainPlan.DUAL_SEQUENCE_SETTLED) {
+                    stepFailed = true;
+                    failedFromIndex = plan.resume;
+                    break;
+                }
                 if (firedUntil < 0) {
                     stepFailed = true;
                     failedFromIndex = segmentIndex;
@@ -889,9 +1125,12 @@ public class SkillUsePacket {
                 final int scaledCooldown = SkillSegmentMath.scaleCooldown(
                         SkillSegmentMath.configuredBaseCooldown(action), cooldownReduction);
                 if (startTick <= openedTick) {
-                    ReleaseOutcome outcome = SkillSegmentRunner.commitConditional(player, actionDef, operationId, conditionalSnapshot, chainInput, pressReceipt);
+                    Vec3 frozenLanding = SkillChainPlan.spaceLanding(player, skill, techniques, segment.actionIndex());
+                    ReleaseOutcome outcome = SkillSegmentRunner.commitConditional(player, actionDef, operationId,
+                            conditionalSnapshot, chainInput, pressReceipt, frozenLanding);
                     if (!outcome.committed()) {
                         claim.cancel(player);
+                        com.bslx.XueXiMod.shu.technique.effects.RoseThornDrawEffect.restoreLast(player);
                         Integer laterCost = SkillChainPlan.pressCommitCost(techniques, segments, segmentIndex + 1, planContext);
                         if (pressReceipt != null && laterCost == null) {
                             pressReceipt.refund(player);
@@ -917,8 +1156,9 @@ public class SkillUsePacket {
                     int conditionalEpoch = ChargeGate.epoch(player.getUUID());
                     ReleaseDefinition scheduledDefinition = actionDef;
                     Technique scheduledTechnique = action;
+                    Vec3 frozenLanding = SkillChainPlan.spaceLanding(player, skill, techniques, segment.actionIndex());
                     AtomicBoolean entered = new AtomicBoolean();
-                    ChainScheduler.schedule(player.getServer(), startTick, () -> {
+                                        ChainScheduler.schedule(player.getServer(), startTick, SkillSegmentRunner.withTrainingCast(trainingCastId, () -> {
                         if (!entered.compareAndSet(false, true)) {
                             return;
                         }
@@ -932,7 +1172,8 @@ public class SkillUsePacket {
                                 return;
                             }
                             ReleaseOutcome outcome = SkillSegmentRunner.commitConditional(
-                                    player, scheduledDefinition, operationId, conditionalSnapshot, chainInput, pressReceipt);
+                                    player, scheduledDefinition, operationId, conditionalSnapshot, chainInput, pressReceipt,
+                                    frozenLanding);
                             if (outcome.committed()) {
                                 claim.commitRetained();
                                 committedNow = true;
@@ -941,6 +1182,7 @@ public class SkillUsePacket {
                                 succeededConditionalScaled.updateAndGet(alreadyScaled -> Math.max(alreadyScaled, scaledCooldown));
                             } else {
                                 claim.cancel(player);
+                                com.bslx.XueXiMod.shu.technique.effects.RoseThornDrawEffect.restoreLast(player);
                                 conditionalFailed.set(true);
                                 if (!outcome.reason().isEmpty()) {
                                     tell(player, "§c" + outcome.reason());
@@ -949,6 +1191,7 @@ public class SkillUsePacket {
                         } catch (RuntimeException failure) {
                             if (!committedNow && !claim.kept()) {
                                 claim.cancel(player);
+                                com.bslx.XueXiMod.shu.technique.effects.RoseThornDrawEffect.restoreLast(player);
                                 conditionalFailed.set(true);
                             }
                             DebugLog.log("条件释放失败：" + failure);
@@ -969,7 +1212,7 @@ public class SkillUsePacket {
                                 }
                             }
                         }
-                    });
+                    }));
                 }
                 tailTechnique = action;
                 segmentIndex += 1;
@@ -984,7 +1227,7 @@ public class SkillUsePacket {
                 int fireTick = startTick + Math.max(0, actionDef.chargeTicks());
                 EnchantmentSnapshot fieldSnapshot = ContactCast.snapshot(skill, segment, player);
                 ReleaseInput chainInput = SkillChainPlan.frozenChainInput(skill, techniques, segment.actionIndex(), planContext);
-                ChainScheduler.schedule(player.getServer(), fireTick, () -> {
+                                ChainScheduler.schedule(player.getServer(), fireTick, SkillSegmentRunner.withTrainingCast(trainingCastId, () -> {
                     if (!ChargeGate.same(player.getUUID(), epoch) || !player.isAlive()) {
                         WaterMomentum.release(hold);
                         return;
@@ -999,7 +1242,7 @@ public class SkillUsePacket {
                     if (fieldEffect != null) {
                         fieldEffect.execute(player, action, weapon, new TechniqueCastContext(0f, player.getLookAngle(), player.position()));
                     }
-                });
+                }));
                 if (conditionalChain) {
                     rememberOrdinarySuccess(ordinarySucceeded, action);
                 }
@@ -1062,10 +1305,11 @@ public class SkillUsePacket {
                             SkillChainPlan.lockThisCast(techniques, nextSegment.actionIndex(), planContext), SkillChainPlan.dropThisCast(techniques, segments, nextSegment.actionIndex(), planContext),
                             null, 0, 1, ReleaseBatch.current(), nextBonus, 0, castSource, nextInput, planContext).run();
                 };
-                ChainScheduler.schedule(player.getServer(), currentTick,
+                                ChainScheduler.schedule(player.getServer(), currentTick,
+                        SkillSegmentRunner.withTrainingCast(trainingCastId,
                         SkillSegmentRunner.buildSegmentRunner(player, action, techniques, segment.actionIndex(), weapon, finalDamage, carries, enchantments, position -> runNext.run(),
                                 SkillChainPlan.lockThisCast(techniques, segment.actionIndex(), planContext), SkillChainPlan.dropThisCast(techniques, segments, segment.actionIndex(), planContext),
-                                null, 0, 1, ReleaseBatch.current(), bonus, 0, null, actionInput, planContext));
+                                null, 0, 1, ReleaseBatch.current(), bonus, 0, null, actionInput, planContext)));
                 tailTechnique = action;
                 segmentIndex += 2;
             } else {
@@ -1092,7 +1336,7 @@ public class SkillUsePacket {
                         }
                     };
                     try {
-                        ChainScheduler.schedule(player.getServer(), currentTick, () -> {
+                                                ChainScheduler.schedule(player.getServer(), currentTick, SkillSegmentRunner.withTrainingCast(trainingCastId, () -> {
                             if (!once.compareAndSet(false, true)) {
                                 return;
                             }
@@ -1105,11 +1349,11 @@ public class SkillUsePacket {
                                     return;
                                 }
                                 ReleaseOutcome outcome = SkillSegmentRunner.commitHostGroup(player, action, techniques, segment.actionIndex(), weapon,
-                                        finalDamage, carries, enchantments,
-                                        SkillChainPlan.lockThisCast(techniques, segment.actionIndex(), planContext),
-                                        SkillChainPlan.dropThisCast(techniques, segments, segment.actionIndex(), planContext),
-                                        null, 1, ReleaseBatch.current(), bonus, 0, null, null, null, null, hostCast, hostGroup, null,
-                                        chainInput, planContext);
+                                            finalDamage, carries, enchantments,
+                                            SkillChainPlan.lockThisCast(techniques, segment.actionIndex(), planContext),
+                                            SkillChainPlan.dropThisCast(techniques, segments, segment.actionIndex(), planContext),
+                                            null, 1, ReleaseBatch.current(), bonus, 0, null, null, null, null, hostCast, hostGroup, null,
+                                            chainInput, planContext);
                                 if (outcome.committed()) {
                                     if (conditionalChain) {
                                         claim.commitRetained();
@@ -1123,7 +1367,7 @@ public class SkillUsePacket {
                             } finally {
                                 releaseCast.run();
                             }
-                        });
+                        }));
                     } catch (RuntimeException failure) {
                         releaseCast.run();
                         throw failure;
@@ -1132,7 +1376,7 @@ public class SkillUsePacket {
                     Runnable keptHook = conditionalChain
                             ? () -> rememberOrdinarySuccess(ordinarySucceeded, action)
                             : null;
-                    UUID vineActionId = skill.getType() == SkillType.SWORD
+                    UUID vineActionId = skill.insertsSwordBranch(action)
                             ? new UUID(player.getUUID().getMostSignificantBits() ^ (long) currentTick,
                             player.getUUID().getLeastSignificantBits() ^ (long) segmentIndex)
                             : null;
@@ -1140,7 +1384,7 @@ public class SkillUsePacket {
                     if (vineActionId != null) {
                         VineMarkRuntime.rememberAction(vineActionId, player, vineSpectrum);
                     }
-                    ChainScheduler.schedule(player.getServer(), currentTick, () -> {
+                                        ChainScheduler.schedule(player.getServer(), currentTick, SkillSegmentRunner.withTrainingCast(trainingCastId, () -> {
                         VineMarkActions.Action previousAction = VineMarkActions.current();
                         if (vineActionId != null) {
                             VineMarkActions.open(new VineMarkActions.Action(
@@ -1154,7 +1398,7 @@ public class SkillUsePacket {
                         } finally {
                             VineMarkActions.open(previousAction);
                         }
-                    });
+                    }));
                 }
                 tailTechnique = action;
                 segmentIndex += 1;
@@ -1162,6 +1406,7 @@ public class SkillUsePacket {
 
             previous = segment;
         }
+
 
         if (stepFailed && !conditionalChain) {
             if (pressReceipt != null) {
@@ -1207,6 +1452,7 @@ public class SkillUsePacket {
             ChainProgress.advance(player, weapon, slot, stepSignature, stepCount);
         }
         return CastTiming.accepted(openedTick, lastStartTick, replayTick, techniques);
+        }
         } catch (RuntimeException failure) {
             conditionalAborted.set(true);
             cancelUnkept(conditionalClaims, player);
@@ -1231,6 +1477,11 @@ public class SkillUsePacket {
             }
             if (!handedOff.get()) {
                 releaseConditionalLock(conditionalLockKey, conditionalLockReleased);
+            }
+        }
+        } finally {
+            if (openedHere) {
+                DaojueCastPose.close(daojueMark);
             }
         }
     }

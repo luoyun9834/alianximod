@@ -25,6 +25,12 @@ public enum ChainRole {
     RULE_STAGGER,
     /** 单层父子接续。父段之后、子段之前。 */
     RULE_HIT_CONTINUE,
+    /** 零伤害修饰。只绑定物理相邻的直线贯穿宿主，不改写其他弹道。 */
+    TRAJECTORY_PIERCING,
+    /** 零伤害修饰。连续组前缀后按实际发布序号增加原始基础伤害。 */
+    RULE_SEQUENTIAL_AMPLIFY,
+    /** 零伤害修饰。同一连续组按按住节拍提交，不靠按住连放重开。 */
+    RULE_GUIDED_RELEASE,
     /** 协同规则。本身不造成伤害，把下一段已适配攻击交给普通分身一起打。 */
     RULE_COOPERATIVE,
     /** 可执行宿主。开一段有限检测窗口，不修饰后面的弹道或攻击。 */

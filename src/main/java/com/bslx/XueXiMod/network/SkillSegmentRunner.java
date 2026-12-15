@@ -4,13 +4,17 @@ import com.bslx.XueXiMod.debug.DebugLog;
 import com.bslx.XueXiMod.debug.performance.PerfMetric;
 import com.bslx.XueXiMod.debug.performance.PerformanceRecorder;
 import com.bslx.XueXiMod.shu.Technique;
+import com.bslx.XueXiMod.status.wood.peach.PeachCastContext;
 import com.bslx.XueXiMod.shu.TechniqueType;
+import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.skill.SkillType;
 import com.bslx.XueXiMod.shu.technique.ActionWindow;
 import com.bslx.XueXiMod.shu.technique.EnchantmentResolution;
 import com.bslx.XueXiMod.shu.technique.TechniqueCastContext;
 import com.bslx.XueXiMod.shu.technique.TechniqueEffect;
 import com.bslx.XueXiMod.shu.technique.TechniqueEffectRegistry;
 import com.bslx.XueXiMod.shu.technique.chain.ChainSegment;
+import com.bslx.XueXiMod.shu.technique.chain.TechniqueChain;
 import com.bslx.XueXiMod.shu.technique.effects.LockTargetService;
 import com.bslx.XueXiMod.shu.technique.enchant.EnchantBonus;
 import com.bslx.XueXiMod.shu.technique.enchant.EnchantmentSnapshot;
@@ -22,6 +26,7 @@ import com.bslx.XueXiMod.shu.technique.release.parting.PartingOffers;
 import com.bslx.XueXiMod.shu.technique.release.parting.PartingOperationId;
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.DomainCastContext;
 import com.bslx.XueXiMod.shu.technique.release.CastFrame;
+import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseBatch;
 import com.bslx.XueXiMod.shu.technique.release.bind.LifetimeToken;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
@@ -31,6 +36,10 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.Trajectory;
+import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneCastGeometry;
+import com.bslx.XueXiMod.shu.technique.query.LivingCandidateQueries;
+import com.bslx.XueXiMod.shu.balance.BalanceKeys;
+import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.release.field.FieldInfluence;
 import com.bslx.XueXiMod.shu.technique.release.field.FieldSpawner;
 import com.bslx.XueXiMod.shu.technique.release.field.FieldZones;
@@ -41,11 +50,14 @@ import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostBeatHooks;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostCast;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupCommit;
+import com.bslx.XueXiMod.shu.technique.release.sword.SwordLightPierce;
+import com.bslx.XueXiMod.shu.technique.release.sword.PierceTrajectory;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupContext;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupListener;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupReceipt;
 import com.bslx.XueXiMod.shu.technique.release.water.CastSource;
 import com.bslx.XueXiMod.shu.technique.release.payload.HitPayloads;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -54,6 +66,10 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.ClipContext;
 
 import java.util.List;
 import java.util.UUID;
@@ -65,6 +81,7 @@ import java.util.function.Consumer;
  * 扣费由外层份额负责，真正的术式效果见被调用方。
  */
 final class SkillSegmentRunner {
+    private static final ThreadLocal<ReleaseOutcome> CONDITIONAL_OUTCOME = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> chargeReady = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static final ThreadLocal<MemberCastView> boundMemberView = new ThreadLocal<>();
 
@@ -72,16 +89,18 @@ final class SkillSegmentRunner {
     static void bindMemberView(MemberCastView view) {
         if (view == null) {
             boundMemberView.remove();
+            PeachCastContext.releaseEntityLock();
             return;
         }
         boundMemberView.set(view);
+        PeachCastContext.bindEntityLock(view.entityLock);
     }
 
     /** 清除当前线程的多重成员视图。 */
     static void clearMemberView() {
+        PeachCastContext.releaseEntityLock();
         boundMemberView.remove();
     }
-
     /** 标记当前线程的蓄力延迟已经完成，允许再次进入同一段执行。 */
     static void openChargeBypass() {
         chargeReady.set(Boolean.TRUE);
@@ -155,7 +174,9 @@ final class SkillSegmentRunner {
                                         EnchantBonus bonus, int volley, CastSource castSource, ReleaseInput chainInput,
                                         CastPlanContext planContext) {
         ReleaseInput frozenInput = chainInput == null ? ReleaseInput.BASE : chainInput;
+        final UUID inheritedCastId = TrainingDamage.castId();
         return () -> {
+            try (TrainingDamage.Scope castScope = TrainingDamage.cast(inheritedCastId)) {
             if (!player.isAlive()) {
                 return;
             }
@@ -175,6 +196,7 @@ final class SkillSegmentRunner {
             runSegment(player, action, techniques, actionIndex, weapon, finalDamage, carries, enchantments,
                     onFirstTrigger, lockThisCast, dropThisCast, tally, copyIndex, copyCount, batch, lookVec, position,
                     bonus, volley, null, null, null, frozenInput, planContext);
+            }
         };
     }
 
@@ -233,7 +255,9 @@ final class SkillSegmentRunner {
                                           EnchantBonus bonus, int volley, CastSource castSource, ReleaseInput chainInput,
                                           CastPlanContext planContext) {
         ReleaseInput frozenInput = chainInput == null ? ReleaseInput.BASE : chainInput;
+        final UUID inheritedCastId = TrainingDamage.castId();
         return () -> {
+            try (TrainingDamage.Scope castScope = TrainingDamage.cast(inheritedCastId)) {
             if (!player.isAlive()) {
                 return;
             }
@@ -251,6 +275,7 @@ final class SkillSegmentRunner {
             runSegment(player, action, techniques, actionIndex, weapon, finalDamage, carries, enchantments,
                     onFirstTrigger, lockThisCast, dropThisCast, tally, copyIndex, copyCount, batch, lookVec, position,
                     bonus, volley, null, null, null, frozenInput, planContext);
+            }
         };
     }
 
@@ -306,9 +331,11 @@ final class SkillSegmentRunner {
         if (chargeTicks > 0 && !ChargeGate.armed(player.getUUID())) {
             return ReleaseOutcome.rejected(nowTick, "蓄力宿主不能在这一拍提交");
         }
+        try (TrainingDamage.Scope castScope = TrainingDamage.cast(TrainingDamage.castId())) {
         runSegment(player, action, techniques, actionIndex, weapon, finalDamage, carries, enchantments,
                 null, lockThisCast, dropThisCast, tally, copyIndex, copyCount, batch, lookVec, position,
                 bonus, volley, position, lookVec, null, chainInput, planContext);
+        }
         return ReleaseOutcome.committed(player.getServer().getTickCount());
     }
 
@@ -489,7 +516,74 @@ final class SkillSegmentRunner {
         return true;
     }
 
-    /** 条件释放的真实回执。排进调度器本身不算提交；这份入口使用基准链输入，不携带魔力回执。 */
+
+
+    static boolean currentMemberLocksEntities() {
+        return PeachCastContext.entityLockRequested();
+    }
+
+    static void bindEntityLock(boolean locked) {
+        if (locked) {
+            PeachCastContext.bindEntityLock(true);
+            return;
+        }
+        PeachCastContext.releaseEntityLock();
+    }
+
+    static void releaseEntityLock() {
+        PeachCastContext.releaseEntityLock();
+    }
+
+    private static EnchantmentSnapshot memberContact(List<Technique> techniques, CastPlanContext planContext,
+                                                     MemberCastView memberView, int actionIndex, ServerPlayer player) {
+        if (player == null) {
+            return null;
+        }
+        List<Integer> enchantIndexes = memberView == null
+                ? enchantIndexesFor(techniques, planContext, actionIndex)
+                : memberView.attachedEnchantIndexes;
+        if (enchantIndexes == null || enchantIndexes.isEmpty()) {
+            return null;
+        }
+        Skill source = planContext == null ? null : planContext.currentSkill();
+        if (source == null && techniques != null) {
+            source = new Skill("", SkillType.MAGIC, techniques).withSegmentRouting(false);
+        }
+        if (source == null) {
+            return null;
+        }
+        return ContactCast.snapshot(source,
+                new ChainSegment(actionIndex, enchantIndexes), player);
+    }
+
+    /** 没有成员视图时，按当前技能或这条术列表重建出来的分段找回附魔下标。 */
+    private static List<Integer> enchantIndexesFor(List<Technique> techniques, CastPlanContext planContext, int actionIndex) {
+        Skill source = planContext == null ? null : planContext.currentSkill();
+        if (source == null && techniques != null) {
+            source = new Skill("", SkillType.MAGIC, techniques).withSegmentRouting(false);
+        }
+        if (source == null) {
+            return List.of();
+        }
+        for (ChainSegment segment : TechniqueChain.split(source)) {
+            if (segment.actionIndex() == actionIndex) {
+                return segment.enchantIndexes();
+            }
+        }
+        return List.of();
+    }
+    static ReleaseOutcome consumeConditionalOutcome() {
+        ReleaseOutcome outcome = CONDITIONAL_OUTCOME.get();
+        CONDITIONAL_OUTCOME.remove();
+        return outcome;
+    }
+
+    private static ReleaseOutcome conditionalOutcome(ServerPlayer player, Technique action, ReleaseDefinition definition,
+                                                      ReleaseInput chainInput, int copyIndex, int volley) {
+        UUID operationId = UUID.randomUUID();
+        return commitConditional(player, definition, operationId, null, chainInput, null);
+    }
+
     static ReleaseOutcome commitConditional(ServerPlayer player, ReleaseDefinition definition,
                                             UUID operationId, EnchantmentSnapshot contact) {
         return commitConditional(player, definition, operationId, contact, ReleaseInput.BASE);
@@ -507,6 +601,12 @@ final class SkillSegmentRunner {
     static ReleaseOutcome commitConditional(ServerPlayer player, ReleaseDefinition definition,
                                             UUID operationId, EnchantmentSnapshot contact, ReleaseInput chainInput,
                                             ManaPaymentReceipt receipt) {
+        return commitConditional(player, definition, operationId, contact, chainInput, receipt, null);
+    }
+
+    static ReleaseOutcome commitConditional(ServerPlayer player, ReleaseDefinition definition,
+                                            UUID operationId, EnchantmentSnapshot contact, ReleaseInput chainInput,
+                                            ManaPaymentReceipt receipt, Vec3 frozenLanding) {
         int nowTick = player == null || player.getServer() == null ? 0 : player.getServer().getTickCount();
         if (player == null || !player.isAlive()) {
             return ReleaseOutcome.cancelled(nowTick, "施法者已经离开");
@@ -516,6 +616,9 @@ final class SkillSegmentRunner {
         }
         try {
             ReleaseInput frozenInput = chainInput == null ? ReleaseInput.BASE : chainInput;
+            if (frozenLanding != null) {
+                PeachCastContext.freezeLanding(frozenLanding);
+            }
             ConditionalResult result = definition.conditionalEffect().attempt(player, operationId, contact, frozenInput, receipt);
             if (result != null && result.isCommitted()) {
                 return ReleaseOutcome.committed(nowTick);
@@ -525,6 +628,10 @@ final class SkillSegmentRunner {
         } catch (RuntimeException failure) {
             DebugLog.log("条件释放失败：" + failure);
             return ReleaseOutcome.rejected(nowTick, "这次没有释放");
+        } finally {
+            if (frozenLanding != null) {
+                PeachCastContext.thawLanding();
+            }
         }
     }
 
@@ -560,6 +667,25 @@ final class SkillSegmentRunner {
         ReleaseInput frozenInput = chainInput == null ? ReleaseInput.BASE : chainInput;
         ReleaseDefinition conditionalDefinition = ReleaseRegistry.get(action.getId());
         if (action.getBaseDamage() <= 0f && conditionalDefinition != null && conditionalDefinition.conditionalEffect() != null) {
+            if (actionSink != null) {
+                return;
+            }
+            MemberCastView memberView = boundMemberView.get();
+            EnchantmentSnapshot memberContact = memberContact(techniques, planContext, memberView, actionIndex, player);
+            boolean inheritedLock = PeachCastContext.entityLockRequested();
+            if (lockThisCast) {
+                bindEntityLock(true);
+            }
+            try {
+            UUID operationId = UUID.randomUUID();
+            ReleaseOutcome conditionalOutcome = commitConditional(player, conditionalDefinition, operationId,
+                    memberContact, frozenInput, null);
+            CONDITIONAL_OUTCOME.set(conditionalOutcome);
+            } finally {
+                if (!inheritedLock) {
+                    releaseEntityLock();
+                }
+            }
             return;
         }
         if (contactOrigin != null) {
@@ -586,6 +712,7 @@ final class SkillSegmentRunner {
                     WaterMomentum.release(momentumHold);
                     return;
                 }
+                final UUID inheritedCastId = TrainingDamage.castId();
                 ChainScheduler.schedule(automaticServer, automaticServer.getTickCount() + chargeTicks, () -> {
                     int firedTick = automaticServer.getTickCount();
                     if (!player.isAlive() || scheduledToken == null || !scheduledToken.valid(firedTick)) {
@@ -595,10 +722,12 @@ final class SkillSegmentRunner {
                     ReleaseExecutionContext.bind(scheduledContext);
                     chargeReady.set(Boolean.TRUE);
                     try {
+                        try (TrainingDamage.Scope inheritedCast = TrainingDamage.cast(inheritedCastId)) {
                         WaterMomentum.commit(player, momentumHold);
                         runSegment(player, action, techniques, actionIndex, weapon, finalDamage, carries, enchantments,
                                 onFirstTrigger, lockThisCast, dropThisCast, tally, copyIndex, copyCount, batch, scheduledLook,
                                 scheduledPosition, bonus, volley, contactOrigin, contactLook, actionSink, frozenInput, planContext);
+                        }
                     } finally {
                         chargeReady.set(Boolean.FALSE);
                         ReleaseExecutionContext.unbind();
@@ -613,6 +742,7 @@ final class SkillSegmentRunner {
                 WaterMomentum.release(hold);
                 return;
             }
+            final UUID inheritedCastId = TrainingDamage.castId();
             ChainScheduler.schedule(server, server.getTickCount() + chargeTicks, () -> {
                 if (!ChargeGate.same(player.getUUID(), epoch) || !player.isAlive()) {
                     WaterMomentum.release(hold);
@@ -621,9 +751,11 @@ final class SkillSegmentRunner {
                 WaterMomentum.commit(player, hold);
                 ChargeGate.arm(player.getUUID());
                 try {
+                    try (TrainingDamage.Scope castScope = TrainingDamage.cast(inheritedCastId)) {
                     runSegment(player, action, techniques, actionIndex, weapon, finalDamage, carries, enchantments,
                             onFirstTrigger, lockThisCast, dropThisCast, tally, copyIndex, copyCount, batch, scheduledLook,
                             scheduledPosition, bonus, volley, contactOrigin, contactLook, actionSink, frozenInput, planContext);
+                    }
                 } finally {
                     ChargeGate.disarm(player.getUUID());
                 }
@@ -642,6 +774,9 @@ final class SkillSegmentRunner {
                 && com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout.current() != null;
         ReleaseBatch selectionBatch = batch;
         ReleaseBatch settlementBatch = geometryOnly ? null : batch;
+        if (settlementBatch == null && contactOrigin != null && outer == null) {
+            settlementBatch = ReleaseBatch.open(player, null);
+        }
         if (attackDefinition != null && attackDefinition.heavyMomentumPerCopy() > 0f) {
             int multiplier = openedGroup == null ? SkillEntityCount.entityCount() : openedGroup.spawnCount();
             int plannedCopies = Math.max(1, copyCount) * multiplier;
@@ -679,12 +814,21 @@ final class SkillSegmentRunner {
             ReleaseExecutionContext automaticContext = domainContext();
             boolean domainAutomatic = automaticContext != null;
             LivingEntity lockedTarget = null;
+            CloneCastGeometry cloneGeometry = CloneCastGeometry.frozenResponse();
             if (useFrozen) {
                 lookVec = hostGroup.frozenLook();
             } else if (domainAutomatic) {
                 lockedTarget = automaticContext.targetCheck().stillValid(automaticContext.localTargetId());
                 if (lockedTarget == null) {
                     lookVec = automaticContext.baseDirection();
+                }
+            } else if (cloneGeometry != null) {
+                lookVec = cloneGeometry.lookUnit();
+                if (entityLock) {
+                    lockedTarget = lockedFromFrozen(player, cloneGeometry);
+                    if (lockedTarget != null) {
+                        lockedTarget.addEffect(new MobEffectInstance(MobEffects.GLOWING, 200, 0));
+                    }
                 }
             } else if (entityLock) {
                 lockedTarget = LockTargetService.resolve(player);
@@ -703,11 +847,18 @@ final class SkillSegmentRunner {
             }
             if (dedicatedAim) {
                 frameLock = false;
-                if (!useFrozen && entityLock && lockedTarget != null) {
+                LivingEntity dedicatedTarget = lockedTarget;
+                com.bslx.XueXiMod.status.wood.peach.PeachCastContext peachContext =
+                        com.bslx.XueXiMod.status.wood.peach.PeachCastContext.current();
+                if (!useFrozen && dedicatedTarget == null && peachContext.initialAim() != null) {
+                    dedicatedTarget = peachContext.initialAim();
+                }
+                if (!useFrozen && dedicatedTarget != null) {
                     Vec3 fromPoint = domainAutomatic
                             ? automaticContext.origin()
+                            : cloneGeometry != null ? cloneGeometry.eyeOrigin()
                             : (contactOrigin != null ? contactOrigin : player.getEyePosition());
-                    Vec3 towardTarget = lockedTarget.getBoundingBox().getCenter().subtract(fromPoint);
+                    Vec3 towardTarget = dedicatedTarget.getBoundingBox().getCenter().subtract(fromPoint);
                     if (towardTarget.lengthSqr() > 1.0E-8) {
                         lookVec = towardTarget.normalize();
                     }
@@ -720,6 +871,16 @@ final class SkillSegmentRunner {
             double groundLevel = Double.NEGATIVE_INFINITY;
             if (domainAutomatic) {
                 center = automaticContext.origin();
+            } else if (cloneGeometry != null && mutable && (spaceLock || pathOverride == Trajectory.VORTEX)) {
+                center = frozenCrosshair(player, cloneGeometry);
+            } else if (cloneGeometry != null && mutable && scatter && !entityLock) {
+                Vec3 feet = cloneGeometry.feetPosition();
+                center = feet.add(0.0, player.getBbHeight() * 0.5, 0.0);
+                groundLevel = feet.y;
+            } else if (cloneGeometry != null && spaceLock) {
+                center = frozenAnchor(player, cloneGeometry);
+            } else if (cloneGeometry != null) {
+                center = cloneGeometry.eyeOrigin();
             } else if (mutable && selectionBatch != null && (spaceLock || pathOverride == Trajectory.VORTEX)) {
                 center = selectionBatch.crosshairCenter(player);
             } else if (mutable && scatter && !entityLock) {
@@ -750,7 +911,8 @@ final class SkillSegmentRunner {
             }
             Vec3 castLook = lookVec;
             if (mutable && pathOverride == Trajectory.PARALLEL) {
-                castLook = horizontalCastHeading(lookVec, player.getYRot());
+                castLook = horizontalCastHeading(lookVec, cloneGeometry == null
+                        ? player.getYRot() : yawFromLook(cloneGeometry.lookUnit()));
             }
             CastFrame frame = CastFrame.forAttack(usedDamage, applied, tally, geometryIndex, geometryCount,
                     center, castLook, spaceLock, scatter, entityLock, pathOverride, mutable, seed, groundLevel);
@@ -774,7 +936,8 @@ final class SkillSegmentRunner {
             if (domainAutomatic && influence.pullAnchor == null) {
                 frame.pullAnchor = automaticContext.origin();
             } else {
-                frame.pullAnchor = influence.pullAnchor != null ? influence.pullAnchor : player.position();
+                frame.pullAnchor = influence.pullAnchor != null ? influence.pullAnchor
+                        : cloneGeometry != null ? cloneGeometry.feetPosition() : player.position();
             }
             frame.blocksMovement = attackDefinition != null && attackDefinition.blocksMovement();
             if ((attackDefinition != null && attackDefinition.purifyOnHit()) || influence.purify) {
@@ -803,6 +966,14 @@ final class SkillSegmentRunner {
                 frame.pose3d = false;
                 frame.adoptSharedAnchor();
             }
+            if (cloneGeometry != null && contactOrigin == null
+                    && (!frame.overrideGeometry || frame.origin == null)) {
+                frame.overrideGeometry = true;
+                frame.origin = cloneGeometry.eyeOrigin();
+                if (frame.look == null) {
+                    frame.look = cloneGeometry.lookUnit();
+                }
+            }
             if (domainAutomatic) {
                 applyDomainFrame(frame, automaticContext, lookVec);
                 int effectTick = player.getServer() == null ? 0 : player.getServer().getTickCount();
@@ -822,6 +993,7 @@ final class SkillSegmentRunner {
             ReleaseBatch.bindActiveOffer(settlementBatch == null ? null : settlementBatch.explicitOffer(actionIndex));
             CastFrame.bind(frame);
             try {
+                openTrainingAttribution(player, action, finalDamage, bonus);
                 if (hostGroup != null) {
                     hostGroup.noteCaster(player, frame);
                 } else {
@@ -829,8 +1001,28 @@ final class SkillSegmentRunner {
                 }
                 TechniqueCastContext castContext = new TechniqueCastContext(usedDamage, lookVec, position, applied,
                         onFirstTrigger, frameLock, dropThisCast, actionSink);
+                SwordLightPierce.QuotaSource quotaSource = CastExecutionSession.current(player);
+                if (quotaSource == null) {
+                    quotaSource = BatchCastSession.current(player);
+                }
+                if (quotaSource == null && settlementBatch != null) {
+                    quotaSource = settlementBatch;
+                }
+                if (quotaSource != null) {
+                    SwordLightPierce.bind(quotaSource);
+                }
+                MemberCastView pierceView = boundMemberView.get();
+                int packedHost = pierceView == null ? actionIndex : pierceView.hostIndex;
+                Skill listedSkill = settlementBatch == null ? null : settlementBatch.skill();
+                int pierceHost = originalSlot(listedSkill, techniques, packedHost);
+                SwordLightPierce.installTrajectory(pierceTrajectory(pierceHost, copyIndex));
+                try {
                 effect.execute(player, action, weapon, castContext);
+                } finally {
+                    SwordLightPierce.clear();
+                }
             } finally {
+                TechniqueHits.clearAttribution();
                 PartingOffers.clear();
                 CastFrame.unbind();
                 ReleaseBatch.bindActiveOffer(null);
@@ -852,6 +1044,29 @@ final class SkillSegmentRunner {
         } finally {
             PerformanceRecorder.end(PerfMetric.SEGMENT_EXECUTE, segmentStart);
         }
+    }
+
+    /** 保存时记下的原始格。旧技能没有格号时仍用压缩后的下标。 */
+    private static int originalSlot(Skill listedSkill, List<Technique> techniques, int packedIndex) {
+        if (packedIndex < 0 || techniques == null || packedIndex >= techniques.size()) {
+            return packedIndex;
+        }
+        if (listedSkill == null) {
+            return packedIndex;
+        }
+        return listedSkill.assemblySlot(packedIndex);
+    }
+
+    /** 父份、子份和实体份都留在轨迹里。普通复制没有子份，实体份由生成循环另取。 */
+    private static PierceTrajectory pierceTrajectory(int hostSlot, int copyIndex) {
+        com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout.Slot birthSlot =
+                com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout.current();
+        if (birthSlot != null) {
+            int parentCopy = birthSlot.parentCopyOrdinal;
+            int childCopy = birthSlot.childInstance ? birthSlot.copyOrdinal : 0;
+            return new PierceTrajectory(hostSlot, parentCopy, childCopy, 0);
+        }
+        return PierceTrajectory.packed(hostSlot, copyIndex);
     }
 
     /**
@@ -921,7 +1136,7 @@ final class SkillSegmentRunner {
             for (int earlierIndex = actionIndex - 1; earlierIndex >= 0; earlierIndex--) {
                 Technique earlier = techniques.get(earlierIndex);
                 if (SkillSegmentMath.isOperationHost(earlier)
-                        || earlier.getBaseDamage() > 0 && !earlier.isEnchantment()) {
+                        || SkillChainPlan.planAttackBoundary(earlier)) {
                     if (SkillSegmentMath.sharesDualRelease(techniques, earlierIndex, actionIndex)) {
                         continue;
                     }
@@ -1001,6 +1216,38 @@ final class SkillSegmentRunner {
         return currentContext;
     }
 
+    /** 延迟回调执行时恢复旧链根。包装不改变原动作。 */
+    static Runnable withTrainingCast(java.util.UUID castId, Runnable action) {
+        return () -> {
+            com.bslx.XueXiMod.training.TrainingDamage.castOrder(castId);
+            try (com.bslx.XueXiMod.training.TrainingDamage.Scope delayedCast =
+                         com.bslx.XueXiMod.training.TrainingDamage.cast(castId)) {
+                action.run();
+            }
+        };
+    }
+
+    /** 直接金额取原组装点缩放后的本体份额。领域供给仍留在真正送进 hurt 的总额里。 */
+    private static void openTrainingAttribution(ServerPlayer player, Technique action, float finalDamage,
+                                                EnchantBonus bonus) {
+        if (player == null || action == null || action.getBaseDamage() <= 0.0F) {
+            TechniqueHits.clearAttribution();
+            return;
+        }
+        float directAmount = SkillSegmentMath.configuredDirectDamage(action, finalDamage, bonus);
+        if (!Float.isFinite(directAmount) || directAmount < 0.0F) {
+            directAmount = 0.0F;
+        }
+        String requested = action.getAttribute() == null ? "auto" : action.getAttribute().getId();
+        String element = com.bslx.XueXiMod.training.TrainingDamage.element(requested, action.getId(), true);
+        java.util.UUID castId = com.bslx.XueXiMod.training.TrainingDamage.castId();
+        if (com.bslx.XueXiMod.training.TrainingDamage.castOrder(castId) <= 0L) {
+            castId = null;
+        }
+        TechniqueHits.bindAttribution(player.getUUID(), action.getId(), element, directAmount,
+                java.util.List.of(), castId);
+    }
+
     /** 判断领域自动释放当前是否因发布许可或生命令牌失效而被挡住。非自动模式不挡。 */
     private static boolean automaticBlocked(ServerPlayer player) {
         ReleaseExecutionContext currentContext = domainContext();
@@ -1047,5 +1294,91 @@ final class SkillSegmentRunner {
         } else if (frame.look == null) {
             frame.look = lookVec == null ? automaticContext.baseDirection() : lookVec;
         }
+    }
+
+    private static LivingEntity lockedFromFrozen(ServerPlayer player, CloneCastGeometry geometry) {
+        Vec3 eye = geometry.eyeOrigin();
+        Vec3 look = geometry.lookUnit();
+        double lookRange = SpecialBalance.number("universal_lock_target", BalanceKeys.SEARCH_RANGE, 20.0D);
+        double sideRange = SpecialBalance.number("universal_lock_target", BalanceKeys.SCAN_RANGE, 8.0D);
+        if (!Double.isFinite(lookRange) || lookRange <= 0.0D) {
+            lookRange = 20.0D;
+        }
+        if (!Double.isFinite(sideRange) || sideRange <= 0.0D) {
+            sideRange = 8.0D;
+        }
+        Vec3 end = eye.add(look.scale(lookRange));
+        AABB box = new AABB(eye, end).inflate(sideRange);
+        List<LivingEntity> candidates = LivingCandidateQueries.targetQuery(player.level(), box,
+                entity -> entity != player && entity.isAlive());
+        LivingEntity best = null;
+        double bestDistance = sideRange * sideRange;
+        for (LivingEntity candidate : candidates) {
+            double distance = distanceToSegment(candidate.getBoundingBox().getCenter(), eye, end);
+            double squared = distance * distance;
+            if (squared <= bestDistance) {
+                bestDistance = squared;
+                best = candidate;
+            }
+        }
+        if (best != null) {
+            LockTargetService.mark(player.getUUID(), best.getId());
+        } else {
+            LockTargetService.clear(player.getUUID());
+        }
+        return best;
+    }
+
+    private static Vec3 frozenCrosshair(ServerPlayer player, CloneCastGeometry geometry) {
+        Vec3 eye = geometry.eyeOrigin();
+        Vec3 look = geometry.lookUnit();
+        Vec3 far = eye.add(look.scale(32.0D));
+        BlockHitResult blockHit = player.serverLevel().clip(new ClipContext(
+                eye, far, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        Vec3 limit = blockHit.getType() == HitResult.Type.BLOCK ? blockHit.getLocation() : far;
+        LivingEntity nearest = nearestAlong(player, eye, limit, 1.5D);
+        return nearest != null ? nearest.getBoundingBox().getCenter() : limit;
+    }
+
+    private static Vec3 frozenAnchor(ServerPlayer player, CloneCastGeometry geometry) {
+        Vec3 eye = geometry.eyeOrigin();
+        Vec3 look = geometry.lookUnit();
+        Vec3 end = eye.add(look.scale(8.0D));
+        LivingEntity nearest = nearestAlong(player, eye, end, 1.5D);
+        return nearest != null ? nearest.getBoundingBox().getCenter() : eye.add(look.scale(4.0D));
+    }
+
+    private static LivingEntity nearestAlong(ServerPlayer player, Vec3 start, Vec3 end, double side) {
+        AABB search = new AABB(start, end).inflate(side);
+        List<LivingEntity> entities = LivingCandidateQueries.targetQuery(player.serverLevel(), search,
+                entity -> entity != player && entity.isAlive() && !entity.isSpectator());
+        LivingEntity nearest = null;
+        double best = side;
+        for (LivingEntity entity : entities) {
+            double distance = distanceToSegment(entity.getBoundingBox().getCenter(), start, end);
+            if (distance <= best) {
+                best = distance;
+                nearest = entity;
+            }
+        }
+        return nearest;
+    }
+
+    private static double distanceToSegment(Vec3 point, Vec3 start, Vec3 end) {
+        Vec3 span = end.subtract(start);
+        double spanSquared = span.lengthSqr();
+        if (spanSquared <= 1.0E-8D) {
+            return point.distanceTo(start);
+        }
+        double projection = point.subtract(start).dot(span) / spanSquared;
+        projection = Math.max(0.0D, Math.min(1.0D, projection));
+        return point.distanceTo(start.add(span.scale(projection)));
+    }
+
+    private static float yawFromLook(Vec3 look) {
+        if (look == null) {
+            return 0.0F;
+        }
+        return (float) Math.toDegrees(Math.atan2(-look.x, look.z));
     }
 }

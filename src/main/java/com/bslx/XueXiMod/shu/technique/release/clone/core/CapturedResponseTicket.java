@@ -10,12 +10,14 @@ public record CapturedResponseTicket(
         long actionToken,
         DetachedActorFrame actorFrame,
         CapturedAttackSnapshot payload,
+        com.bslx.XueXiMod.shu.technique.release.clone.water.WaterPhantomPayload release,
         long executeTick,
         long expireTick,
         boolean manualFeedback) {
 
     public CapturedResponseTicket {
-        if (ownerId == null || rootEventId == null || deploymentId == null || actorFrame == null || payload == null) {
+        if (ownerId == null || rootEventId == null || deploymentId == null || actorFrame == null
+                || payload == null || release == null) {
             throw new IllegalArgumentException("捕获行动票不完整");
         }
         if (sessionToken == 0L || actionToken <= 0L || executeTick < 0L || expireTick < executeTick) {

@@ -43,6 +43,10 @@ public class DaozhangEntity extends PathfinderMob {
 
     private final Map<UUID, DaozhangRelation> relations = new HashMap<>();
     private int castCooldown;
+    private DaozhangConfig.Snapshot castSnapshot = DaozhangConfig.capture();
+    private int tideArmTicks;
+    private boolean tideClaimed;
+    private UUID tideAttackId;
 
     public DaozhangEntity(EntityType<? extends DaozhangEntity> type, Level level) {
         super(type, level);
@@ -78,6 +82,25 @@ public class DaozhangEntity extends PathfinderMob {
         if (!this.level().isClientSide && this.castCooldown > 0) {
             this.castCooldown--;
         }
+        if (!this.level().isClientSide && this.tideArmTicks > 0) {
+            this.tideArmTicks--;
+            if (this.tideArmTicks == 0) {
+                this.tideAttackId = null;
+                this.tideClaimed = false;
+            }
+        }
+    }
+
+    @Override
+    public void onAddedToWorld() {
+        super.onAddedToWorld();
+        DaozhangWaterArts.rememberMomentum(this);
+    }
+
+    @Override
+    public void remove(RemovalReason reason) {
+        DaozhangWaterArts.discardMomentum(this);
+        super.remove(reason);
     }
 
     public DaozhangRelation relation(UUID playerId) {
@@ -144,12 +167,75 @@ public class DaozhangEntity extends PathfinderMob {
     }
 
     public void beginCast() {
-        this.castCooldown = DaozhangConfig.castCooldownTicks();
+        this.castCooldown = this.castSnapshot().castCooldownTicks();
         this.entityData.set(DATA_CAST, this.entityData.get(DATA_CAST) + 1);
     }
 
     public int castPose() {
         return this.entityData.get(DATA_CAST);
+    }
+
+    public DaozhangConfig.Snapshot castSnapshot() {
+        return this.castSnapshot == null ? DaozhangConfig.capture() : this.castSnapshot;
+    }
+
+    public void rememberCast(DaozhangConfig.Snapshot snapshot) {
+        if (snapshot != null) {
+            this.castSnapshot = snapshot;
+        }
+    }
+
+    public boolean armTideMark() {
+        if (this.tideArmTicks > 0 && !this.tideClaimed) {
+            return false;
+        }
+        this.tideArmTicks = this.castSnapshot().tideArmTicks();
+        this.tideClaimed = false;
+        this.tideAttackId = null;
+        return true;
+    }
+
+    public boolean tideMarkReady() {
+        return this.tideArmTicks > 0 && !this.tideClaimed;
+    }
+
+    public void bindTideMark(UUID attackId) {
+        if (attackId != null && this.tideMarkReady() && this.tideAttackId == null) {
+            this.tideAttackId = attackId;
+        }
+    }
+
+    public boolean ownsTideMark(UUID attackId) {
+        return attackId != null && attackId.equals(this.tideAttackId);
+    }
+
+    public boolean claimTideMark() {
+        if (!this.tideMarkReady() || this.tideAttackId == null) {
+            return false;
+        }
+        this.tideClaimed = true;
+        this.tideArmTicks = 0;
+        return true;
+    }
+
+    public boolean canHarmWithSpell(net.minecraft.world.entity.LivingEntity target) {
+        if (target == null || !target.isAlive() || target.isSpectator() || target == this) {
+            return false;
+        }
+        if (target instanceof Player player) {
+            if (player.isCreative() || player.isSpectator()) {
+                return false;
+            }
+            if (this.relation(player.getUUID()) != DaozhangRelation.HOSTILE) {
+                return false;
+            }
+        }
+        if (this.isAlliedTo(target)) {
+            return false;
+        }
+        net.minecraft.world.scores.Team ownTeam = this.getTeam();
+        net.minecraft.world.scores.Team targetTeam = target.getTeam();
+        return ownTeam == null || targetTeam == null || !ownTeam.isAlliedTo(targetTeam);
     }
 
     @Override
@@ -243,6 +329,12 @@ public class DaozhangEntity extends PathfinderMob {
         }
         tag.put(RELATIONS, list);
         tag.putInt("CastCooldown", this.castCooldown);
+        tag.putInt("TideArm", this.tideArmTicks);
+        tag.putBoolean("TideClaimed", this.tideClaimed);
+        if (this.tideAttackId != null) {
+            tag.putUUID("TideAttack", this.tideAttackId);
+        }
+        DaozhangWaterArts.saveMomentum(this, tag);
     }
 
     @Override
@@ -258,6 +350,10 @@ public class DaozhangEntity extends PathfinderMob {
             this.relations.put(row.getUUID(PLAYER), DaozhangRelation.fromName(row.getString(STATE)));
         }
         this.castCooldown = Math.max(0, tag.getInt("CastCooldown"));
+        this.tideArmTicks = Math.max(0, tag.getInt("TideArm"));
+        this.tideClaimed = tag.getBoolean("TideClaimed");
+        this.tideAttackId = tag.hasUUID("TideAttack") ? tag.getUUID("TideAttack") : null;
+        DaozhangWaterArts.loadMomentum(this, tag);
     }
 
     private record Provider(DaozhangEntity daozhang, UUID[] session) implements MenuProvider {

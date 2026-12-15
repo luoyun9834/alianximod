@@ -9,8 +9,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.bslx.XueXiMod.client.NetherBlueFlame;
 import com.bslx.XueXiMod.client.FireVisualClient;
+import com.bslx.XueXiMod.training.TrainingDummyEntity;
+import com.bslx.XueXiMod.training.TrainingDummyRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 
+import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -18,6 +21,7 @@ import net.minecraft.client.resources.model.Material;
 import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /** 实体着火覆盖层在幽冥内改用原版魂火 0/1。同一图集只换精灵，不另画一层橙火。引燃活跃且原版未着火时，也只借这一次火焰。 */
 @Mixin(EntityRenderDispatcher.class)
@@ -62,5 +66,32 @@ public abstract class EntityRenderDispatcherSoulFireMixin {
             }
         }
         return material.sprite();
+    }
+
+    @Inject(
+            method = "render(Lnet/minecraft/world/entity/Entity;DDDFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
+            at = @At("RETURN"))
+    private void xuexiTrainingReportAfterFlame(Entity entity, double x, double y, double z, float bodyYaw,
+                                              float partialTick, PoseStack poseStack, MultiBufferSource buffer,
+                                              int packedLight, CallbackInfo callback) {
+        if (!(entity instanceof TrainingDummyEntity dummy)
+                || (!entity.displayFireAnimation() && !FireVisualClient.showsKindleFlame(entity))) {
+            return;
+        }
+        EntityRenderer<?> renderer = ((EntityRenderDispatcher) (Object) this).getRenderer(entity);
+        if (!(renderer instanceof TrainingDummyRenderer training)) {
+            return;
+        }
+        Vec3 offset = renderOffset(renderer, entity, partialTick);
+        poseStack.pushPose();
+        poseStack.translate(x + offset.x, y + offset.y, z + offset.z);
+        training.renderReportOverFlame(dummy, partialTick, poseStack, buffer, packedLight);
+        poseStack.popPose();
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static Vec3 renderOffset(EntityRenderer renderer, Entity entity, float partialTick) {
+        Vec3 offset = renderer.getRenderOffset(entity, partialTick);
+        return offset == null ? Vec3.ZERO : offset;
     }
 }

@@ -1,0 +1,244 @@
+{
+  "format": 1,
+  "actions": [
+    {
+      "action": "xueximod:space_cut",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/space_cut_grip_fast_v6.json",
+      "duration": 0.5,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "空间切割 0.5 秒单次，骨骼曲线在确认版 v6",
+      "notices": [
+        {
+          "time": 0.15,
+          "id": "draw-release"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:tide_sever_reverse_upcut",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/tide_sever_reverse_upcut_v1r6.json",
+      "duration": 1.12,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "薄水切反手上挑 1.12 秒单次，骨骼曲线在确认版 v1r6",
+      "notices": [
+        {
+          "time": 0.24,
+          "id": "draw-release"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:sword_guard_cross",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/sword_guard_cross_v1.json",
+      "duration": 0.82,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "架剑横架招架 0.82 秒单次，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.12,
+          "id": "guard-ready"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:daojue_dianjue",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/daojue_dianjue_v1.json",
+      "duration": 0.72,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "道诀点诀 0.72 秒单次，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.2,
+          "id": "seal-point"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:daojue_xujue",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/daojue_xujue_v1.json",
+      "duration": 1.04,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "道诀引笔起势 1.04 秒单次，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 1.04,
+          "id": "rise-ready"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:daojue_hujue",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/daojue_hujue_v1.json",
+      "duration": 1.44,
+      "loop": true,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "道诀护诀持势 1.44 秒循环，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.72,
+          "id": "breath-high"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:daojue_chijue",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/daojue_chijue_v1.json",
+      "duration": 0.92,
+      "loop": false,
+      "blend": 0.0,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "道诀敕出 0.92 秒单次，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.24,
+          "id": "seal-release"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:fire_pick_lamp_rise_v1",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/fire_pick_lamp_rise_v1.json",
+      "duration": 1.2,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "挑灯腰跨联动上挑 1.20 秒单次，骨骼曲线在确认版 v1r3",
+      "notices": [
+        {
+          "time": 0.48,
+          "id": "rising-cut"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:condensed_edge_v8_hand",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/condensed_edge_v8_hand.json",
+      "duration": 0.7,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "凝锋持剑出手 0.70 秒单次，骨骼曲线在确认版 v8",
+      "notices": [
+        {
+          "time": 0.3,
+          "id": "edge-release"
+        }
+      ]
+    }
+    ,
+    {
+      "action": "xueximod:guided_release_join_raise",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/guided_release_join_raise_v1.json",
+      "duration": 0.6,
+      "loop": false,
+      "blend": 0.0,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "引导合掌举拳 0.60 秒单次，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.6,
+          "id": "join-ready"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:guided_release_hold_breath",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/guided_release_hold_breath_v1.json",
+      "duration": 1.0,
+      "loop": true,
+      "blend": 0.0,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "引导持势呼吸 1.00 秒循环，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.5,
+          "id": "breath-high"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:guided_release_real_attack",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/guided_release_real_attack_v1.json",
+      "duration": 0.2,
+      "loop": false,
+      "blend": 0.0,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "引导真实出手 0.20 秒叠加，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.05,
+          "id": "attack-peak"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:guided_release_complete_settle",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/guided_release_complete_settle_v1.json",
+      "duration": 0.25,
+      "loop": false,
+      "blend": 0.0,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "引导正常收势 0.25 秒单次，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.25,
+          "id": "settle-done"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:guided_release_cancel_settle",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/guided_release_cancel_settle_v1.json",
+      "duration": 0.2,
+      "loop": false,
+      "blend": 0.0,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "引导中止收势 0.20 秒单次，骨骼曲线在确认版 v1",
+      "notices": [
+        {
+          "time": 0.2,
+          "id": "cancel-done"
+        }
+      ]
+    }
+  ]
+}

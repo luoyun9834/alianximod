@@ -13,6 +13,7 @@ import com.bslx.XueXiMod.shu.technique.release.deflection.ReleaseSample;
 import com.bslx.XueXiMod.shu.technique.release.deflection.RouteSample;
 import com.bslx.XueXiMod.shu.technique.release.relations.Relations;
 import com.bslx.XueXiMod.shu.technique.release.relations.CombatOwnership;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterHooks;
 import com.bslx.XueXiMod.shu.technique.release.event.ResponseWindowService;
 import com.bslx.XueXiMod.shu.technique.effects.SwordGuardEffect;
 import net.minecraft.nbt.CompoundTag;
@@ -51,8 +52,14 @@ public final class ArrowCaptureBook {
         ServerLevel level = host.level();
         Vec3 heading = unitHeading(incoming);
         CompoundTag tag = arrow.getPersistentData();
+        if (DaozhangWaterHooks.ownedByDaozhang(level, host.ownerId())
+                && !DaozhangWaterHooks.claimOwner(arrow, host, level)) {
+            return;
+        }
         ArrowBook.writeCapture(tag, speed, arrow.isNoGravity(), arrow.isNoPhysics(), heading, host.key());
-        claimOwner(arrow, host, level);
+        if (!DaozhangWaterHooks.ownedByDaozhang(level, host.ownerId())) {
+            claimOwner(arrow, host, level);
+        }
         CaptureRoute route = openRoute(host, contact, incoming, level.getGameTime());
         Held held = new Held(arrow.getUUID(), level, route, speed, arrow.isNoGravity(), arrow.isNoPhysics(), heading,
                 host.ownerId(), host.key());
@@ -76,6 +83,10 @@ public final class ArrowCaptureBook {
             return HELD.containsKey(arrow.getUUID());
         }
         held.lastTick = gameTick;
+        if (DaozhangWaterHooks.ownedByDaozhang(held.level, held.hostOwner)
+                && !DaozhangWaterHooks.recheckCaptured(arrow, held.hostOwner)) {
+            return false;
+        }
         if (!stillUsable(held)) {
             releaseHeld(arrow, held);
             return false;
@@ -280,6 +291,9 @@ public final class ArrowCaptureBook {
     private static boolean stillUsable(Held held) {
         if (!readActive(held.route) || held.level.getServer() == null || held.hostOwner == null) {
             return false;
+        }
+        if (DaozhangWaterHooks.ownedByDaozhang(held.level, held.hostOwner)) {
+            return DaozhangWaterHooks.stillUsable(held.level, held.hostOwner);
         }
         ServerPlayer caster = held.level.getServer().getPlayerList().getPlayer(held.hostOwner);
         return caster != null && caster.level() == held.level;

@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.shu.technique.release.deflection.projectile;
 
 import com.bslx.XueXiMod.XueXiMod;
+import com.bslx.XueXiMod.shu.technique.release.deflection.RingTurbulence;
 import com.bslx.XueXiMod.shu.technique.release.deflection.melee.MeleeDeflection;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -47,6 +48,7 @@ public final class DeflectionFlightEvents {
     @SubscribeEvent
     public static void onDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RingTurbulence.forget(player.getUUID());
             ArrowCaptureBook.releaseOwned(player.getUUID());
         }
     }
@@ -55,6 +57,7 @@ public final class DeflectionFlightEvents {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RingTurbulence.forget(player.getUUID());
             ArrowCaptureBook.releaseOwned(player.getUUID());
         }
     }
@@ -79,6 +82,7 @@ public final class DeflectionFlightEvents {
     @SubscribeEvent
     public static void onStopping(ServerStoppingEvent event) {
         ArrowCaptureBook.releaseAll();
+        RingTurbulence.clear();
         MeleeDeflection.closeStale();
         ArrowTickState.clear();
         ArrowBook.clearPending();

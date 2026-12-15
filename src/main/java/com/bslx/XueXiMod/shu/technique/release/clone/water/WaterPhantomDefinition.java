@@ -23,11 +23,11 @@ public final class WaterPhantomDefinition implements ReleaseDefinition {
             ActorCaptureMode.NEXT_SINGLE_ATTACK,
             ChainRole.ATTACK,
             1,
-            ShuAttribute.WATER,
+            ShuAttribute.NONE,
+            false,
+            false,
             true,
-            true,
-            true,
-            CaptureCarrierMode.STAFF_ONLY,
+            CaptureCarrierMode.NONE,
             Set.of(TechniqueType.SWORD));
 
     @Override

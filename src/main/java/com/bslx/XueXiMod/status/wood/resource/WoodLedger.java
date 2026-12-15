@@ -2,6 +2,7 @@ package com.bslx.XueXiMod.status.wood.resource;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -162,10 +163,13 @@ final class WoodLedger {
         int rootSerial = 1;
         for (LotDraft draft : drafts) {
             int storedPotential = openTicket.origin == ResourceOrigin.ULTIMATE ? 0 : draft.potentialUnits;
+            if (openTicket.origin == ResourceOrigin.ENHANCED) {
+                storedPotential = 0;
+            }
             UUID rootId = UUID.randomUUID();
             UUID fragmentId = UUID.randomUUID();
             createdRoots.add(new RootRecord(rootId, openTicket.serial, rootSerial, draft.flower,
-                    draft.effectiveUnits, storedPotential, draft.expireGameTime));
+                    draft.effectiveUnits, storedPotential, draft.expireGameTime, draft.petalPieces));
             FragmentRecord fragment = new FragmentRecord(fragmentId, rootId, draft.dimensionId,
                     draft.coordX, draft.coordY, draft.coordZ);
             fragment.lowInclusive = 0;
@@ -230,6 +234,51 @@ final class WoodLedger {
         return new GroundQueryResult(true, WoodReject.NONE, truncated, returned);
     }
 
+    /**
+     * 当前维度的只读汇总。任意归属的未消耗落英都计入，精确距离含两端 20 格。
+     * 先按闭区间立方体粗选，再按球排除，因此不会丢掉贴着上边界的点。
+     */
+    PetalCensus census(String dimensionId, double centerX, double centerY, double centerZ, double radius) {
+        if (sealed) {
+            return PetalCensus.rejected(WoodReject.SEALED);
+        }
+        if (dimensionId == null || dimensionId.isBlank() || !Double.isFinite(centerX) || !Double.isFinite(centerY)
+                || !Double.isFinite(centerZ) || !Double.isFinite(radius) || radius < 0.0D) {
+            return PetalCensus.rejected(WoodReject.VALIDATION);
+        }
+        double radiusSquared = radius * radius;
+        EnumMap<FlowerKind, Long> sums = new EnumMap<>(FlowerKind.class);
+        for (FragmentRecord fragment : fragments.values()) {
+            if (!dimensionId.equals(fragment.dimensionId)) {
+                continue;
+            }
+            if (fragment.coordX < centerX - radius || fragment.coordX > centerX + radius
+                    || fragment.coordY < centerY - radius || fragment.coordY > centerY + radius
+                    || fragment.coordZ < centerZ - radius || fragment.coordZ > centerZ + radius) {
+                continue;
+            }
+            double deltaX = fragment.coordX - centerX;
+            double deltaY = fragment.coordY - centerY;
+            double deltaZ = fragment.coordZ - centerZ;
+            if (deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ > radiusSquared) {
+                continue;
+            }
+            RootRecord root = roots.get(fragment.rootId);
+            BatchRecord batch = root == null ? null : batches.get(root.batchSerial);
+            int remaining = fragment.highExclusive - fragment.lowInclusive;
+            if (batch == null || root.flower == null || remaining <= 0) {
+                continue;
+            }
+            sums.merge(root.flower, (long) remaining, Long::sum);
+        }
+        EnumMap<FlowerKind, Integer> totals = new EnumMap<>(FlowerKind.class);
+        for (Map.Entry<FlowerKind, Long> entry : sums.entrySet()) {
+            long amount = entry.getValue();
+            totals.put(entry.getKey(), amount > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) amount);
+        }
+        return new PetalCensus(true, WoodReject.NONE, totals);
+    }
+
     Optional<GroundConsumeReceipt> consume(UUID actorId, List<FragmentTake> takes,
                                            Predicate<GroundConsumePreview> ready) {
         if (blockMutation() != null || actorId == null || ready == null || takes == null) {
@@ -282,6 +331,47 @@ final class WoodLedger {
         }
         cleanupEmpty();
         return Optional.of(new GroundConsumeReceipt(actorId, preview.potentialUnits(), preview.pieces()));
+    }
+
+    /** 只把刚从低端扣掉的区间还回原片段。片段已经消失、越出根范围或会压住同根其他片段时不新造。 */
+    boolean restoreUnits(UUID actorId, UUID fragmentId, int units) {
+        if (blockMutation() != null || actorId == null || fragmentId == null || units <= 0) {
+            return false;
+        }
+        FragmentRecord fragment = fragments.get(fragmentId);
+        if (fragment == null) {
+            return false;
+        }
+        RootRecord root = roots.get(fragment.rootId);
+        BatchRecord batch = root == null ? null : batches.get(root.batchSerial);
+        if (batch == null || !actorId.equals(batch.ownerId) || root == null) {
+            return false;
+        }
+        if (fragment.lowInclusive < units || fragment.highExclusive > root.effectiveUnits) {
+            return false;
+        }
+        int restoredLow = fragment.lowInclusive - units;
+        if (restoredLow < 0 || overlapsRoot(fragment, restoredLow, fragment.highExclusive)) {
+            return false;
+        }
+        fragment.lowInclusive = restoredLow;
+        if (fragment.revision < Integer.MAX_VALUE) {
+            fragment.revision++;
+        }
+        return true;
+    }
+
+    /** 同一根上除自身外的存活区间不得交叉。 */
+    private boolean overlapsRoot(FragmentRecord fragment, int lowInclusive, int highExclusive) {
+        for (FragmentRecord other : fragments.values()) {
+            if (other == fragment || other.rootId == null || !other.rootId.equals(fragment.rootId)) {
+                continue;
+            }
+            if (lowInclusive < other.highExclusive && other.lowInclusive < highExclusive) {
+                return true;
+            }
+        }
+        return false;
     }
 
     SplitResult split(UUID actorId, UUID fragmentId, int revision, int leftUnits) {
@@ -586,7 +676,7 @@ final class WoodLedger {
         List<RootImage> rootImages = new ArrayList<>();
         for (RootRecord root : roots.values()) {
             rootImages.add(new RootImage(root.rootId, root.batchSerial, root.rootSerial, root.flower.name(),
-                    root.effectiveUnits, root.potentialUnits, root.expireGameTime));
+                    root.effectiveUnits, root.potentialUnits, root.expireGameTime, root.petalPieces));
         }
         rootImages.sort(Comparator.comparingLong((RootImage root) -> root.batchSerial).thenComparingInt(root -> root.rootSerial));
         List<FragmentRecord> ordered = new ArrayList<>(fragments.values());
@@ -699,11 +789,15 @@ final class WoodLedger {
             }
             BatchRecord batch = keptBatches.get(root.batchSerial);
             int storedPotential = batch.origin == ResourceOrigin.ULTIMATE ? 0 : root.potentialUnits;
+            if (batch.origin == ResourceOrigin.ENHANCED) {
+                storedPotential = 0;
+            }
             if (storedPotential != root.potentialUnits) {
                 repaired = true;
             }
             RootRecord record = new RootRecord(root.rootId, root.batchSerial, root.rootSerial,
-                    FlowerKind.fromName(root.flowerName), root.effectiveUnits, storedPotential, root.expireGameTime);
+                    FlowerKind.fromName(root.flowerName), root.effectiveUnits, storedPotential, root.expireGameTime,
+                    root.petalPieces);
             rootsByBatch.computeIfAbsent(root.batchSerial, ignored -> new ArrayList<>()).add(record);
         }
         Map<UUID, RootRecord> keptRoots = new HashMap<>();
@@ -1063,7 +1157,42 @@ final class WoodLedger {
         return new GroundFragmentView(fragment.fragmentId, fragment.revision, root.rootId, root.rootSerial,
                 batch.batchId, batch.serial, batch.ownerId, batch.origin, root.flower, fragment.lowInclusive,
                 fragment.highExclusive, root.effectiveUnits, root.potentialUnits, root.expireGameTime,
-                fragment.dimensionId, fragment.coordX, fragment.coordY, fragment.coordZ);
+                fragment.dimensionId, fragment.coordX, fragment.coordY, fragment.coordZ, root.petalPieces);
+    }
+
+    GroundFragmentView view(UUID fragmentId) {
+        if (fragmentId == null) {
+            return null;
+        }
+        FragmentRecord fragment = fragments.get(fragmentId);
+        return fragment == null ? null : viewOf(fragment);
+    }
+
+    /** 只读仍有余量的指定花种。不改账，也不筛过期；调用方按维度时间判断。 */
+    List<GroundFragmentView> living(FlowerKind flower) {
+        return living(flower, null);
+    }
+
+    /** 只读指定主人仍有余量的花种。主人为空时保持原来的全部归属。 */
+    List<GroundFragmentView> living(FlowerKind flower, UUID ownerId) {
+        if (flower == null) {
+            return List.of();
+        }
+        List<GroundFragmentView> views = new ArrayList<>();
+        for (FragmentRecord fragment : this.fragments.values()) {
+            if (ownerId != null) {
+                RootRecord root = roots.get(fragment.rootId);
+                BatchRecord batch = root == null ? null : batches.get(root.batchSerial);
+                if (batch == null || !ownerId.equals(batch.ownerId)) {
+                    continue;
+                }
+            }
+            GroundFragmentView view = viewOf(fragment);
+            if (view != null && view.flower() == flower && view.length() > 0) {
+                views.add(view);
+            }
+        }
+        return views;
     }
 
     private int compareFragment(FragmentRecord left, FragmentRecord right) {
@@ -1173,9 +1302,10 @@ final class WoodLedger {
         final double coordX;
         final double coordY;
         final double coordZ;
+        final int petalPieces;
 
         LotDraft(FlowerKind flower, int effectiveUnits, int potentialUnits, long lifeTicks, long expireGameTime,
-                 String dimensionId, double coordX, double coordY, double coordZ) {
+                 String dimensionId, double coordX, double coordY, double coordZ, int petalPieces) {
             this.flower = flower;
             this.effectiveUnits = effectiveUnits;
             this.potentialUnits = potentialUnits;
@@ -1185,6 +1315,7 @@ final class WoodLedger {
             this.coordX = coordX;
             this.coordY = coordY;
             this.coordZ = coordZ;
+            this.petalPieces = Math.max(0, petalPieces);
         }
     }
 
@@ -1300,9 +1431,10 @@ final class WoodLedger {
         final int effectiveUnits;
         final int potentialUnits;
         final long expireGameTime;
+        final int petalPieces;
 
         RootImage(UUID rootId, long batchSerial, int rootSerial, String flowerName, int effectiveUnits,
-                  int potentialUnits, long expireGameTime) {
+                  int potentialUnits, long expireGameTime, int petalPieces) {
             this.rootId = rootId;
             this.batchSerial = batchSerial;
             this.rootSerial = rootSerial;
@@ -1310,13 +1442,14 @@ final class WoodLedger {
             this.effectiveUnits = effectiveUnits;
             this.potentialUnits = potentialUnits;
             this.expireGameTime = expireGameTime;
+            this.petalPieces = Math.max(0, petalPieces);
         }
 
         boolean same(RootImage other) {
             return other != null && rootId.equals(other.rootId) && batchSerial == other.batchSerial
                     && rootSerial == other.rootSerial && flowerName.equals(other.flowerName)
                     && effectiveUnits == other.effectiveUnits && potentialUnits == other.potentialUnits
-                    && expireGameTime == other.expireGameTime;
+                    && expireGameTime == other.expireGameTime && petalPieces == other.petalPieces;
         }
     }
 
@@ -1450,9 +1583,10 @@ final class WoodLedger {
         private final int effectiveUnits;
         private final int potentialUnits;
         private final long expireGameTime;
+        private final int petalPieces;
 
         private RootRecord(UUID rootId, long batchSerial, int rootSerial, FlowerKind flower, int effectiveUnits,
-                           int potentialUnits, long expireGameTime) {
+                           int potentialUnits, long expireGameTime, int petalPieces) {
             this.rootId = rootId;
             this.batchSerial = batchSerial;
             this.rootSerial = rootSerial;
@@ -1460,6 +1594,7 @@ final class WoodLedger {
             this.effectiveUnits = effectiveUnits;
             this.potentialUnits = potentialUnits;
             this.expireGameTime = expireGameTime;
+            this.petalPieces = Math.max(0, petalPieces);
         }
     }
 

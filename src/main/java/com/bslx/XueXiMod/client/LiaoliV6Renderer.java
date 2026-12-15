@@ -11,7 +11,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
@@ -98,7 +97,7 @@ public final class LiaoliV6Renderer {
     }
 
     private static void drawRings(MultiBufferSource buffer, Matrix4f matrix, Basis basis, double lived) {
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucentEmissive(
+        VertexConsumer consumer = buffer.getBuffer(WorldFxMaterial.emissive(
                 NetherBlueFlame.current(REAR_RING, BLUE_REAR_RING)));
         int frame = LiaoliV6Layout.loopFrame(lived, LiaoliV6Layout.RING_FRAMES);
         float nearV = frame / (float) LiaoliV6Layout.RING_FRAMES;
@@ -141,7 +140,7 @@ public final class LiaoliV6Renderer {
         ResourceLocation texture = NetherBlueFlame.current(
                 igniting ? BACK_IGNITE : BACK_FLOW, igniting ? BLUE_BACK_IGNITE : BLUE_BACK_FLOW);
         int frameCount = igniting ? LiaoliV6Layout.IGNITE_FRAMES : LiaoliV6Layout.FLOW_FRAMES;
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucentEmissive(texture));
+        VertexConsumer consumer = buffer.getBuffer(WorldFxMaterial.emissive(texture));
         WorldPoint forwardHint = backPose.basis.forwardStep(1.0d);
         LiaoliV6Layout.Mark start = LiaoliV6Layout.flameStart(backPose.pitchDegrees, backPose.diveAmount, backPose.eyeAboveFeet);
         int swordIndex = 0;
@@ -166,8 +165,6 @@ public final class LiaoliV6Renderer {
     }
 
     private static void drawBackSwords(MultiBufferSource buffer, Matrix4f matrix, BackPose backPose, double lived) {
-        VertexConsumer unlit = buffer.getBuffer(RenderType.entityTranslucentEmissive(SWORD_UNLIT));
-        VertexConsumer hot = buffer.getBuffer(RenderType.entityTranslucentEmissive(SWORD_HOT));
         WorldPoint forwardHint = backPose.basis.forwardStep(1.0d);
         double reach = LiaoliV6Layout.hotReach(lived);
         int swordIndex = 0;
@@ -180,13 +177,13 @@ public final class LiaoliV6Renderer {
             double halfWidth = LiaoliV6Layout.swordHalfWidth(hiltPoint.distance(backPose.basis.place(tip)));
             boolean flip = LiaoliV6Layout.flipFlame(swordIndex);
             if (reach <= 0.0d) {
-                drawBlade(unlit, matrix, backPose.basis, forwardHint, hilt, tip, halfWidth, 0.0f, 1.0f, flip);
+                drawBlade(buffer.getBuffer(WorldFxMaterial.emissive(SWORD_UNLIT)), matrix, backPose.basis, forwardHint, hilt, tip, halfWidth, 0.0f, 1.0f, flip);
             } else if (reach >= 1.0d) {
-                drawBlade(hot, matrix, backPose.basis, forwardHint, hilt, tip, halfWidth, 0.0f, 1.0f, flip);
+                drawBlade(buffer.getBuffer(WorldFxMaterial.emissive(SWORD_HOT)), matrix, backPose.basis, forwardHint, hilt, tip, halfWidth, 0.0f, 1.0f, flip);
             } else {
                 LiaoliV6Layout.Mark joint = LiaoliV6Layout.between(hilt, tip, reach);
-                drawBlade(hot, matrix, backPose.basis, forwardHint, hilt, joint, halfWidth, 0.0f, (float) reach, flip);
-                drawBlade(unlit, matrix, backPose.basis, forwardHint, joint, tip, halfWidth, (float) reach, 1.0f, flip);
+                drawBlade(buffer.getBuffer(WorldFxMaterial.emissive(SWORD_HOT)), matrix, backPose.basis, forwardHint, hilt, joint, halfWidth, 0.0f, (float) reach, flip);
+                drawBlade(buffer.getBuffer(WorldFxMaterial.emissive(SWORD_UNLIT)), matrix, backPose.basis, forwardHint, joint, tip, halfWidth, (float) reach, 1.0f, flip);
             }
             swordIndex += 1;
         }
@@ -207,7 +204,7 @@ public final class LiaoliV6Renderer {
         WorldPoint lateral = basis.lateralStep(1.0d);
         WorldPoint hilt = basis.place(LiaoliV6Layout.thrustHilt());
         WorldPoint tip = basis.place(LiaoliV6Layout.thrustTip());
-        VertexConsumer sword = buffer.getBuffer(RenderType.entityTranslucentEmissive(SWORD_HOT));
+        VertexConsumer sword = buffer.getBuffer(WorldFxMaterial.emissive(SWORD_HOT));
         ribbonAlong(sword, matrix, hilt, tip, upward, LiaoliV6Layout.heldHalfWidth(hilt.distance(tip)),
                 0.0f, 1.0f, 0.0f, 1.0f, 255);
         int frame = LiaoliV6Layout.loopFrame(lived, LiaoliV6Layout.STREAM_FRAMES);
@@ -215,7 +212,7 @@ public final class LiaoliV6Renderer {
         float farV = (frame + 1) / (float) LiaoliV6Layout.STREAM_FRAMES;
         WorldPoint nearTip = basis.place(LiaoliV6Layout.streamNearTip());
         WorldPoint rear = basis.place(LiaoliV6Layout.streamRear());
-        VertexConsumer stream = buffer.getBuffer(RenderType.entityTranslucentEmissive(
+        VertexConsumer stream = buffer.getBuffer(WorldFxMaterial.emissive(
                 NetherBlueFlame.current(THRUST_STREAM, BLUE_THRUST_STREAM)));
         ribbonAlong(stream, matrix, nearTip, rear, lateral, LiaoliV6Layout.streamHalfWidth(nearTip.distance(rear)),
                 0.0f, 1.0f, nearV, farV, 255);

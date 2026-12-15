@@ -53,14 +53,23 @@ public final class FireConsumerPlans {
      * 实际消耗大于 0 时伤害为 3 + 实际消耗 × 0.5 × (1.2^(S/10) + F)；消耗 0 则伤害 0。
      */
     public static double skyDamage(int balanceBefore, int consumed, double furnaceSnapshot) {
-        if (consumed <= 0 || balanceBefore <= 0 || !FireSeedMath.finiteNonNegative(furnaceSnapshot)) {
+        return skyCurve(balanceBefore, consumed, furnaceSnapshot);
+    }
+
+    /** 同一焚天曲线去掉炉心后的术式基数。消耗、余额和配置公式都不另走一遍。 */
+    public static double skyBase(int balanceBefore, int consumed, double furnaceSnapshot) {
+        return skyCurve(balanceBefore, consumed, 0.0d);
+    }
+
+    private static double skyCurve(int balanceBefore, int consumed, double furnaceTerm) {
+        if (consumed <= 0 || balanceBefore <= 0 || !FireSeedMath.finiteNonNegative(furnaceTerm)) {
             return 0.0d;
         }
         double exponent = Math.pow(1.2d, balanceBefore / 10.0d);
         if (!Double.isFinite(exponent)) {
             return 0.0d;
         }
-        double raw = 3.0d + consumed * 0.5d * (exponent + furnaceSnapshot);
+        double raw = 3.0d + consumed * 0.5d * (exponent + furnaceTerm);
         if (!Double.isFinite(raw) || raw < 0.0d) {
             return 0.0d;
         }

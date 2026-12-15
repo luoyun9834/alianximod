@@ -1,7 +1,10 @@
 package com.bslx.XueXiMod.client.action.spacecut;
 
+import java.util.ArrayDeque;
+
 import com.bslx.XueXiMod.animation.core.math.OpenMatrix4f;
 
+import com.bslx.XueXiMod.client.CondensedEdgeGlintDraw;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 
@@ -20,13 +23,17 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.CrossbowItem;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.SwordItem;
 
 /**
  * 真实剑只在动作期挂到右手刀骨。主手在左时仍由右手渲染，结束绘制后不改库存和主手设置。
  * 没有剑就不生成示意刀。另一只手的非剑物品留在那只前臂腕部。
+ * 一次首人称双手绘制只在开始时决定提交手，后续单手事件不能改这次选择。
  */
 public final class SpaceCutItemMount {
+    private static final ThreadLocal<ArrayDeque<HandSelection>> HANDS = ThreadLocal.withInitial(ArrayDeque::new);
     /** 居中后的棕色缠把：(3.5, 3.5, 8) / 16 再减 0.5。方块中心不是这个点。 */
     private static final float GRIP_CENTER_X = 3.5F / 16.0F - 0.5F;
     private static final float GRIP_CENTER_Y = 3.5F / 16.0F - 0.5F;
@@ -65,8 +72,24 @@ public final class SpaceCutItemMount {
             PoseStack poseStack,
             MultiBufferSource buffers,
             int packedLight) {
+        HandSelection selection = currentSelection();
+        boolean submitRightPalm = selection != null && selection.rightPalmHand() == hand;
+        drawFirstPerson(renderer, player, partialTick, hand, stack, poseStack, buffers, packedLight, submitRightPalm);
+    }
+
+    public static void drawFirstPerson(
+            ItemInHandRenderer renderer,
+            AbstractClientPlayer player,
+            float partialTick,
+            InteractionHand hand,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffers,
+            int packedLight,
+            boolean submitRightPalm) {
         SpaceCutFrame frame = SpaceCutScope.current();
-        if (renderer == null || player == null || frame == null || poseStack == null || buffers == null) {
+        if (renderer == null || player == null || frame == null || DaojuePose.current(frame)
+                || poseStack == null || buffers == null) {
             return;
         }
         HumanoidArm arm = armOf(player, hand);
@@ -106,9 +129,16 @@ public final class SpaceCutItemMount {
             if (stack != null && !stack.isEmpty() && sourceHand != hand) {
                 drawWrist(renderer, player, frame, rightSide, stack, true, poseStack, buffers, packedLight);
             }
-            if (rightSide && sourceHand != null) {
+            if (submitRightPalm && sourceHand != null) {
                 ItemStack mounted = sourceHand == InteractionHand.MAIN_HAND ? player.getMainHandItem() : player.getOffhandItem();
                 drawSword(renderer, player, frame, mounted, true, poseStack, buffers, packedLight);
+                com.bslx.XueXiMod.client.action.guided.GuidedReleaseKnuckle.drawFirstPerson(
+                        player, partialTick, poseStack, buffers, packedLight);
+                com.bslx.XueXiMod.client.action.sequential.SequentialAmplifyGrip.drawFirstPerson(
+                        player, partialTick, poseStack, buffers, packedLight, player.getMainArm() == HumanoidArm.LEFT);
+                if (buffers instanceof MultiBufferSource.BufferSource bufferSource) {
+                    CondensedEdgeGlintDraw.draw(poseStack, bufferSource, true, packedLight);
+                }
             }
         } finally {
             poseStack.popPose();
@@ -124,7 +154,13 @@ public final class SpaceCutItemMount {
             MultiBufferSource buffers,
             int packedLight) {
         SpaceCutFrame frame = SpaceCutScope.current();
-        if (renderer == null || frame == null || !(entity instanceof Player player) || arm == null) {
+        if (renderer == null || frame == null || DaojuePose.current(frame)
+                || com.bslx.XueXiMod.client.action.guided.GuidedReleasePose.current(frame)
+                || com.bslx.XueXiMod.client.playeranim.TideSeverAnimClient.yields(frame)
+                || !(entity instanceof Player player) || arm == null) {
+            return false;
+        }
+        if (com.bslx.XueXiMod.client.playeranim.PlayerAnimClient.consumesForearm(player)) {
             return false;
         }
         if (!player.getUUID().equals(frame.ownerId())) {
@@ -139,6 +175,15 @@ public final class SpaceCutItemMount {
         if (rightSide && sourceHand != null) {
             ItemStack mounted = sourceHand == InteractionHand.MAIN_HAND ? player.getMainHandItem() : player.getOffhandItem();
             drawSword(renderer, player, frame, mounted, false, poseStack, buffers, packedLight);
+            if (buffers instanceof MultiBufferSource.BufferSource bufferSource) {
+                CondensedEdgeGlintDraw.draw(poseStack, bufferSource, false, packedLight);
+            }
+        }
+        if ((player.getMainArm() == HumanoidArm.RIGHT) == rightSide) {
+            Float sampled = com.bslx.XueXiMod.client.action.sequential.SequentialAmplifyGrip.bodyPartial();
+            com.bslx.XueXiMod.client.action.sequential.SequentialAmplifyGrip.drawFirstPerson(
+                    player, sampled == null ? 0.0F : sampled, poseStack, buffers, packedLight,
+                    player.getMainArm() == HumanoidArm.LEFT);
         }
         return true;
     }
@@ -319,13 +364,188 @@ public final class SpaceCutItemMount {
     }
 
     private static InteractionHand swordHand(Player player) {
-        if (isSword(player.getMainHandItem())) {
+        return mountedHand(player);
+    }
+
+    /** 在原版双手绘制之前固定选择。调用方必须用 {@link #runHands} 包住原调用。 */
+    private static void beginHands(
+            HumanoidArm mainArm,
+            boolean mainHandSelected,
+            boolean offHandSelected) {
+        HANDS.get().push(new HandSelection(mainArm, mainHandSelected, offHandSelected));
+    }
+
+    /**
+     * 保存进入前的深度，绘制结束后恢复到这一层。
+     * 内层失败只弹出自己，外层选择仍留在栈顶。
+     */
+    public static void runHands(
+            HumanoidArm mainArm,
+            boolean mainHandSelected,
+            boolean offHandSelected,
+            Runnable drawCall) {
+        if (drawCall == null) {
+            throw new IllegalArgumentException("hand draw is missing");
+        }
+        int savedDepth = handDepth();
+        beginHands(mainArm, mainHandSelected, offHandSelected);
+        try {
+            drawCall.run();
+        } finally {
+            restoreHands(savedDepth);
+        }
+    }
+
+    public static void restoreHands(int savedDepth) {
+        ArrayDeque<HandSelection> hands = HANDS.get();
+        while (hands.size() > savedDepth) {
+            hands.pop();
+        }
+        if (hands.isEmpty()) {
+            HANDS.remove();
+        }
+    }
+
+    public static int handDepth() {
+        return HANDS.get().size();
+    }
+
+    public static HandSelection capturedSelection() {
+        return currentSelection();
+    }
+
+    /**
+     * 与 ItemInHandRenderer.evaluateWhichHandsToRender 同一判断。
+     * 该方法是包内私有，Mixin 只能复制这份判断，不能直接调用。
+     */
+    public static boolean selectedByVanilla(LocalPlayer player, boolean mainHand) {
+        if (player == null) {
+            return false;
+        }
+        ItemStack mainStack = player.getMainHandItem();
+        ItemStack offStack = player.getOffhandItem();
+        HandSelection selection = evaluateVanillaHands(
+                player.getMainArm(),
+                bow(mainStack) || bow(offStack),
+                crossbow(mainStack) || crossbow(offStack),
+                player.isUsingItem(),
+                player.getUsedItemHand(),
+                bowLike(player.getUseItem()),
+                chargedCrossbow(mainStack),
+                chargedCrossbow(offStack));
+        return mainHand ? selection.mainHandSelected() : selection.offHandSelected();
+    }
+
+    /** 与 ItemInHandRenderer.evaluateWhichHandsToRender 同一选择，供无玩家的证明复用。 */
+    public static HandSelection evaluateVanillaHands(
+            HumanoidArm mainArm,
+            boolean holdingBow,
+            boolean holdingCrossbow,
+            boolean usingItem,
+            InteractionHand usedHand,
+            boolean usedItemBowLike,
+            boolean mainCharged,
+            boolean offHandCharged) {
+        boolean mainHandSelected = true;
+        boolean offHandSelected = true;
+        if (holdingBow || holdingCrossbow) {
+            if (usingItem) {
+                if (usedItemBowLike) {
+                    mainHandSelected = usedHand == InteractionHand.MAIN_HAND;
+                    offHandSelected = usedHand == InteractionHand.OFF_HAND;
+                } else if (usedHand == InteractionHand.MAIN_HAND && offHandCharged) {
+                    offHandSelected = false;
+                }
+            } else if (mainCharged) {
+                offHandSelected = false;
+            }
+        }
+        return new HandSelection(mainArm, mainHandSelected, offHandSelected);
+    }
+
+    private static HandSelection currentSelection() {
+        ArrayDeque<HandSelection> hands = HANDS.get();
+        return hands.isEmpty() ? null : hands.peek();
+    }
+
+    public static InteractionHand mountedHand(Player player) {
+        if (player == null) {
+            return null;
+        }
+        return mountedHand(player.getMainHandItem(), player.getOffhandItem());
+    }
+
+    public static InteractionHand mountedHand(ItemStack mainHand, ItemStack offHand) {
+        return mountedHand(isSword(mainHand), isSword(offHand));
+    }
+
+    public static InteractionHand mountedHand(boolean mainHandSword, boolean offHandSword) {
+        if (mainHandSword) {
             return InteractionHand.MAIN_HAND;
         }
-        if (isSword(player.getOffhandItem())) {
+        if (offHandSword) {
             return InteractionHand.OFF_HAND;
         }
         return null;
+    }
+
+    public static boolean rightPalmCall(Player player, InteractionHand hand) {
+        if (player == null) {
+            return false;
+        }
+        ItemStack mainHand = player.getMainHandItem();
+        ItemStack offHand = player.getOffhandItem();
+        ItemStack usedItem = player.getUseItem();
+        boolean usedBowLike = usedItem != null && !usedItem.isEmpty() && (usedItem.is(Items.BOW) || usedItem.is(Items.CROSSBOW));
+        HandSelection selection = evaluateVanillaHands(
+                player.getMainArm(),
+                bow(mainHand) || bow(offHand),
+                crossbow(mainHand) || crossbow(offHand),
+                player.isUsingItem(),
+                player.getUsedItemHand(),
+                usedBowLike,
+                chargedCrossbow(mainHand),
+                chargedCrossbow(offHand));
+        return selection.rightPalmHand() == hand;
+    }
+
+    /** 原版上弦弩可能只调用一只手。右掌剑只挂在这次实际绘制的稳定调用上。 */
+    public static boolean rightPalmCall(
+            HumanoidArm mainArm,
+            boolean mainHandDrawn,
+            boolean offHandDrawn,
+            InteractionHand hand) {
+        return new HandSelection(mainArm, mainHandDrawn, offHandDrawn).rightPalmHand() == hand;
+    }
+
+    public static boolean chargedCrossbow(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && stack.is(Items.CROSSBOW) && CrossbowItem.isCharged(stack);
+    }
+
+    private static boolean bow(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && stack.is(Items.BOW);
+    }
+
+    private static boolean crossbow(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && stack.is(Items.CROSSBOW);
+    }
+
+    private static boolean bowLike(ItemStack stack) {
+        return bow(stack) || crossbow(stack);
+    }
+
+    public static OpenMatrix4f gripMatrix(SpaceCutFrame frame, boolean cameraSpace) {
+        return mountMatrix(frame, cameraSpace, cameraSpace);
+    }
+
+    public static void rememberedGrip(SpaceCutFrame frame, boolean cameraSpace, float[] destination) {
+        OpenMatrix4f grip = gripMatrix(frame, cameraSpace);
+        if (grip == null || destination == null || destination.length < 3) {
+            return;
+        }
+        destination[0] = grip.m30;
+        destination[1] = grip.m31;
+        destination[2] = grip.m32;
     }
 
     private static boolean isSword(ItemStack stack) {
@@ -341,5 +561,51 @@ public final class SpaceCutItemMount {
 
     private static float length(float coordinateX, float coordinateY, float coordinateZ) {
         return (float) Math.sqrt(coordinateX * coordinateX + coordinateY * coordinateY + coordinateZ * coordinateZ);
+    }
+
+    public static final class HandSelection {
+        private final HumanoidArm mainArm;
+        private final boolean mainHandSelected;
+        private final boolean offHandSelected;
+
+        private HandSelection(HumanoidArm mainArm, boolean mainHandSelected, boolean offHandSelected) {
+            this.mainArm = mainArm;
+            this.mainHandSelected = mainHandSelected;
+            this.offHandSelected = offHandSelected;
+        }
+
+        public boolean mainHandSelected() {
+            return this.mainHandSelected;
+        }
+
+        public boolean offHandSelected() {
+            return this.offHandSelected;
+        }
+
+        public HumanoidArm mainArm() {
+            return this.mainArm;
+        }
+
+        public InteractionHand rightPalmHand() {
+            if (this.mainArm == null) {
+                return null;
+            }
+            InteractionHand physicalRight = this.mainArm == HumanoidArm.RIGHT
+                    ? InteractionHand.MAIN_HAND
+                    : InteractionHand.OFF_HAND;
+            boolean physicalRightSelected = physicalRight == InteractionHand.MAIN_HAND
+                    ? this.mainHandSelected
+                    : this.offHandSelected;
+            if (physicalRightSelected) {
+                return physicalRight;
+            }
+            if (this.mainHandSelected) {
+                return InteractionHand.MAIN_HAND;
+            }
+            if (this.offHandSelected) {
+                return InteractionHand.OFF_HAND;
+            }
+            return null;
+        }
     }
 }

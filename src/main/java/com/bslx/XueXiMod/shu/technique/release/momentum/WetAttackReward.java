@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.shu.technique.release.momentum;
 
 import com.bslx.XueXiMod.shu.technique.release.deflection.projectile.ArrowSupport;
+import com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableMomentum;
 import com.bslx.XueXiMod.status.WetnessTiers;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -22,6 +23,9 @@ public final class WetAttackReward {
     public static void grant(LivingEntity victim, DamageSource source) {
         ServerPlayer attacker = attackingPlayer(source);
         if (victim == null || attacker == null || attacker == victim) {
+            return;
+        }
+        if (ConsumableMomentum.hostShare(victim, 1.0F) == 0.0F) {
             return;
         }
         float reward = WetnessTiers.of(victim).attackReward();

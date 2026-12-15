@@ -25,6 +25,9 @@ public final class PartingOperation {
     private boolean cancelled;
     private boolean charged;
     private boolean scanned;
+    /** 预留已经没了之后，断潮用 settle 扣过的这一次 50。 */
+    private boolean boostSettled;
+    private final Set<UUID> wetTargets = new LinkedHashSet<>();
 
     PartingOperation(PartingOperationId operationId, UUID playerId, ResourceKey<Level> dimension, WaterMomentum.Hold hold) {
         this.operationId = operationId;
@@ -69,8 +72,20 @@ public final class PartingOperation {
         scanned = true;
     }
 
+    void markBoostSettled() {
+        boostSettled = true;
+    }
+
+    boolean boostClaimed() {
+        return charged || boostSettled;
+    }
+
+    boolean claimWetTarget(UUID targetId) {
+        return targetId != null && wetTargets.add(targetId);
+    }
+
     void attach(TechniqueHitEntity hitEntity) {
-        if (cancelled || charged) {
+        if (cancelled || scanned) {
             return;
         }
         for (TechniqueHitEntity existing : attachments) {

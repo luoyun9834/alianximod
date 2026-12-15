@@ -65,7 +65,7 @@ public final class WaterPartingService {
     }
 
     public static void attach(PartingOperation operation, TechniqueHitEntity hitEntity) {
-        if (operation == null || hitEntity == null || operation.cancelled() || operation.charged()) {
+        if (operation == null || hitEntity == null || operation.cancelled() || operation.scanned()) {
             return;
         }
         operation.attach(hitEntity);
@@ -79,6 +79,45 @@ public final class WaterPartingService {
         if (acceptedCount <= 0 && !operation.hasLivingAttachment()) {
             discard(operation);
         }
+    }
+
+    /**
+     * 潮湿增幅和真实分水共用这笔预留。已经扣过就直接复用；
+     * 预留还在就现在提交并标记已扣，扫描留到附件齐全以后。
+     */
+    public static boolean commitAmplification(ServerPlayer player, PartingOperation operation) {
+        if (player == null || operation == null || operation.cancelled()) {
+            return false;
+        }
+        if (operation.charged()) {
+            return true;
+        }
+        WaterMomentum.Hold hold = operation.hold();
+        if (hold == null || !hold.reserved()) {
+            return false;
+        }
+        if (!WaterMomentum.commitReserved(player, hold)) {
+            return false;
+        }
+        operation.markCharged();
+        return true;
+    }
+
+    /** 真实分水或潮湿增幅已经扣过这 50 水势。 */
+    public static boolean boostAlreadyClaimed(PartingOperation operation) {
+        return operation != null && operation.boostClaimed();
+    }
+
+    /** 没有预留可以提交时，断潮另行结算了这 50。同一操作后面的目标不再扣。 */
+    public static void noteExternalBoost(PartingOperation operation) {
+        if (operation != null) {
+            operation.markBoostSettled();
+        }
+    }
+
+    /** 同一次分水操作里，每个目标只吃一次潮湿额外伤害。 */
+    public static boolean claimWetTarget(PartingOperation operation, UUID targetId) {
+        return operation != null && operation.claimWetTarget(targetId);
     }
 
     /** 命中实体 age 第一次达到就绪时调用。没有登记的实体什么都不做。 */
@@ -170,12 +209,13 @@ public final class WaterPartingService {
         }
     }
 
+    /** 提前扣给潮湿增幅的操作仍要扫描。已经 charged 的不再扣第二次。 */
     private static void tryCommit(ServerLevel level, PartingOperation operation) {
-        if (operation.cancelled() || operation.charged() || operation.waitingForActivation()) {
+        if (operation.cancelled() || operation.scanned() || operation.waitingForActivation()) {
             return;
         }
         if (operation.snapshots().isEmpty()) {
-            discard(operation);
+            finishWithoutWater(operation);
             return;
         }
         List<BlockPos> waterCells = new ArrayList<>();
@@ -187,23 +227,35 @@ public final class WaterPartingService {
         List<PartingCellLease> written = writeWater(level, operation.operationId().operationKey(), waterCells);
         if (written.isEmpty()) {
             if (unloaded.isEmpty()) {
-                discard(operation);
+                finishWithoutWater(operation);
             }
             return;
         }
-        ServerPlayer player = level.getServer().getPlayerList().getPlayer(operation.playerId());
-        boolean committed = WaterMomentum.commitReserved(player, operation.hold());
-        if (!committed) {
-            rollback(level, written);
-            discard(operation);
-            return;
+        if (!operation.charged()) {
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(operation.playerId());
+            boolean committed = WaterMomentum.commitReserved(player, operation.hold());
+            if (!committed) {
+                rollback(level, written);
+                discard(operation);
+                return;
+            }
+            operation.markCharged();
         }
-        operation.markCharged();
         operation.markScanned();
         long expireGameTime = level.getGameTime() + CHANNEL_TICKS;
         WaterPartingSavedData.get(level).adopt(operation.operationId().operationKey(), expireGameTime, written, unloaded);
         forgetTentative(written);
         forgetBook(operation);
+    }
+
+    /** 没有水可分。潮湿增幅已经扣过的不退这 50，只收束扫描。 */
+    private static void finishWithoutWater(PartingOperation operation) {
+        if (operation.charged()) {
+            operation.markScanned();
+            forgetBook(operation);
+            return;
+        }
+        discard(operation);
     }
 
     private static void applyCharged(ServerLevel level, WaterPartingSavedData data, UUID operationKey, List<BlockPos> waterCells) {

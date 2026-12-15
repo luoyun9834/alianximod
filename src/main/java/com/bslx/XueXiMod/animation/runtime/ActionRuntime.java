@@ -10,6 +10,7 @@ import com.bslx.XueXiMod.animation.core.AnimationClip;
 import com.bslx.XueXiMod.animation.core.Pose;
 import com.bslx.XueXiMod.network.ActionSyncS2CPacket;
 import com.bslx.XueXiMod.network.ModNetwork;
+import com.bslx.XueXiMod.playeranim.SwordCastAnim;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CooperativeActionIds;
 
 import net.minecraft.resources.ResourceKey;
@@ -262,6 +263,28 @@ public final class ActionRuntime {
         return contextFor(session, gameTime, 0.0F);
     }
 
+    /** 当前未结束姿态的回执。没有会话时为空。 */
+    public static Receipt inspectReceipt(ServerPlayer player) {
+        if (player == null) {
+            return null;
+        }
+        Session session = SESSIONS.get(player.getUUID());
+        if (session == null || session.terminal) {
+            return null;
+        }
+        return accepted(session, false);
+    }
+
+    /** 当前已自然结束的姿态是否仍是指定序号和动作。被替换或显式取消时为假。 */
+    public static boolean matchesTerminal(ServerPlayer player, long sequence, ResourceLocation actionId) {
+        if (player == null || actionId == null || sequence <= 0L) {
+            return false;
+        }
+        Session session = SESSIONS.get(player.getUUID());
+        return session != null && session.terminal && session.phase == ActionPlayer.Phase.FINISHED
+                && session.sequence == sequence && actionId.equals(session.actionId);
+    }
+
     /** 停服时清掉全部姿态会话和视觉提示。 */
     public static void releaseServer() {
         SESSIONS.clear();
@@ -352,6 +375,10 @@ public final class ActionRuntime {
             String reason = status == null ? "没有这个动作" : status.reasonText();
             return Receipt.reject(actionId, parentGroupId, reason);
         }
+        if (looping && SkeletalActionCatalog.registered(actionId)
+                && !DaojueActionIds.loops(actionId) && !GuidedReleaseActionIds.loops(actionId)) {
+            return Receipt.reject(actionId, parentGroupId, "骨骼动作只播放一次");
+        }
         ResourceLocation fallbackId = commit != null && commit.fallbackActionId() != null
                 ? commit.fallbackActionId()
                 : ActionVisualFallback.fallbackFor(actionId);
@@ -404,6 +431,9 @@ public final class ActionRuntime {
         session.commit = commit == null ? null : commit.withFallback(fallbackId).withAuthoritativeDuration(definition.durationSeconds());
         SESSIONS.put(player.getUUID(), session);
         rememberVisual(player.getUUID(), playerState.drainNotices());
+        if (SwordCastAnim.usesSharedBodyClock(actionId)) {
+            SwordCastAnim.claimBody(player, actionId);
+        }
         publish(player, packetFor(session, session.terminal ? ActionSyncS2CPacket.FINISH : ActionSyncS2CPacket.START));
         return accepted(session, replacing);
     }

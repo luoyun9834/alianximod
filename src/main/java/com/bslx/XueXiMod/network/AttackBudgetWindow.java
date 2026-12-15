@@ -1,9 +1,11 @@
 package com.bslx.XueXiMod.network;
 
 import com.bslx.XueXiMod.shu.Technique;
+import com.bslx.XueXiMod.player.ManaPaymentReceipt;
 import com.bslx.XueXiMod.shu.technique.ActionWindow;
 import com.bslx.XueXiMod.shu.technique.chain.ChainSegment;
 import com.bslx.XueXiMod.shu.technique.release.momentum.ChargeGate;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.release.water.CastSource;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkActions;
 import com.bslx.XueXiMod.skill.Skill;
@@ -28,12 +30,14 @@ final class AttackBudgetWindow implements ActionWindow.Sink {
     private final CastSource castSource;
     private final CastPlanContext planContext;
     private final VineMarkActions.Action frozenSword;
+    private final int daojueMark;
+    private final ManaPaymentReceipt receipt;
     private boolean finished;
 
     private AttackBudgetWindow(ServerPlayer player, ServerLevel castLevel, int castEpoch, UncommittedShare.Pool shares,
                                Skill skill, List<Technique> techniques, List<ChainSegment> segments,
                                SkillChainPlan.ModifierPlan plan, float weaponBonus, CastSource castSource,
-                               CastPlanContext planContext) {
+                               CastPlanContext planContext, ManaPaymentReceipt receipt) {
         this.player = player;
         this.castLevel = castLevel;
         this.castEpoch = castEpoch;
@@ -47,6 +51,8 @@ final class AttackBudgetWindow implements ActionWindow.Sink {
         this.planContext = planContext;
         long frozenTick = player != null && player.getServer() != null ? player.getServer().getTickCount() : 0L;
         this.frozenSword = VineMarkActions.frozenSword(player, frozenTick, 0L);
+        this.daojueMark = DaojueCastPose.capture();
+        this.receipt = receipt;
     }
 
     static AttackBudgetWindow open(ServerPlayer player, ServerLevel castLevel, int castEpoch, UncommittedShare.Pool shares,
@@ -59,7 +65,16 @@ final class AttackBudgetWindow implements ActionWindow.Sink {
                                    Skill skill, List<Technique> techniques, List<ChainSegment> segments,
                                    SkillChainPlan.ModifierPlan plan, float weaponBonus, CastSource castSource,
                                    CastPlanContext planContext) {
-        return new AttackBudgetWindow(player, castLevel, castEpoch, shares, skill, techniques, segments, plan, weaponBonus, castSource, planContext);
+        return open(player, castLevel, castEpoch, shares, skill, techniques, segments, plan, weaponBonus,
+                castSource, planContext, null);
+    }
+
+    static AttackBudgetWindow open(ServerPlayer player, ServerLevel castLevel, int castEpoch, UncommittedShare.Pool shares,
+                                   Skill skill, List<Technique> techniques, List<ChainSegment> segments,
+                                   SkillChainPlan.ModifierPlan plan, float weaponBonus, CastSource castSource,
+                                   CastPlanContext planContext, ManaPaymentReceipt receipt) {
+        return new AttackBudgetWindow(player, castLevel, castEpoch, shares, skill, techniques, segments, plan,
+                weaponBonus, castSource, planContext, receipt);
     }
 
     boolean ownerPresent() {
@@ -72,6 +87,9 @@ final class AttackBudgetWindow implements ActionWindow.Sink {
             return;
         }
         finished = true;
+        if (daojueMark != 0) {
+            DaojueCastPose.release(daojueMark);
+        }
         if (shares != null) {
             shares.close(player);
         }
@@ -85,8 +103,14 @@ final class AttackBudgetWindow implements ActionWindow.Sink {
         if (closed() || player.getServer() == null) {
             return;
         }
-        SkillChainPlan.firePaidPlan(player, skill, techniques, segments, plan, weaponBonus,
-                player.getServer().getTickCount(), shares, castSource, planContext, frozenSword);
+        int outer = DaojueCastPose.currentMark();
+        DaojueCastPose.resume(daojueMark);
+        try {
+            SkillChainPlan.firePaidPlan(player, skill, techniques, segments, plan, weaponBonus,
+                    player.getServer().getTickCount(), shares, castSource, planContext, frozenSword, receipt);
+        } finally {
+            DaojueCastPose.resume(outer);
+        }
     }
 
     @Override

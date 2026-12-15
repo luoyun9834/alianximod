@@ -8,7 +8,7 @@ import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 
-/** 道长和道长弹体。正常保存，不使用分身的 noSave。 */
+/** 道长、道长弹体、不存档的三剑和浪，以及不存档的垂丝。 */
 public final class DaozhangTypes {
     public static final DeferredRegister<EntityType<?>> ENTITY_TYPES =
             DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, XueXiMod.MOD_ID);
@@ -28,6 +28,24 @@ public final class DaozhangTypes {
                     .clientTrackingRange(8)
                     .updateInterval(1)
                     .build("daozhang_spell"));
+
+    public static final RegistryObject<EntityType<DaozhangVolumeEntity>> VOLUME =
+            ENTITY_TYPES.register("daozhang_volume", () -> EntityType.Builder
+                    .<DaozhangVolumeEntity>of(DaozhangVolumeEntity::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .noSave()
+                    .build("daozhang_volume"));
+
+    public static final RegistryObject<EntityType<DaozhangWaterCurtainEntity>> WATER_CURTAIN =
+            ENTITY_TYPES.register("daozhang_water_curtain", () -> EntityType.Builder
+                    .<DaozhangWaterCurtainEntity>of(DaozhangWaterCurtainEntity::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .clientTrackingRange(10)
+                    .updateInterval(1)
+                    .noSave()
+                    .build("daozhang_water_curtain"));
 
     private DaozhangTypes() {
     }

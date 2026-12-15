@@ -10,7 +10,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * 一份不可变的静止体积。几何和伤害都在部署时冻结，运行时不再缩放。
+ * 一份不可变的攻击体积。几何和伤害都在部署时冻结，运行时不再缩放。
  */
 public record ActorVolumeSpec(
         long sessionToken,
@@ -42,5 +42,16 @@ public record ActorVolumeSpec(
         Objects.requireNonNull(rightUnit, "rightUnit");
         Objects.requireNonNull(configuredDamage, "configuredDamage");
         Objects.requireNonNull(volumeVisual, "volumeVisual");
+    }
+
+    /** 沿冻结的朝向扫过这一拍经过的整段，避免只检查移动的终点。 */
+    ActorVolumeSpec sweepForward(double traveledBlocks, double speed) {
+        if (speed == 0.0D) {
+            return this;
+        }
+        Vec3 start = eyeOrigin.add(forwardUnit.scale(traveledBlocks));
+        return new ActorVolumeSpec(sessionToken, dimension, ownerId, rootEventId, deploymentId, actionToken,
+                start, forwardUnit, upUnit, rightUnit, depthBlocks + speed, heightBlocks, widthBlocks,
+                lifetimeTicks, configuredDamage, adapterVersion, volumeVisual);
     }
 }

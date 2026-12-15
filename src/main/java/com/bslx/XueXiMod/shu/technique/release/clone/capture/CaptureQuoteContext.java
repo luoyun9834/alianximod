@@ -1,6 +1,5 @@
 package com.bslx.XueXiMod.shu.technique.release.clone.capture;
 
-import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.Technique;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -16,13 +15,12 @@ public record CaptureQuoteContext(
         ItemStack weaponCopy,
         float weaponBonus,
         @Nullable Double attributeDamageBonus,
-        ShuAttribute embryo,
+        float damageMultiplier,
         long structureEpoch) {
 
     public CaptureQuoteContext {
         Objects.requireNonNull(payload, "payload");
         Objects.requireNonNull(weaponCopy, "weaponCopy");
-        Objects.requireNonNull(embryo, "embryo");
         weaponCopy = weaponCopy.copy();
     }
 }

@@ -49,16 +49,29 @@ public final class WaterCurtainRenderer extends RenderStateShard {
     public static void render(TechniqueHitEntity entity, boolean heavy, float partialTicks, PoseStack pose, MultiBufferSource buffer) {
         double curtainWidth = entity.width();
         double curtainHeight = entity.height();
-        int phaseTicks = Math.floorMod(entity.getId(), WaterCurtainLayout.FRAME_COUNT);
-        int frameIndex = WaterCurtainLayout.flowFrame(entity.tickCount, partialTicks, phaseTicks);
-        int drainStart = WaterCurtainLayout.drainStart(entity.lifetime());
+        float turn = Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) * ((float) Math.PI / 180.0F);
+        float aheadX = -Mth.sin(turn);
+        float aheadZ = Mth.cos(turn);
+        render(curtainWidth, curtainHeight, entity.getId(), entity.tickCount, entity.lifetime(), heavy, partialTicks,
+                aheadX, aheadZ, pose, buffer);
+    }
+
+    public static void render(double curtainWidth, double curtainHeight, int entityId, int livedTicks, int lifetime,
+                              boolean heavy, float partialTicks, float aheadX, float aheadZ,
+                              PoseStack pose, MultiBufferSource buffer) {
+        render(curtainWidth, curtainHeight, entityId, livedTicks, lifetime, heavy, partialTicks,
+                aheadX, aheadZ, pose, buffer, WaterCurtainLayout.drainStart(lifetime));
+    }
+
+    public static void render(double curtainWidth, double curtainHeight, int entityId, int livedTicks, int lifetime,
+                              boolean heavy, float partialTicks, float aheadX, float aheadZ,
+                              PoseStack pose, MultiBufferSource buffer, int drainStart) {
+        int phaseTicks = Math.floorMod(entityId, WaterCurtainLayout.FRAME_COUNT);
+        int frameIndex = WaterCurtainLayout.flowFrame(livedTicks, partialTicks, phaseTicks);
         List<Panel> panels = WaterCurtainLayout.panels(curtainWidth, curtainHeight, frameIndex, drainStart);
         if (panels.isEmpty()) {
             return;
         }
-        float turn = Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) * ((float) Math.PI / 180.0F);
-        float aheadX = -Mth.sin(turn);
-        float aheadZ = Mth.cos(turn);
         float rightX = aheadZ;
         float rightZ = -aheadX;
         float normalX = -aheadX;
@@ -85,7 +98,7 @@ public final class WaterCurtainRenderer extends RenderStateShard {
     }
 
     private static RenderType curtainMesh(String meshName, ResourceLocation texture) {
-        return RenderType.create(
+        return WorldFxMaterial.wrap(RenderType.create(
                 meshName,
                 DefaultVertexFormat.NEW_ENTITY,
                 VertexFormat.Mode.QUADS,
@@ -101,7 +114,7 @@ public final class WaterCurtainRenderer extends RenderStateShard {
                         .setOverlayState(OVERLAY)
                         .setDepthTestState(LEQUAL_DEPTH_TEST)
                         .setWriteMaskState(COLOR_WRITE)
-                        .createCompositeState(true));
+                        .createCompositeState(true)), WorldFxMaterial.Kind.LIT);
     }
 
     private static void submit(VertexConsumer consumer, Matrix4f matrix, int packedLight, Panel panel,

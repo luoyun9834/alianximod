@@ -2,6 +2,8 @@ package com.bslx.XueXiMod.shu.technique.sword;
 
 import com.bslx.XueXiMod.network.CastCooldown;
 import com.bslx.XueXiMod.player.MagicPool;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
+import com.bslx.XueXiMod.shu.technique.release.domain.PressureGrounding;
 import com.bslx.XueXiMod.player.ManaPaymentReceipt;
 import com.bslx.XueXiMod.shu.technique.effects.SwordFlightEffect;
 import net.minecraft.server.level.ServerLevel;
@@ -33,6 +35,8 @@ public final class SwordFlightMount {
     private float unsupportedFall;
     private Vec3 velocity = Vec3.ZERO;
     private boolean fallSettled;
+    private boolean propelled;
+    private int airMode = SwordFlightEffect.AIR_CLEAR;
 
     private SwordFlightMount(UUID ownerId, int sourceSlot, int castSlot, ItemStack sourceSnapshot,
                              ManaPaymentReceipt startupReceipt) {
@@ -47,6 +51,9 @@ public final class SwordFlightMount {
     public static boolean begin(ServerPlayer player, int castSlot) {
         if (player == null || player.getServer() == null || !player.getServer().isSameThread()
                 || !(player.level() instanceof ServerLevel level) || !player.isAlive()) {
+            return false;
+        }
+        if (PressureGrounding.qualified(player)) {
             return false;
         }
         int sourceSlot = SwordFlightReturn.firstRealSwordSlot(player);
@@ -81,6 +88,7 @@ public final class SwordFlightMount {
         if (SwordFlightEffect.STARTUP_MANA > 0) {
             MagicPool.showBalance(player);
         }
+        DaojueCastPose.published(player);
         return true;
     }
 
@@ -100,6 +108,11 @@ public final class SwordFlightMount {
             return;
         }
         boolean flying = flightIntent(rider);
+        if (PressureGrounding.qualified(rider)) {
+            loseSupport(sword, rider);
+            fallUnsupported(sword, level, rider);
+            return;
+        }
         this.billingTicks++;
         if (this.billingTicks >= SwordFlightEffect.BILLING_PERIOD) {
             this.billingTicks = 0;
@@ -116,11 +129,14 @@ public final class SwordFlightMount {
         Vec3 desired = flying ? propelled(rider) : hovered(this.velocity);
         Vec3 allowed = collide(sword, level, desired);
         this.velocity = allowed;
+        this.propelled = flying;
+        this.airMode = airMode(flying, allowed);
         sword.setDeltaMovement(allowed);
         sword.move(MoverType.SELF, allowed);
         SwordEntityMotion.aim(sword, sword.flightLook(rider));
         placeRider(sword, rider);
         rememberClearedFall(rider);
+        sword.publishFlightVisual();
     }
 
     /** 右键归还成功后结束。失败不改物品、实体或承载。 */
@@ -138,6 +154,8 @@ public final class SwordFlightMount {
     }
 
     private void fallUnsupported(SwordEntity sword, ServerLevel level, ServerPlayer rider) {
+        this.propelled = false;
+        this.airMode = SwordFlightEffect.AIR_CLEAR;
         Vec3 gravity = this.velocity.add(0.0D, -0.08D, 0.0D);
         this.velocity = gravity;
         sword.setDeltaMovement(gravity);
@@ -154,8 +172,11 @@ public final class SwordFlightMount {
 
     private void loseSupport(SwordEntity sword, ServerPlayer rider) {
         this.supported = false;
+        this.propelled = false;
+        this.airMode = SwordFlightEffect.AIR_CLEAR;
         this.unsupportedFall = rider == null ? 0.0F : rider.fallDistance;
         sword.markRealFalling();
+        sword.publishFlightVisual();
     }
 
     private void rememberClearedFall(ServerPlayer rider) {
@@ -253,6 +274,21 @@ public final class SwordFlightMount {
         return rider.zza > 0.05F || rider.isShiftKeyDown() && rider.getXRot() < -8.0F;
     }
 
+    /** 真正有驱动时按实际方向选风：向上是直升，有水平分量是前推。松驱不再起新风。 */
+    private static int airMode(boolean driving, Vec3 motion) {
+        if (!driving || motion == null) {
+            return SwordFlightEffect.AIR_CLEAR;
+        }
+        double horizontal = motion.x * motion.x + motion.z * motion.z;
+        if (horizontal > 1.0E-6D) {
+            return SwordFlightEffect.AIR_DRIVE;
+        }
+        if (motion.y > 1.0E-4D) {
+            return SwordFlightEffect.AIR_LIFT;
+        }
+        return SwordFlightEffect.AIR_CLEAR;
+    }
+
     /** 读档后挂回已经建立的承载。不重新扣启动法力，也不改原槽。 */
     public static SwordFlightMount restored(UUID ownerId, int sourceSlot, int castSlot, int billingTicks,
                                             boolean supported, float unsupportedFall, Vec3 velocity) {
@@ -282,6 +318,15 @@ public final class SwordFlightMount {
 
     public boolean supported() {
         return this.supported;
+    }
+
+    public boolean propelled() {
+        return this.propelled;
+    }
+
+    /** 客户端只读的短风行：0 清风、1 直升、2 前推。 */
+    public int airMode() {
+        return this.airMode;
     }
 
     public float unsupportedFall() {

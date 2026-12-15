@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.bslx.XueXiMod.client.action.ActionClientPlayback;
+import com.bslx.XueXiMod.client.VineMarkRoseRenderer;
 import com.bslx.XueXiMod.client.action.ActionRenderQueries;
 import com.bslx.XueXiMod.client.action.RenderPoseScope;
 import com.bslx.XueXiMod.client.action.cooperative.CooperativeActionViews;
@@ -95,6 +96,8 @@ public class HumanoidAttackTimeMixin {
         if (partialTick < 0.0F || partialTick > 1.0F) {
             partialTick = 0.0F;
         }
+        VineMarkRoseRenderer.captureArms((HumanoidModel<?>) (Object) this);
+        com.bslx.XueXiMod.client.peach.PeachZhuozhuoRenderer.capture((HumanoidModel<?>) (Object) this);
         CooperativePoseApplier.apply((HumanoidModel<?>) (Object) this, living, partialTick);
     }
 }

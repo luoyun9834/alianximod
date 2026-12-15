@@ -13,6 +13,7 @@ import com.bslx.XueXiMod.status.fire.furnace.FurnaceService;
 import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
 import com.bslx.XueXiMod.status.fire.seed.FireSeedState;
 import com.bslx.XueXiMod.visual.fire.FireVisualLayout;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -69,7 +70,7 @@ public final class GroundFireFields {
         long zoneId = NEXT_ZONE.getAndIncrement();
         int expireTick = nowTick + lifeTicks;
         long birthGameTime = level.getGameTime();
-        ACTIVE.add(new Zone(level, cast, origin, radius, expireTick, birthGameTime, zoneId));
+        ACTIVE.add(new Zone(level, cast, origin, radius, expireTick, birthGameTime, zoneId, TrainingDamage.castId()));
         FireVisualRelay.openGround(level, zoneId, origin, radius, birthGameTime, birthGameTime + lifeTicks);
     }
 
@@ -149,14 +150,17 @@ public final class GroundFireFields {
         private final int expireTick;
         private final long birthGameTime;
         private final long zoneId;
+        private final UUID trainingCastId;
+        private final UUID trainingRootId;
         private final HashMap<UUID, ContactState> contacts = new HashMap<>();
         private final ArrayList<LivingEntity> bodyDue = new ArrayList<>();
+        private long pulseOrdinal;
         private List<LiaoyuanGroundContact.ColumnSample> columns = List.of();
         private int samplePeriod = Integer.MIN_VALUE;
         private int surveyedTick;
 
         private Zone(ServerLevel level, FireCastContext cast, Vec3 origin, double radius, int expireTick,
-                     long birthGameTime, long zoneId) {
+                     long birthGameTime, long zoneId, UUID trainingCastId) {
             this.level = level;
             this.cast = cast;
             this.origin = origin;
@@ -164,6 +168,8 @@ public final class GroundFireFields {
             this.expireTick = expireTick;
             this.birthGameTime = birthGameTime;
             this.zoneId = zoneId;
+            this.trainingCastId = trainingCastId;
+            this.trainingRootId = TrainingDamage.castId();
         }
 
         private void survey(MinecraftServer server, int nowTick) {
@@ -202,7 +208,7 @@ public final class GroundFireFields {
                             FireConsumerPlans.SPREAD_KEY)) {
                         state.burnClaimed = true;
                     } else if (FireConsumption.scheduleOpening(target, this.cast, FireConsumerPlans.SPREAD_KEY,
-                            FireConsumerPlans::spreadSpec).isPresent()) {
+                            FireConsumerPlans::spreadSpec, this.trainingRootId).isPresent()) {
                         state.burnClaimed = true;
                         rememberOpening(target);
                     }
@@ -223,11 +229,18 @@ public final class GroundFireFields {
             for (LivingEntity target : this.bodyDue) {
                 double furnaceBonus = furnaceBonus(caster);
                 double rawDamage = GROUND_DAMAGE * (1.0d + furnaceBonus);
+                double rawBase = GROUND_DAMAGE;
                 Optional<Double> settled = SpecialBalance.settleConfigured(SpecialBalance.LIAOYUAN, rawDamage);
+                Optional<Double> settledBase = SpecialBalance.settleConfigured(SpecialBalance.LIAOYUAN, rawBase);
                 if (settled.isEmpty() || !FireLayer.acceptableSettled(settled.get())) {
                     continue;
                 }
-                boolean landed = FireDamage.strikeOnce(target, this.cast.casterId(), settled.get(), 0.0d, true);
+                double settledDamage = settled.get();
+                float directDamage = directBase(settledDamage, settledBase.orElse(0.0d));
+                boolean landed = FireDamage.strikeAttributed(target, this.cast.casterId(), settledDamage, 0.0d, true,
+                        this.trainingCastId, SpecialBalance.LIAOYUAN, directDamage,
+                        new UUID(this.zoneId, this.zoneId), this.pulseOrdinal);
+                this.pulseOrdinal += 1L;
                 if (!landed) {
                     continue;
                 }
@@ -237,6 +250,19 @@ public final class GroundFireFields {
                 }
             }
             this.bodyDue.clear();
+        }
+
+        /** 炉心增量留在实际伤害里。训练分子只用同一倍率下的场地基数。 */
+        private static float directBase(double settledDamage, double settledBase) {
+            if (!Double.isFinite(settledDamage) || settledDamage <= 0.0d || settledDamage > Float.MAX_VALUE
+                    || !Double.isFinite(settledBase) || settledBase <= 0.0d) {
+                return 0.0F;
+            }
+            double bounded = Math.min(settledBase, settledDamage);
+            if (!Double.isFinite(bounded) || bounded <= 0.0d || bounded > Float.MAX_VALUE) {
+                return 0.0F;
+            }
+            return (float) bounded;
         }
 
         private void ensureColumns(int nowTick) {

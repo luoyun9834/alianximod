@@ -39,6 +39,9 @@ public final class WetnessState {
         if (target == null || !target.isAlive() || added <= 0 || target.level().isClientSide()) {
             return;
         }
+        if (WetnessReactionService.redirectGrant(target, added)) {
+            return;
+        }
         int current = read(target);
         int updated = current + added;
         if (updated > DEFINITION.upperBound()) {
@@ -108,5 +111,6 @@ public final class WetnessState {
             return;
         }
         AttributeStateService.clear(target, DEFINITION, ModMobEffects.WETNESS.get());
+        WetnessReactionService.clear(target);
     }
 }

@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.shu.technique.release.deflection.projectile.ArrowCaptur
 import com.bslx.XueXiMod.shu.technique.release.deflection.projectile.ArrowFlight;
 import com.bslx.XueXiMod.shu.technique.release.deflection.projectile.ArrowSupport;
 import com.bslx.XueXiMod.shu.technique.release.deflection.projectile.ArrowTickState;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterHooks;
 import com.bslx.XueXiMod.shu.technique.effects.SwordGuardEffect;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -127,6 +128,10 @@ public abstract class ArrowDeflectionMixin implements ArrowCaptureAccess {
     @Inject(method = "canHitEntity", at = @At("HEAD"), cancellable = true)
     private void xuexiPassExcluded(Entity target, CallbackInfoReturnable<Boolean> callback) {
         AbstractArrow arrow = (AbstractArrow) (Object) this;
+        if (target != null && !DaozhangWaterHooks.allowsArrowDamage(arrow, target)) {
+            callback.setReturnValue(false);
+            return;
+        }
         if (target != null && ArrowBook.excludes(arrow.getPersistentData(), target.getUUID())) {
             callback.setReturnValue(false);
         }
@@ -155,6 +160,9 @@ public abstract class ArrowDeflectionMixin implements ArrowCaptureAccess {
                     target = "Lnet/minecraft/world/entity/Entity;hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z"))
     private boolean xuexiArrowHurt(Entity target, DamageSource source, float amount) {
         AbstractArrow arrow = (AbstractArrow) (Object) this;
+        if (!DaozhangWaterHooks.allowsArrowDamage(arrow, target)) {
+            return false;
+        }
         if (SwordGuardEffect.parryDirectArrow(arrow, target)) {
             return false;
         }
@@ -167,6 +175,17 @@ public abstract class ArrowDeflectionMixin implements ArrowCaptureAccess {
         } finally {
             token.close();
             ArrowBook.consumePending(arrow.getUUID());
+        }
+    }
+
+    @Inject(method = "onHitEntity", at = @At("HEAD"), cancellable = true)
+    private void xuexiRejectDaozhangArrow(EntityHitResult hit, CallbackInfo callback) {
+        AbstractArrow arrow = (AbstractArrow) (Object) this;
+        Entity struck = hit == null ? null : hit.getEntity();
+        if (!DaozhangWaterHooks.allowsArrowDamage(arrow, struck)) {
+            arrow.setPierceLevel((byte) 0);
+            arrow.discard();
+            callback.cancel();
         }
     }
 

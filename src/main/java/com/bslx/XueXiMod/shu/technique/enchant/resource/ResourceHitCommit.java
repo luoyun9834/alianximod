@@ -11,6 +11,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * 已接受伤害上的资源顺序：合并产种，再挂引燃，再引爆。
@@ -32,6 +33,13 @@ public final class ResourceHitCommit {
     public static HitResourceResult commit(LivingEntity target, FireCastContext cast, LivingEntity caster,
                                            ResourceEnchantLoad load, int bodyScaledBase, int legacyFixedPoints,
                                            boolean damageAccepted, Vec3 hitAnchor) {
+        return commit(target, cast, caster, load, bodyScaledBase, legacyFixedPoints, damageAccepted, hitAnchor, null);
+    }
+
+    /** {@code trainingRootId} 是施放时已经捕获的根。为空时资源火伤仍打出，但不补记账。 */
+    public static HitResourceResult commit(LivingEntity target, FireCastContext cast, LivingEntity caster,
+                                           ResourceEnchantLoad load, int bodyScaledBase, int legacyFixedPoints,
+                                           boolean damageAccepted, Vec3 hitAnchor, UUID trainingRootId) {
         ResourceEnchantLoad resolved = load == null ? ResourceEnchantLoad.EMPTY : load;
         int manaQuote = resolved.manaPrice();
         if (!damageAccepted) {
@@ -50,20 +58,21 @@ public final class ResourceHitCommit {
         }
         HitResourceResult.KindleStatus kindleStatus = HitResourceResult.KindleStatus.ABSENT;
         if (resolved.kindle()) {
-            kindleStatus = mountKindle(target, cast);
+            kindleStatus = mountKindle(target, cast, trainingRootId);
         }
         DetonatePlan.Outcome detonate = null;
         if (resolved.detonate()) {
-            detonate = DetonatePlan.strike(target, cast, hitAnchor);
+            detonate = DetonatePlan.strike(target, cast, hitAnchor, trainingRootId);
         }
         return HitResourceResult.applied(manaQuote, seeds, kindleStatus, detonate);
     }
 
-    private static HitResourceResult.KindleStatus mountKindle(LivingEntity target, FireCastContext cast) {
+    private static HitResourceResult.KindleStatus mountKindle(LivingEntity target, FireCastContext cast,
+                                                             UUID trainingRootId) {
         if (cast.effectClaimed(target.getUUID(), ResourceEffectKeys.KINDLE)) {
             return HitResourceResult.KindleStatus.DUPLICATE;
         }
-        Optional<SharedSpec> mounted = FireConsumption.scheduleKindle(target, cast);
+        Optional<SharedSpec> mounted = FireConsumption.scheduleKindle(target, cast, trainingRootId);
         if (mounted.isPresent()) {
             return HitResourceResult.KindleStatus.MOUNTED;
         }

@@ -1,17 +1,18 @@
 package com.bslx.XueXiMod.client.action.cooperative;
 
+import com.bslx.XueXiMod.client.WorldFxMaterial;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CooperativeTechniqueIds;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
+import com.bslx.XueXiMod.client.SlashDepthSubmission;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 
 /**
@@ -81,23 +82,38 @@ public final class CooperativeSlashPlane {
         poseStack.mulPose(Axis.YP.rotationDegrees(-entity.getYRot()));
         poseStack.mulPose(Axis.XP.rotationDegrees(entity.getXRot()));
         poseStack.mulPose(Axis.ZP.rotationDegrees(entity.roll()));
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucent(CooperativeSlashPresentations.TEXTURE));
+        VertexConsumer recorded = SlashDepthSubmission.begin(
+                entity, poseStack, buffer, CooperativeSlashPresentations.TEXTURE);
+        VertexConsumer consumer = recorded != null
+                ? recorded
+                : buffer.getBuffer(WorldFxMaterial.lit(CooperativeSlashPresentations.TEXTURE));
         Matrix4f matrix = poseStack.last().pose();
         Matrix3f normalMatrix = poseStack.last().normal();
         int packedLight = LightTexture.FULL_BRIGHT;
-        for (int stationIndex = 1; stationIndex < ALONG_STATIONS.length; stationIndex++) {
-            writeStation(
-                    consumer,
-                    matrix,
-                    normalMatrix,
-                    packedLight,
-                    across,
-                    alongScale,
-                    halfScale,
-                    stationIndex - 1,
-                    stationIndex);
+        try {
+            for (int stationIndex = 1; stationIndex < ALONG_STATIONS.length; stationIndex++) {
+                writeStation(
+                        consumer,
+                        matrix,
+                        normalMatrix,
+                        packedLight,
+                        across,
+                        alongScale,
+                        halfScale,
+                        stationIndex - 1,
+                        stationIndex);
+            }
+            if (recorded != null) {
+                SlashDepthSubmission.finish();
+            }
+        } catch (RuntimeException failure) {
+            if (recorded != null) {
+                SlashDepthSubmission.abandon();
+            }
+            throw failure;
+        } finally {
+            poseStack.popPose();
         }
-        poseStack.popPose();
     }
 
     private static float phaseScale(float phaseSeconds) {

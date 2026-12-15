@@ -10,6 +10,9 @@ import com.bslx.XueXiMod.network.ChainAdmission;
 import com.bslx.XueXiMod.player.PlayerBoundSkills;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.player.PlayerSpellStorage;
+import com.bslx.XueXiMod.status.wood.peach.PeachMixedChain;
+import com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState;
+import com.bslx.XueXiMod.shu.ElementReaction;
 import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.SkillStoneData;
 import com.bslx.XueXiMod.shu.Technique;
@@ -23,7 +26,9 @@ import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureCarrierGate;
 import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureTexts;
 import com.bslx.XueXiMod.shu.technique.release.capture.CaptureCarrierCheck;
 import com.bslx.XueXiMod.shu.technique.release.capture.CaptureCarrierDecision;
+import com.bslx.XueXiMod.shu.technique.release.capture.CaptureReactions;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import com.bslx.XueXiMod.skill.Skill;
 import com.bslx.XueXiMod.skill.SkillType;
 import net.minecraft.network.chat.Component;
@@ -42,23 +47,27 @@ import java.util.List;
 
 /**
  * 玩家打开装配界面时的菜单。负责术式收纳、伞槽或四条剑技槽的摆放、过滤和写回。
+ * 剑技每条 {@link Skill#CHAIN_LIMIT} 格，四条共 48 格。伞槽和灼灼混合链不使用这个上限。
  * 不负责释放、命中或扣魔力。
  */
 public class SpellAssemblyMenu extends AbstractContainerMenu {
     public static final int STORAGE = PlayerSpellStorage.SIZE;
-    public static final int CELL = 18;
-    public static final int LEFT = 4;
-    public static final int FILTER_H = 34;
-    public static final int LIST_Y = 40;
-    public static final int LIST_H = 4 * CELL;
-    public static final int BOTTOM_Y = LIST_Y + LIST_H + 2;
-    public static final int INV_W = 9 * CELL;
-    public static final int GEAR_X = LEFT + INV_W + 3;
-    public static final int GEAR_W = 8 * CELL;
-    public static final int PREVIEW_X = GEAR_X + GEAR_W + 3;
-    public static final int PREVIEW_W = 96;
-    public static final int GUI_W = PREVIEW_X + PREVIEW_W + 4;
-    public static final int GUI_H = BOTTOM_Y + 3 * CELL + 2 + CELL + 4;
+    public static final int GUI_W = 512;
+    public static final int GUI_H = 276;
+    public static final int PITCH = 18;
+    public static final int ROW = 29;
+    public static final int SPELL_COLUMNS = 8;
+    public static final int SWORD_X = 76;
+    public static final int SWORD_Y = 79;
+    public static final int SPELL_X = 30;
+    public static final int SPELL_Y = 80;
+    public static final int STORAGE_X = 331;
+    public static final int STORAGE_Y = 101;
+    public static final int DRAWER_X = 322;
+    public static final int DRAWER_Y = 166;
+    public static final int INV_X = DRAWER_X + 9;
+    public static final int INV_Y = DRAWER_Y + 15;
+    public static final int HOTBAR_Y = DRAWER_Y + 73;
     private final SimpleContainer storage;
     private final SimpleContainer gear;
     private final Player player;
@@ -67,22 +76,31 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
     private final int boundHotbar;
     private final ItemStack boundStaff;
     private final boolean[] preservedChain = new boolean[4];
-    private final int gearStride;
     private boolean staffLocked;
+    private boolean peachMixed;
     private boolean suppress;
     private TechniqueType typeFilter;
     private ShuAttribute attrFilter;
 
     /** 服务端载入收纳并按主手伞或已绑定剑技填槽；客户端只排槽位。 */
     public SpellAssemblyMenu(int containerId, Inventory playerInventory) {
+        this(containerId, playerInventory, null);
+    }
+
+    /** 客户端用打开包里的混合标记排同样的槽，不能在本地重新判断服务端花谱。 */
+    public SpellAssemblyMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buffer) {
         super(ModMenuTypes.SPELL_ASSEMBLY.get(), containerId);
         this.player = playerInventory.player;
         this.staff = StaffItem.holds(player.getMainHandItem());
+        boolean serverMixed = player instanceof ServerPlayer serverPlayer
+                && PeachZhuozhuoState.readsMixedChain(serverPlayer);
+        boolean clientMixed = buffer != null && buffer.readableBytes() > 0 && buffer.readBoolean();
+        this.peachMixed = !this.staff && (buffer != null ? clientMixed : serverMixed);
         this.boundHotbar = player.getInventory().selected;
         this.boundStaff = this.staff ? player.getMainHandItem() : ItemStack.EMPTY;
-        int rawSlots = staff ? ((StaffItem) boundStaff.getItem()).data().slotCount() : 32;
-        this.gearSlots = staff ? Math.max(1, Math.min(StaffData.SLOT_CAP, rawSlots)) : 32;
-        this.gearStride = staff && this.gearSlots > 8 ? CELL + 10 : CELL;
+        int rawSlots = staff ? ((StaffItem) boundStaff.getItem()).data().slotCount()
+                : peachMixed ? PeachMixedChain.SLOTS : Skill.CHAIN_LIMIT * 4;
+        this.gearSlots = staff ? Math.max(1, Math.min(StaffData.SLOT_CAP, rawSlots)) : rawSlots;
         this.storage = new SimpleContainer(STORAGE);
         this.gear = new SimpleContainer(gearSlots);
         if (player instanceof ServerPlayer) {
@@ -95,23 +113,45 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             fillGear();
         }
         for (int index = 0; index < PlayerSpellStorage.SIZE; index++) {
-            int col = index % 8;
-            int row = index / 8;
-            addSlot(new StorageSlot(storage, index, LEFT + col * CELL, LIST_Y + row * CELL));
+            int col = index % 9;
+            int row = index / 9;
+            addSlot(new StorageSlot(storage, index, STORAGE_X + col * PITCH, STORAGE_Y + row * PITCH));
         }
         for (int index = 0; index < gearSlots; index++) {
-            int col = index % 8;
-            int row = index / 8;
-            addSlot(new GearSlot(index, GEAR_X + col * CELL, BOTTOM_Y + row * gearStride));
+            addSlot(new GearSlot(index, gearX(index), gearY(index)));
         }
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
-                addSlot(new Slot(playerInventory, col + row * 9 + 9, LEFT + col * CELL, BOTTOM_Y + row * CELL));
+                addSlot(new Slot(playerInventory, col + row * 9 + 9, INV_X + col * PITCH, INV_Y + row * PITCH));
             }
         }
         for (int col = 0; col < 9; col++) {
-            addSlot(new Slot(playerInventory, col, LEFT + col * CELL, BOTTOM_Y + 3 * CELL + 2));
+            addSlot(new Slot(playerInventory, col, INV_X + col * PITCH, HOTBAR_Y));
         }
+    }
+
+    /** 剑术页用十二条通用格；术法页和混合链仍按八列。 */
+    public int gridColumns() {
+        return swordChains() ? Skill.CHAIN_LIMIT : SPELL_COLUMNS;
+    }
+
+    public boolean swordChains() {
+        return !staff && !peachMixed;
+    }
+
+    /** 超过段数上限的旧链保留原数据，对应行的格子保持空白且不可改。 */
+    public boolean chainPreserved(int chain) {
+        return chain >= 0 && chain < preservedChain.length && preservedChain[chain];
+    }
+
+    private int gearX(int index) {
+        int column = index % gridColumns();
+        return (swordChains() ? SWORD_X : SPELL_X) + column * PITCH;
+    }
+
+    private int gearY(int index) {
+        int row = index / gridColumns();
+        return (swordChains() ? SWORD_Y : SPELL_Y) + row * ROW;
     }
 
     /** 空槽始终显示。有筛选时，术式石的类型和属性都要对上。 */
@@ -148,28 +188,25 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
         return staff;
     }
 
+    public boolean peachMixed() {
+        return peachMixed;
+    }
+
     public int gearRows() {
-        return (gearSlots + 7) / 8;
+        int columns = gridColumns();
+        return Math.max(1, (gearSlots + columns - 1) / columns);
     }
 
     public int gearSlotCount() {
         return gearSlots;
     }
 
-    public int gearStride() {
-        return gearStride;
-    }
-
     public int panelWidth() {
         return GUI_W;
     }
 
-    /** 按伞槽行数把面板加高，避免装配槽和背包重叠。 */
     public int panelHeight() {
-        int rows = gearRows();
-        int gearBottom = BOTTOM_Y + Math.max(0, rows - 1) * gearStride + CELL;
-        int inventoryBottom = BOTTOM_Y + 3 * CELL + 2 + CELL;
-        return Math.max(gearBottom, inventoryBottom) + 4;
+        return GUI_H;
     }
 
     public boolean staffLocked() {
@@ -212,6 +249,11 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
     /** 主手仍可释放，且打开时的那把伞还在原快捷栏并保持槽数，界面才继续有效。 */
     @Override
     public boolean stillValid(Player player) {
+        if (peachMixed) {
+            return player instanceof ServerPlayer serverPlayer
+                    && serverPlayer.isAlive()
+                    && PeachZhuozhuoState.readsMixedChain(serverPlayer);
+        }
         return player.isAlive()
                 && SkillCarrier.canRelease(player.getItemInHand(InteractionHand.MAIN_HAND))
                 && boundStaffIntact();
@@ -241,11 +283,63 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
         }
         if (slotIndex >= 0 && slotIndex < this.slots.size() && this.slots.get(slotIndex) instanceof GearSlot gearSlot && gearSlot.preserved()) {
             if (clickingPlayer instanceof ServerPlayer serverPlayer) {
-                serverPlayer.displayClientMessage(Component.literal("这条剑技超过 8 段，未改动原数据"), true);
+                serverPlayer.displayClientMessage(Component.literal("这条剑技超过 " + Skill.CHAIN_LIMIT + " 段，未改动原数据"), true);
             }
             return;
         }
+        if (clickingPlayer instanceof ServerPlayer serverPlayer && clickType == ClickType.PICKUP
+                && slotIndex >= 0 && slotIndex < this.slots.size()) {
+            String refusal = capturePlacementRefusal(this.slots.get(slotIndex), getCarried());
+            if (refusal != null) {
+                announcePlacementRefusal(serverPlayer, refusal);
+                return;
+            }
+        }
         super.clicked(slotIndex, button, clickType, clickingPlayer);
+    }
+
+    String capturePlacementRefusal(Slot slot, ItemStack carried) {
+        if (!staff || staffLocked || !(slot instanceof GearSlot gearSlot) || carried.isEmpty()) {
+            return null;
+        }
+        if (!StaffSkills.captureEdit(boundStaff)) {
+            SkillStoneData data = SkillStoneItem.getData(carried);
+            if (data == null || data.getTechnique() == null
+                    || !StaffSkills.captureEdit(List.of(new StaffSkills.Entry(
+                            data.getSpellId(), data.getEmbryoAttribute())))) {
+                return null;
+            }
+        }
+        return rejectReason(carried, gearSlot.gearIndex);
+    }
+
+    CapturePreview capturePreview(Slot slot, SkillStoneData data, int configuredCooldown) {
+        if (!staff || !(slot instanceof GearSlot)) {
+            return null;
+        }
+        List<StaffSkills.Entry> candidate = candidateReplacing(ItemStack.EMPTY, -1);
+        if (!StaffSkills.captureEdit(candidate)) {
+            return null;
+        }
+        Skill skill = StaffSkills.skillFromEntries(candidate);
+        CaptureCarrierCheck checked = ActorCaptureCarrierGate.inspect(skill, true, true);
+        Technique technique = data.getTechnique();
+        if (checked.decision() == CaptureCarrierDecision.DRAFT) {
+            ElementReaction reaction = ElementReaction.of(data.getEmbryoAttribute(), technique.getAttribute());
+            return new CapturePreview(1.0F, CaptureReactions.scaleCooldown(configuredCooldown, reaction));
+        }
+        if (checked.decision() != CaptureCarrierDecision.READY || checked.plan() == null) {
+            return null;
+        }
+        CaptureReactions reactions = CaptureReactions.resolve(skill, checked.plan());
+        if (checked.plan().payloadTechniqueId().equals(technique.getId())) {
+            Technique host = skill.getTechniques().get(checked.plan().captureOriginalIndex());
+            return new CapturePreview(reactions.payloadDamageMultiplier(host), reactions.payloadCooldown(configuredCooldown));
+        }
+        return new CapturePreview(1.0F, reactions.hostCooldown(configuredCooldown));
+    }
+
+    record CapturePreview(float damageMultiplier, int cooldownTicks) {
     }
 
     /** 关闭时只保存术式收纳。装配槽在每次放入或取出时已经写回。 */
@@ -273,10 +367,16 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             }
             List<StaffSkills.Entry> entries = StaffSkills.entries(boundStaff);
             for (int entryIndex = 0; entryIndex < entries.size() && entryIndex < gearSlots; entryIndex++) {
-                gear.setItem(entryIndex, stone(entries.get(entryIndex).techniqueId, entries.get(entryIndex).embryo));
+                int sourceSlot = entries.get(entryIndex).assemblySlot;
+                if (sourceSlot < 0 || sourceSlot >= gearSlots) {
+                    sourceSlot = entryIndex;
+                }
+                gear.setItem(sourceSlot, stone(entries.get(entryIndex).techniqueId, entries.get(entryIndex).embryo));
             }
         } else if (player instanceof ServerPlayer serverPlayer) {
-            for (int slot = 0; slot < 4; slot++) {
+            if (peachMixed) {
+                fillPeach(serverPlayer);
+            } else for (int slot = 0; slot < 4; slot++) {
                 Skill skill = PlayerBoundSkills.get(serverPlayer, slot);
                 if (skill == null) {
                     continue;
@@ -289,11 +389,32 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                 }
                 for (int techniqueIndex = 0; techniqueIndex < techniques.size() && techniqueIndex < Skill.CHAIN_LIMIT; techniqueIndex++) {
                     ShuAttribute embryo = techniqueIndex < embryos.size() ? embryos.get(techniqueIndex) : ShuAttribute.NONE;
-                    gear.setItem(slot * 8 + techniqueIndex, stone(techniques.get(techniqueIndex).getId(), embryo));
+                    int sourceSlot = skill.assemblySlot(techniqueIndex);
+                    if (sourceSlot < 0 || sourceSlot >= Skill.CHAIN_LIMIT) {
+                        sourceSlot = techniqueIndex;
+                    }
+                    gear.setItem(slot * Skill.CHAIN_LIMIT + sourceSlot, stone(techniques.get(techniqueIndex).getId(), embryo));
                 }
             }
         }
         suppress = false;
+    }
+
+    private void fillPeach(ServerPlayer serverPlayer) {
+        Skill skill = PeachMixedChain.read(serverPlayer);
+        if (skill == null) {
+            return;
+        }
+        List<Technique> techniques = skill.getTechniques();
+        List<ShuAttribute> embryos = skill.getEmbryos();
+        for (int index = 0; index < techniques.size() && index < PeachMixedChain.SLOTS; index++) {
+            int slot = skill.assemblySlot(index);
+            if (slot < 0 || slot >= PeachMixedChain.SLOTS) {
+                slot = index;
+            }
+            ShuAttribute embryo = index < embryos.size() ? embryos.get(index) : ShuAttribute.NONE;
+            gear.setItem(slot, stone(techniques.get(index).getId(), embryo));
+        }
     }
 
     /** 先备好整份候选。伞一次替换；剑技四条都通过后才写入。跳过术法和被保留的长链。 */
@@ -320,6 +441,8 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                 return false;
             }
             return StaffSkills.replaceEntriesExact(boundStaff, candidate).accepted();
+        } else if (peachMixed && player instanceof ServerPlayer peachPlayer) {
+            return writePeach(peachPlayer);
         } else {
             Skill[] prepared = new Skill[4];
             boolean[] replace = new boolean[4];
@@ -329,8 +452,9 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                 }
                 List<Technique> techniques = new ArrayList<>();
                 List<ShuAttribute> embryos = new ArrayList<>();
+                List<Integer> assemblySlots = new ArrayList<>();
                 for (int slotIndex = 0; slotIndex < Skill.CHAIN_LIMIT; slotIndex++) {
-                    SkillStoneData data = SkillStoneItem.getData(gear.getItem(slot * 8 + slotIndex));
+                    SkillStoneData data = SkillStoneItem.getData(gear.getItem(slot * Skill.CHAIN_LIMIT + slotIndex));
                     if (data == null || data.getTechnique() == null) {
                         continue;
                     }
@@ -339,6 +463,7 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                     }
                     techniques.add(data.getTechnique());
                     embryos.add(data.getEmbryoAttribute());
+                    assemblySlots.add(slotIndex);
                 }
                 if (!ChainAdmission.permitsStoredChange(swordTechniques(PlayerBoundSkills.get(serverPlayer, slot)), techniques)) {
                     return false;
@@ -346,7 +471,7 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                 replace[slot] = true;
                 prepared[slot] = techniques.isEmpty()
                         ? null
-                        : new Skill(techniques.get(0).getName(), SkillType.SWORD, techniques, embryos);
+                        : new Skill(techniques.get(0).getName(), SkillType.SWORD, techniques, embryos, assemblySlots);
             }
             for (int slot = 0; slot < 4; slot++) {
                 if (replace[slot]) {
@@ -371,6 +496,56 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             techniques.add(technique);
         }
         return techniques;
+    }
+
+    private boolean writePeach(ServerPlayer serverPlayer) {
+        List<Technique> techniques = new ArrayList<>();
+        List<ShuAttribute> embryos = new ArrayList<>();
+        List<Integer> slots = new ArrayList<>();
+        for (int slot = 0; slot < PeachMixedChain.SLOTS; slot++) {
+            SkillStoneData data = SkillStoneItem.getData(gear.getItem(slot));
+            if (data == null || data.getTechnique() == null) {
+                continue;
+            }
+            techniques.add(data.getTechnique());
+            embryos.add(data.getEmbryoAttribute());
+            slots.add(slot);
+        }
+        if (!PeachMixedChain.write(serverPlayer, techniques, embryos, slots)) {
+            serverPlayer.displayClientMessage(Component.literal("这条 16 槽混合链没有通过校验"), true);
+            return false;
+        }
+        return true;
+    }
+
+    private String peachReject(Technique technique, ItemStack stack, int gearIndex) {
+        List<Technique> proposed = new ArrayList<>();
+        for (int slot = 0; slot < PeachMixedChain.SLOTS; slot++) {
+            ItemStack listed = slot == gearIndex ? stack : gear.getItem(slot);
+            SkillStoneData data = SkillStoneItem.getData(listed);
+            if (data != null && data.getTechnique() != null) {
+                proposed.add(data.getTechnique());
+            }
+        }
+        String refusal = ChainAdmission.refusal(proposed);
+        if (refusal != null) {
+            return "无法装配：" + refusal;
+        }
+        if (player instanceof ServerPlayer serverPlayer) {
+            PlayerShuData learned = PlayerShuData.get(serverPlayer);
+            if (!learned.hasLearned(technique.getId()) || !learned.isUnlocked(technique)) {
+                return "无法装配：还没有学会或解锁这个术式";
+            }
+            int level = learned.getSwordLevel();
+            int cost = 0;
+            for (Technique listed : proposed) {
+                cost += listed.assemblyCost();
+            }
+            if (cost > 10 + (Math.max(level, 1) - 1) * 5) {
+                return "无法装配：超出混合链容量";
+            }
+        }
+        return null;
     }
 
     /** 检查这枚术式石能否放进指定装配槽。能放则返回空。 */
@@ -415,6 +590,9 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             }
             return null;
         }
+        if (peachMixed) {
+            return peachReject(technique, stack, gearIndex);
+        }
         if (technique.getType() == TechniqueType.MAGIC) {
             return "无法装配：术法不能装入剑技槽";
         }
@@ -425,10 +603,10 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
         if (mixedRefusal != null) {
             return "无法装配：" + mixedRefusal;
         }
-        int chain = gearIndex / 8;
+        int chain = gearIndex / Skill.CHAIN_LIMIT;
         int cost = technique.assemblyCost();
-        for (int slotIndex = 0; slotIndex < 8; slotIndex++) {
-            int index = chain * 8 + slotIndex;
+        for (int slotIndex = 0; slotIndex < Skill.CHAIN_LIMIT; slotIndex++) {
+            int index = chain * Skill.CHAIN_LIMIT + slotIndex;
             if (index == gearIndex) {
                 continue;
             }
@@ -510,7 +688,7 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                 continue;
             }
             ShuAttribute embryo = data.getEmbryoAttribute() == null ? ShuAttribute.NONE : data.getEmbryoAttribute();
-            candidate.add(new StaffSkills.Entry(data.getSpellId(), embryo));
+            candidate.add(new StaffSkills.Entry(data.getSpellId(), embryo, gearCursor));
         }
         return candidate;
     }
@@ -574,6 +752,13 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
         }
     }
 
+    private static void announcePlacementRefusal(Player player, String reason) {
+        Component shown = SwordMulticastGate.LIMIT_KEY.equals(reason)
+                ? Component.translatable(reason)
+                : Component.literal(reason);
+        player.displayClientMessage(shown, true);
+    }
+
     private void refundUnstored(ItemStack incoming) {
         if (incoming == null || incoming.isEmpty()) {
             return;
@@ -623,6 +808,11 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
     /** 按钮号就是伞槽下标。只把必须单独取回的术式石交给背包或收纳。 */
     @Override
     public boolean clickMenuButton(Player clickingPlayer, int buttonId) {
+        if (peachMixed && buttonId == PeachMixedChain.SLOTS && clickingPlayer instanceof ServerPlayer serverPlayer) {
+            PeachZhuozhuoState.close(serverPlayer);
+            serverPlayer.closeContainer();
+            return true;
+        }
         if (!(clickingPlayer instanceof ServerPlayer serverPlayer) || !staff || buttonId < 0 || buttonId >= gearSlots) {
             return false;
         }
@@ -830,10 +1020,7 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             if (!stack.isEmpty()) {
                 String reason = rejectReason(stack, gearIndex);
                 if (reason != null) {
-                    Component shown = SwordMulticastGate.LIMIT_KEY.equals(reason)
-                            ? Component.translatable(reason)
-                            : Component.literal(reason);
-                    player.displayClientMessage(shown, true);
+                    announcePlacementRefusal(player, reason);
                     if (staff) {
                         refundUnstored(stack);
                     }

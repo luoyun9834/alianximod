@@ -35,10 +35,16 @@ public class StaffSkills {
     public static final class Entry {
         public final String techniqueId;
         public final ShuAttribute embryo;
+        public final int assemblySlot;
 
         public Entry(String techniqueId, ShuAttribute embryo) {
+            this(techniqueId, embryo, -1);
+        }
+
+        public Entry(String techniqueId, ShuAttribute embryo, int assemblySlot) {
             this.techniqueId = techniqueId;
             this.embryo = embryo;
+            this.assemblySlot = assemblySlot;
         }
     }
 
@@ -78,6 +84,22 @@ public class StaffSkills {
                     ? ShuAttribute.fromId(entry.getString("Embryo"))
                     : null;
             result.add(new Entry(techniqueId, embryo));
+        }
+        return result;
+    }
+
+    /** 带原始格号的条目。旧列表没有格号时按压缩顺序。 */
+    public static List<Entry> slottedEntries(ItemStack stack) {
+        List<Entry> result = new ArrayList<>();
+        ListTag list = readTechniques(stack);
+        for (int entryIndex = 0; entryIndex < list.size(); entryIndex++) {
+            CompoundTag entry = list.getCompound(entryIndex);
+            String techniqueId = TechniqueIds.canonicalId(entry.getString("Id"));
+            ShuAttribute embryo = entry.contains("Embryo")
+                    ? ShuAttribute.fromId(entry.getString("Embryo"))
+                    : null;
+            int assemblySlot = entry.contains("AssemblySlot") ? entry.getInt("AssemblySlot") : entryIndex;
+            result.add(new Entry(techniqueId, embryo, assemblySlot));
         }
         return result;
     }
@@ -204,6 +226,7 @@ public class StaffSkills {
         if (embryo != null && embryo != ShuAttribute.NONE) {
             entry.putString("Embryo", embryo.getId());
         }
+            entry.putInt("AssemblySlot", readTechniques(stack).size());
         list.add(entry);
         return true;
     }
@@ -233,6 +256,7 @@ public class StaffSkills {
         if (list.isEmpty()) return null;
         List<Technique> techniques = new ArrayList<>();
         List<ShuAttribute> embryos = new ArrayList<>();
+        List<Integer> assemblySlots = new ArrayList<>();
         for (int entryIndex = 0; entryIndex < list.size(); entryIndex++) {
             CompoundTag entry = list.getCompound(entryIndex);
             Technique technique = TechniqueManager.getById(entry.getString("Id"));
@@ -241,9 +265,10 @@ public class StaffSkills {
             embryos.add(entry.contains("Embryo")
                     ? ShuAttribute.fromId(entry.getString("Embryo"))
                     : ShuAttribute.NONE);
+            assemblySlots.add(entry.contains("AssemblySlot") ? entry.getInt("AssemblySlot") : techniques.size() - 1);
         }
         if (techniques.isEmpty()) return null;
-        return new Skill("伞", SkillType.MAGIC, techniques, embryos);
+        return new Skill("伞", SkillType.MAGIC, techniques, embryos, assemblySlots);
     }
 
     /** 原胚字符串能对应到枚举，或空着表示无原胚。未知拼写不算无原胚。 */
@@ -350,6 +375,7 @@ public class StaffSkills {
         }
         List<Technique> techniques = new ArrayList<>();
         List<ShuAttribute> embryos = new ArrayList<>();
+        List<Integer> assemblySlots = new ArrayList<>();
         for (Entry entry : listed) {
             if (entry == null || entry.embryo == null || entry.techniqueId == null) {
                 return null;
@@ -360,8 +386,9 @@ public class StaffSkills {
             }
             techniques.add(technique);
             embryos.add(entry.embryo);
+            assemblySlots.add(entry.assemblySlot >= 0 ? entry.assemblySlot : techniques.size() - 1);
         }
-        return new Skill("伞", SkillType.MAGIC, techniques, embryos);
+        return new Skill("伞", SkillType.MAGIC, techniques, embryos, assemblySlots);
     }
 
     /**
@@ -380,7 +407,8 @@ public class StaffSkills {
             return ReplaceResult.refused("伞的槽位不够，没有改动");
         }
         ListTag replacement = new ListTag();
-        for (Entry entry : candidate) {
+        for (int entryIndex = 0; entryIndex < candidate.size(); entryIndex++) {
+            Entry entry = candidate.get(entryIndex);
             if (entry == null || entry.techniqueId == null || entry.techniqueId.isBlank() || entry.embryo == null) {
                 return ReplaceResult.refused(ActorCaptureTexts.UNKNOWN_EMBRYO);
             }
@@ -393,6 +421,7 @@ public class StaffSkills {
             if (entry.embryo != ShuAttribute.NONE) {
                 stored.putString("Embryo", entry.embryo.getId());
             }
+            stored.putInt("AssemblySlot", entry.assemblySlot >= 0 ? entry.assemblySlot : entryIndex);
             replacement.add(stored);
         }
         CompoundTag root = staff.getOrCreateTag();

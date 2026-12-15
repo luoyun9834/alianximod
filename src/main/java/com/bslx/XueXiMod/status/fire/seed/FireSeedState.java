@@ -114,6 +114,14 @@ public final class FireSeedState {
      * 余额已满时返回 0，点数没有增加，但调用本身已经尝试入账。
      */
     static int depositWindow(LivingEntity target, int flooredPoints) {
+        return depositUnscoped(target, flooredPoints);
+    }
+
+    /**
+     * 没有施法账本的目标余额入账。原版周期灼伤走这里，不占命中产种机会。
+     * 不能行动时返回 -1；余额已满时返回 0。
+     */
+    public static int depositUnscoped(LivingEntity target, int flooredPoints) {
         if (!actionable(target) || flooredPoints <= 0) {
             return -1;
         }

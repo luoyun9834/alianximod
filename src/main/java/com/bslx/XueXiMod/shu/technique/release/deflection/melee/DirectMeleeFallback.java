@@ -42,7 +42,7 @@ public final class DirectMeleeFallback {
             return;
         }
         try {
-            if (MeleeDeflection.settleOwnedDirect(attacker, event.getEntity())
+            if (MeleeDeflection.settleOwnedDirect(attacker, event.getEntity(), event.getAmount(), event.getSource())
                     || SwordGuardEffect.parryDirectMobMelee(attacker, event.getEntity())) {
                 event.setCanceled(true);
             }

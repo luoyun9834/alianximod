@@ -1,0 +1,20 @@
+{
+  "blend": {
+    "func": "add",
+    "srcrgb": "one",
+    "dstrgb": "1-srcalpha",
+    "srcalpha": "one",
+    "dstalpha": "1-srcalpha"
+  },
+  "vertex": "xueximod:world_fx_fullscreen",
+  "fragment": "xueximod:world_fx_blit",
+  "attributes": [
+    "Position"
+  ],
+  "samplers": [
+    {
+      "name": "LayerColor"
+    }
+  ],
+  "uniforms": []
+}

@@ -16,11 +16,14 @@ import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
 import com.bslx.XueXiMod.status.fire.seed.FireSeedGrant;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
+import com.bslx.XueXiMod.shu.technique.release.water.rapids.RapidsRuntime;
+import com.bslx.XueXiMod.shu.technique.release.water.soak.SoakMarkRuntime;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -45,6 +48,8 @@ public final class WeaponEnchant {
     private static final String VERSION_KEY = "Version";
     private static final String TIDE_DAMAGE_KEY = "TideDamage";
     private static final String ADDED_SOURCE_KEY = "AddedSource";
+    private static final String SOAK_KEY = "Soak";
+    private static final String RAPIDS_KEY = "Rapids";
     private static final int CONFIGURED_VERSION = 1;
     private static final WeakHashMap<ItemStack, Integer> LIVE_STAMP = new WeakHashMap<>();
     private static int nextStamp = 1;
@@ -57,7 +62,7 @@ public final class WeaponEnchant {
         }
         boolean resourceBearing = bonus.resourceLoad != null && !bonus.resourceLoad.empty();
         if (!resourceBearing && bonus.burnSeconds <= 0 && bonus.addedDamage <= 0f && bonus.tideMarks <= 0
-                && bonus.seedPoints <= 0) {
+                && bonus.seedPoints <= 0 && !bonus.soakMark && !bonus.rapids) {
             return;
         }
         CompoundTag tag = weapon.getOrCreateTagElement(KEY);
@@ -110,6 +115,8 @@ public final class WeaponEnchant {
         tag.putBoolean("Extinguish", bonus.extinguish);
         tag.putFloat("Knockback", bonus.knockback);
         tag.putInt("Tide", bonus.tideMarks);
+        tag.putBoolean(SOAK_KEY, bonus.soakMark);
+        tag.putBoolean(RAPIDS_KEY, bonus.rapids);
     }
 
     private static float configuredAttack(EnchantBonus bonus) {
@@ -159,6 +166,29 @@ public final class WeaponEnchant {
         return new SwingTide(player, stack, captured, stamp, token, target);
     }
 
+    /**
+     * 潮印主目标那一刀上的激流。没有印记或这次不能加成时，仍打原来的伤害。
+     * 扣费留到这一刀结束，不在这里提前清掉。
+     */
+    public static boolean hurtWithRapids(ServerPlayer player, Entity target, DamageSource source,
+                                         float amount, CompoundTag imprint) {
+        if (player == null || !(target instanceof LivingEntity living) || imprint == null
+                || !imprint.getBoolean(RAPIDS_KEY)) {
+            return target.hurt(source, amount);
+        }
+        float bonus = RapidsRuntime.beginHit(player, living, amount);
+        if (!(bonus > 0.0F)) {
+            return target.hurt(source, amount);
+        }
+        final boolean[] landed = {false};
+        float delivered = amount + bonus;
+        RapidsRuntime.deliver(living, () -> {
+            landed[0] = target.hurt(source, delivered);
+            RapidsRuntime.accept(player, landed[0]);
+        });
+        return landed[0];
+    }
+
     @SubscribeEvent
     public static void onAttack(AttackEntityEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
@@ -182,11 +212,14 @@ public final class WeaponEnchant {
         float attack = tag.getFloat("Attack");
         float added = tag.getFloat("Added");
         int burn = tag.getInt("Burn");
+        float rapidsBonus = rapidsFlat(player, tag);
         // 新印记的 Attack、Added 在写入时已经结算；缺版本旧印记保存的就是当时的最终金额。
-        float amount = attack + added;
+        float amount = attack + added + rapidsBonus;
         boolean damageLanded = false;
         if (amount > 0f) {
-            damageLanded = target.hurt(target.level().damageSources().playerAttack(player), amount);
+            damageLanded = rapidsBonus > 0.0F
+                    ? deliverRapids(player, target, attack + added, rapidsBonus)
+                    : target.hurt(target.level().damageSources().playerAttack(player), amount);
         }
         if (burn > 0) {
             target.setSecondsOnFire(burn);
@@ -210,6 +243,32 @@ public final class WeaponEnchant {
         if (!resourceBearing) {
             weapon.getTag().remove(KEY);
         }
+        if ((damageLanded || amount <= 0.0F) && tag.getBoolean(SOAK_KEY)) {
+            SoakMarkRuntime.offer(player, target, player.level().getGameTime());
+        }
+    }
+
+    private static float rapidsFlat(ServerPlayer player, CompoundTag tag) {
+        if (player == null || tag == null || !tag.getBoolean(RAPIDS_KEY)) {
+            return 0.0F;
+        }
+        return RapidsRuntime.bonusFor(player);
+    }
+
+    private static boolean deliverRapids(ServerPlayer player, LivingEntity target,
+                                         float hostDamage, float rapidsBonus) {
+        float delivered = RapidsRuntime.beginHit(player, target, hostDamage);
+        if (!(delivered > 0.0F)) {
+            return target.hurt(target.level().damageSources().playerAttack(player), hostDamage);
+        }
+        final boolean[] landed = {false};
+        RapidsRuntime.deliver(target, () -> {
+            landed[0] = target.hurt(
+                    target.level().damageSources().playerAttack(player), hostDamage + delivered);
+            RapidsRuntime.accept(player, landed[0]);
+        });
+        RapidsRuntime.finish(player);
+        return landed[0];
     }
 
     private static CompoundTag imprintTag(ItemStack stack) {
@@ -218,6 +277,9 @@ public final class WeaponEnchant {
         }
         CompoundTag tag = stack.getTag().getCompound(KEY);
         if (tag.getInt("Tide") > 0 || tag.contains("ResourceIds", Tag.TAG_LIST)) {
+            return tag;
+        }
+        if (tag.getBoolean(SOAK_KEY) || tag.getBoolean(RAPIDS_KEY)) {
             return tag;
         }
         return null;
@@ -282,29 +344,42 @@ public final class WeaponEnchant {
             this.target = target;
         }
 
+        public CompoundTag imprint() {
+            return this.captured;
+        }
+
         public void finish(boolean landed) {
-            boolean accepted = TideMarkDamageScope.finish(this.token, landed);
-            if (!accepted || this.stack == null || this.captured == null || !this.stack.hasTag()) {
-                return;
+            try {
+                boolean accepted = TideMarkDamageScope.finish(this.token, landed);
+                if (!accepted || this.stack == null || this.captured == null || !this.stack.hasTag()) {
+                    return;
+                }
+                if (!this.stack.getTag().contains(KEY)) {
+                    return;
+                }
+                CompoundTag current = this.stack.getTag().getCompound(KEY);
+                Integer liveStamp = LIVE_STAMP.get(this.stack);
+                boolean stampMatches = liveStamp == null || liveStamp.intValue() == this.stamp;
+                boolean tideImprint = consumeImprint(true, this.captured, current);
+                boolean resourceImprint = this.captured.contains("ResourceIds", Tag.TAG_LIST)
+                        && current.contains("ResourceIds", Tag.TAG_LIST);
+                boolean consumableImprint = (this.captured.getBoolean(SOAK_KEY) || this.captured.getBoolean(RAPIDS_KEY))
+                        && (current.getBoolean(SOAK_KEY) || current.getBoolean(RAPIDS_KEY));
+                if ((!tideImprint && !resourceImprint && !consumableImprint) || !stampMatches) {
+                    return;
+                }
+                applyStored(this.target, this.captured);
+                if (landed && this.captured.getBoolean(SOAK_KEY) && this.target instanceof LivingEntity living) {
+                    SoakMarkRuntime.offer(this.attacker, living, living.level().getGameTime());
+                }
+                if (this.target instanceof LivingEntity living && !this.commitResource(living)) {
+                    return;
+                }
+                this.stack.getTag().remove(KEY);
+                LIVE_STAMP.remove(this.stack);
+            } finally {
+                RapidsRuntime.finish(this.attacker);
             }
-            if (!this.stack.getTag().contains(KEY)) {
-                return;
-            }
-            CompoundTag current = this.stack.getTag().getCompound(KEY);
-            Integer liveStamp = LIVE_STAMP.get(this.stack);
-            boolean stampMatches = liveStamp == null || liveStamp.intValue() == this.stamp;
-            boolean tideImprint = consumeImprint(true, this.captured, current);
-            boolean resourceImprint = this.captured.contains("ResourceIds", Tag.TAG_LIST)
-                    && current.contains("ResourceIds", Tag.TAG_LIST);
-            if ((!tideImprint && !resourceImprint) || !stampMatches) {
-                return;
-            }
-            applyStored(this.target, this.captured);
-            if (this.target instanceof LivingEntity living && !this.commitResource(living)) {
-                return;
-            }
-            this.stack.getTag().remove(KEY);
-            LIVE_STAMP.remove(this.stack);
         }
 
         private boolean commitResource(LivingEntity living) {

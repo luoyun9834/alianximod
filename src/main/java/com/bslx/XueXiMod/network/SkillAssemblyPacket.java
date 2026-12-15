@@ -97,17 +97,19 @@ public class SkillAssemblyPacket {
             BoundSkillSyncPacket.send(player);
         }
         boolean holdingStaff = StaffItem.holds(mainHand);
+        boolean peachMixed = !holdingStaff
+                && com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.readsMixedChain(player);
         NetworkHooks.openScreen(player, new MenuProvider() {
             @Override
             public Component getDisplayName() {
-                return Component.literal(holdingStaff ? "伞的装配" : "剑技装配");
+                return Component.literal(holdingStaff ? "伞的装配" : peachMixed ? "灼灼混合装配" : "剑技装配");
             }
 
             @Override
             public AbstractContainerMenu createMenu(int containerId, Inventory playerInv, Player player) {
                 return new com.bslx.XueXiMod.gui.SpellAssemblyMenu(containerId, playerInv);
             }
-        });
+        }, extra -> extra.writeBoolean(peachMixed));
     }
 
     private void put(ServerPlayer player) {
@@ -189,7 +191,7 @@ public class SkillAssemblyPacket {
             Skill existing = PlayerBoundSkills.get(player, slot);
             int chainLength = existing == null ? 0 : existing.getTechniques().size();
             if (chainLength >= com.bslx.XueXiMod.skill.Skill.CHAIN_LIMIT) {
-                player.displayClientMessage(Component.literal("无法装配：一条剑技最多 8 段"), false);
+                player.displayClientMessage(Component.literal("无法装配：一条剑技最多 " + Skill.CHAIN_LIMIT + " 段"), false);
                 return;
             }
         }
@@ -338,7 +340,7 @@ public class SkillAssemblyPacket {
             return;
         }
         if (!StaffSkills.knownEmbryoId(embryoId)) {
-            player.displayClientMessage(Component.literal(ActorCaptureTexts.EMBRYO), false);
+            player.displayClientMessage(Component.literal(ActorCaptureTexts.UNKNOWN_EMBRYO), false);
             return;
         }
         if (!TechniqueAccess.allowsPlayerUse(technique)) {
@@ -347,11 +349,11 @@ public class SkillAssemblyPacket {
         }
         ShuAttribute embryo = ShuAttribute.fromId(embryoId);
         List<StaffSkills.Entry> candidate = new ArrayList<>();
-        for (StaffSkills.Entry entry : StaffSkills.entries(mainHand)) {
+        for (StaffSkills.Entry entry : StaffSkills.slottedEntries(mainHand)) {
             ShuAttribute currentEmbryo = entry.embryo == null ? ShuAttribute.NONE : entry.embryo;
-            candidate.add(new StaffSkills.Entry(entry.techniqueId, currentEmbryo));
+            candidate.add(new StaffSkills.Entry(entry.techniqueId, currentEmbryo, entry.assemblySlot));
         }
-        candidate.add(new StaffSkills.Entry(spellId, embryo));
+        candidate.add(new StaffSkills.Entry(spellId, embryo, candidate.size()));
         String admission = admitCandidate(player, mainHand, candidate);
         if (admission != null) {
             player.displayClientMessage(Component.literal(admission), false);

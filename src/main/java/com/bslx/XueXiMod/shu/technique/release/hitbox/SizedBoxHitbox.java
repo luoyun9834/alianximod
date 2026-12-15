@@ -59,6 +59,19 @@ public final class SizedBoxHitbox implements TechniqueHitbox {
                 && Math.abs(offset.y) <= vertical * 0.5;
     }
 
+    /** 目标中心再向外扩半个身宽和半个身高。边界仍算命中。 */
+    public static boolean holdsBody(Vec3 center, Vec3 forward, double along, double across, double vertical,
+                                    net.minecraft.world.entity.LivingEntity target) {
+        if (target == null) {
+            return false;
+        }
+        return holdsPoint(center, forward,
+                along + target.getBbWidth(),
+                across + target.getBbWidth(),
+                vertical + target.getBbHeight(),
+                target.getBoundingBox().getCenter());
+    }
+
     /**
      * 精确体积只认当前盒子。非精确体积仍接受从上一中心扫到当前中心。
      */

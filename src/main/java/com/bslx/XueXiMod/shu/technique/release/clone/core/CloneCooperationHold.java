@@ -1,7 +1,6 @@
 package com.bslx.XueXiMod.shu.technique.release.clone.core;
 
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.AcceptedReposition;
-import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CancelReason;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.FamilyKey;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -19,9 +18,10 @@ final class CloneCooperationHold {
     final long openedTick;
     final int prepareTicks;
     final Vec3 sharedAim;
-    final Vec3 frozenForward;
-    final boolean rightStance;
-    final double sideOffset;
+    /** 移动协同冻结选中的相对站位。原地同步只核对自身位置与指挥距离。 */
+    @Nullable final Vec3 ownerOffset;
+    final Vec3 assignedFeet;
+    final double selectionRadius;
     @Nullable
     AcceptedReposition reposition;
     final Set<Integer> committedMembers = new LinkedHashSet<>();
@@ -29,12 +29,10 @@ final class CloneCooperationHold {
     boolean arrived;
     boolean closed;
     int advanceCount;
-    @Nullable
-    CancelReason failure;
 
     CloneCooperationHold(UUID token, FamilyKey family, long bodyGeneration, long expiryTick, long openedTick,
-                         int prepareTicks, Vec3 sharedAim, Vec3 frozenForward, boolean rightStance,
-                         double sideOffset) {
+                         int prepareTicks, Vec3 sharedAim, @Nullable Vec3 ownerOffset, Vec3 assignedFeet,
+                         double selectionRadius) {
         this.token = token;
         this.family = family;
         this.bodyGeneration = bodyGeneration;
@@ -42,8 +40,8 @@ final class CloneCooperationHold {
         this.openedTick = openedTick;
         this.prepareTicks = prepareTicks;
         this.sharedAim = sharedAim;
-        this.frozenForward = frozenForward;
-        this.rightStance = rightStance;
-        this.sideOffset = sideOffset;
+        this.ownerOffset = ownerOffset;
+        this.assignedFeet = assignedFeet;
+        this.selectionRadius = selectionRadius;
     }
 }

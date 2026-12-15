@@ -3,6 +3,7 @@ package com.bslx.XueXiMod.shu.technique.release.fire;
 import com.bslx.XueXiMod.XueXiMod;
 import com.bslx.XueXiMod.shu.technique.enchant.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.release.statusquery.RelationPolicy;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -36,6 +37,11 @@ public final class SteamBurst {
     }
 
     public static void release(Player player) {
+        release(player, SteamCast.take(player));
+    }
+
+    /** 主动冷却的蒸汽。没有施放根时仍打原伤，不在这里新造身份。 */
+    public static void release(Player player, UUID rootCastId) {
         if (!(player instanceof ServerPlayer caster) || caster.level().isClientSide() || !caster.isAlive()) {
             return;
         }
@@ -66,7 +72,12 @@ public final class SteamBurst {
                 ElementDamageScope.ElementArm neutral = ElementDamageScope.armNeutral();
                 ElementDamageScope.Boundary boundary = ElementDamageScope.mark();
                 try {
-                    landed = candidate.hurt(source, steamDamage);
+                    if (rootCastId == null || !Float.isFinite(steamDamage) || steamDamage <= 0.0F) {
+                        landed = candidate.hurt(source, steamDamage);
+                    } else {
+                        landed = TrainingDamage.hurt(candidate, source, steamDamage, new TrainingDamage.Part(
+                                caster.getUUID(), rootCastId, SpecialBalance.COOL, "neutral", steamDamage));
+                    }
                 } catch (RuntimeException failure) {
                     LOGGER.error("steam burst failed for {}", candidate.getUUID(), failure);
                     continue;

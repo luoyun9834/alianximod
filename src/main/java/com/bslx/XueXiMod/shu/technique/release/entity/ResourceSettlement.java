@@ -41,7 +41,7 @@ final class ResourceSettlement {
         ResourceEnchantLoad load = hitEntity.resourceLoad == null ? ResourceEnchantLoad.EMPTY : hitEntity.resourceLoad;
         if (cast != null) {
             ResourceHitCommit.commit(target, cast, caster, load, Math.max(0, hitEntity.bodyScaledBase),
-                    Math.max(0, hitEntity.legacyFixedPoints), accepted, hitAnchor);
+                    Math.max(0, hitEntity.legacyFixedPoints), accepted, hitAnchor, hitEntity.trainingCastId);
         }
         HostHandoff handoff = new HostHandoff(hitEntity.rootCastId, caster, hitEntity.branchOrdinal,
                 hitEntity.settleCopyIndex, hitEntity.hitClock, hitEntity.position(), hitEntity.forward(),

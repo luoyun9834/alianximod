@@ -36,12 +36,16 @@ public final class VineMarkBalance {
     public static final String FALLEN_TARGET_RANGE = "fallenTargetRange";
     public static final String FALLEN_SPEED = "fallenSpeed";
     public static final String FALLEN_FLIGHT_TICKS = "fallenFlightTicks";
+    public static final String FALLEN_POTENTIAL_PER_UNIT = "fallenPotentialPerUnit";
+    public static final String BLOOM_BATCH_POTENTIAL = "bloomBatchPotential";
+    public static final String MOVEMENT_CAP_DAMAGE = "movementCapDamage";
+    public static final String BLEED_JUMP_COUNT = "bleedJumpCount";
 
     public static final int DEFAULT_CONTROL_TICKS = 10;
     public static final int DEFAULT_BUD_CONTROL_TICKS = 60;
     public static final int DEFAULT_BRANCH_LIFETIME_TICKS = 120;
     public static final int DEFAULT_BUD_LIFETIME_TICKS = 120;
-    public static final int DEFAULT_RESIDUAL_PROTECTION_TICKS = 80;
+    public static final int DEFAULT_RESIDUAL_PROTECTION_TICKS = 60;
     public static final int DEFAULT_MOVEMENT_INTERVAL_TICKS = 20;
     public static final double DEFAULT_MOVEMENT_DAMAGE_PER_BRANCH_PER_BLOCK = 0.5d;
     public static final double DEFAULT_BLOOM_FLAT_DAMAGE = 4.0d;
@@ -57,7 +61,10 @@ public final class VineMarkBalance {
     public static final double DEFAULT_FALLEN_TARGET_RANGE = 12.0d;
     public static final double DEFAULT_FALLEN_SPEED = 0.8d;
     public static final int DEFAULT_FALLEN_FLIGHT_TICKS = 30;
-    public static final int FALLEN_POTENTIAL_PER_UNIT = 20000;
+    public static final int DEFAULT_FALLEN_POTENTIAL_PER_UNIT = 20000;
+    public static final int DEFAULT_BLOOM_BATCH_POTENTIAL = 60000;
+    public static final double DEFAULT_MOVEMENT_CAP_DAMAGE = 3.0d;
+    public static final int DEFAULT_BLEED_JUMP_COUNT = 5;
 
     private VineMarkBalance() {
     }
@@ -107,6 +114,15 @@ public final class VineMarkBalance {
                         BalanceBound.inclusive(0.0d, 64.0d), BalanceUnit.BLOCKS_PER_TICK, "枝条飞行速度。")
                 .integerParameter(FALLEN_FLIGHT_TICKS, RawDefault.literal(DEFAULT_FALLEN_FLIGHT_TICKS),
                         BalanceBound.positiveTicks(), BalanceUnit.TICKS, "枝条飞行寿命。")
+                .integerParameter(FALLEN_POTENTIAL_PER_UNIT,
+                        RawDefault.literal(DEFAULT_FALLEN_POTENTIAL_PER_UNIT),
+                        BalanceBound.count(0.0d, 60000.0d), BalanceUnit.COUNT, "每单位落英的岁华潜力。")
+                .integerParameter(BLOOM_BATCH_POTENTIAL, RawDefault.literal(DEFAULT_BLOOM_BATCH_POTENTIAL),
+                        BalanceBound.count(0.0d, 60000.0d), BalanceUnit.COUNT, "一批落英的岁华潜力上限。")
+                .numberParameter(MOVEMENT_CAP_DAMAGE, RawDefault.literal(DEFAULT_MOVEMENT_CAP_DAMAGE),
+                        BalanceBound.flatDamage(), BalanceUnit.DAMAGE, "一轮枝印的移动刺伤上限。")
+                .integerParameter(BLEED_JUMP_COUNT, RawDefault.literal(DEFAULT_BLEED_JUMP_COUNT),
+                        BalanceBound.count(1.0d, 256.0d), BalanceUnit.COUNT, "催花开启的一轮流血跳数。")
                 .build());
     }
 
@@ -188,6 +204,22 @@ public final class VineMarkBalance {
 
     public static int fallenFlightTicks() {
         return BalanceService.intValue(TECHNIQUE_ID, FALLEN_FLIGHT_TICKS);
+    }
+
+    public static int fallenPotentialPerUnit() {
+        return BalanceService.intValue(TECHNIQUE_ID, FALLEN_POTENTIAL_PER_UNIT);
+    }
+
+    public static int bloomBatchPotential() {
+        return BalanceService.intValue(TECHNIQUE_ID, BLOOM_BATCH_POTENTIAL);
+    }
+
+    public static float movementCapDamage() {
+        return (float) BalanceService.number(TECHNIQUE_ID, MOVEMENT_CAP_DAMAGE);
+    }
+
+    public static int bleedJumpCount() {
+        return BalanceService.intValue(TECHNIQUE_ID, BLEED_JUMP_COUNT);
     }
 
     private static float scaledDamage(double rawAmount) {

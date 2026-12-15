@@ -19,11 +19,12 @@ public record PreparedCapture(
         double decoyRadiusBlocks,
         double bodyHealth,
         CapturedAttackSnapshot snapshot,
+        com.bslx.XueXiMod.shu.technique.release.clone.water.WaterPhantomPayload payload,
         long structureEpoch) {
 
     public PreparedCapture {
         if (authority != CloneSpawnAuthority.PLAYER_CAPTURED_CAST || ownerId == null || dimension == null
-                || snapshot == null) {
+                || snapshot == null || payload == null) {
             throw new IllegalArgumentException("捕获部署计划不完整");
         }
         if (!ownerId.equals(snapshot.ownerId()) || structureEpoch != snapshot.structureEpoch()) {

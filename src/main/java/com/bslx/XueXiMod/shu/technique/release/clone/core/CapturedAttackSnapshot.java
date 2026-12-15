@@ -14,6 +14,7 @@ public record CapturedAttackSnapshot(
         double depthBlocks,
         double heightBlocks,
         double widthBlocks,
+        double flightSpeed,
         int lifetimeTicks,
         int configuredPayloadMana,
         int configuredPayloadCooldownTicks) {
@@ -26,7 +27,8 @@ public record CapturedAttackSnapshot(
         if (adapterVersion < 1 || configuredPayloadMana < 0 || configuredPayloadCooldownTicks < 0 || lifetimeTicks <= 0) {
             throw new IllegalArgumentException("捕获快照的版本、费用或寿命无效");
         }
-        if (!finitePositive(depthBlocks) || !finitePositive(heightBlocks) || !finitePositive(widthBlocks)) {
+        if (!finitePositive(depthBlocks) || !finitePositive(heightBlocks) || !finitePositive(widthBlocks)
+                || !Double.isFinite(flightSpeed) || flightSpeed < 0.0D) {
             throw new IllegalArgumentException("捕获快照的几何无效");
         }
         float amount = configuredDamage.amount();

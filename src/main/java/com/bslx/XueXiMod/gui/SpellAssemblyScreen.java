@@ -1,54 +1,60 @@
 package com.bslx.XueXiMod.gui;
 
+import com.bslx.XueXiMod.XueXiMod;
 import com.bslx.XueXiMod.item.SkillStoneItem;
-import com.bslx.XueXiMod.shu.balance.BalanceDisplay;
-import com.bslx.XueXiMod.shu.balance.BalanceKeys;
+import com.bslx.XueXiMod.network.BoundSkillSyncPacket;
+import com.bslx.XueXiMod.network.HeldSwordGate;
 import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.SkillStoneData;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.TechniqueType;
-import com.bslx.XueXiMod.network.HeldSwordGate;
-import com.bslx.XueXiMod.shu.technique.release.ChainRole;
-import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
-import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
+import com.bslx.XueXiMod.shu.balance.BalanceDisplay;
+import com.bslx.XueXiMod.shu.balance.BalanceKeys;
+import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.status.wood.peach.PeachMixedChain;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
+/** 512×276 的术法页和剑术页。槽位按菜单索引实时绘制，不使用整页预览图。 */
 public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMenu> {
-    private static final int PREVIEW_X = SpellAssemblyMenu.PREVIEW_X;
-    private static final int PREVIEW_Y = 6;
+    private static final ResourceLocation BORDER = gui("screen_border_9slice.png");
+    private static final ResourceLocation DRAWER = gui("inventory_drawer.png");
+    private static final ResourceLocation CONFIRM = gui("confirm_button_states.png");
+    private static final ResourceLocation HUB = gui("altar_hub.png");
 
-    private static final int PANEL = 0xFF1E1E1E;
-    private static final int FRAME = 0xFF080808;
-    private static final int FILTER_BG = 0xFF2B2B2B;
-    private static final int LIST_BG = 0xFF171717;
-    private static final int INV_BG = 0xFF232323;
-    private static final int GEAR_BG = 0xFF1A1A1A;
-    private static final int PREVIEW_BG = 0xFF2E2E2E;
-    private static final int SLOT_FILL = 0xFF0D0D0D;
-    private static final int SLOT_BORDER = 0xFF3C3C3C;
+    private static final int BACKGROUND_COLOR = 0xFF07060E;
+    private static final int PANEL = 0xFF211C30;
+    private static final int EDGE = 0xFF3A3058;
+    private static final int WELL = 0xFF161324;
+    private static final int WELL_EDGE = 0xFF4E466E;
+    private static final int TEXT = 0xFFF4F7FF;
+    private static final int MUTED = 0xFFB7A9D4;
+    private static final int BLUE = 0xFF9AD7FF;
+    private static final int GREEN = 0xFF8FE08A;
+    private static final int BAND = 0xFF3C2A5C;
+    private static final int PRESERVED = 0xFF4A2430;
+    private static final int BUTTON = 0xFF2A2438;
+    private static final int BUTTON_ON = 0xFF4A3568;
 
-    private static final int BTN_LEFT = 6;
-    private static final int BTN_STEP = 32;
-    private static final int BTN_W = 30;
-    private static final int ATTR_STEP = 26;
-    private static final int ATTR_W = 24;
-    private static final int BTN_H = 14;
-    private static final int ROW1_Y = 6;
-    private static final int ROW2_Y = 22;
-    private static final int BTN_NORMAL = 0xFF3A3A3A;
-    private static final int BTN_SELECTED = 0xFF6B9E3E;
-    private static final int RETRIEVE_W = 36;
-    private static final int RETRIEVE_H = 14;
-
-    private Button retrieveButton;
-    private int selectedGear = -1;
-    private int panelScroll;
+    private static final int FILTER_X = 330;
+    private static final int FILTER_Y = 58;
+    private static final int TYPE_W = 30;
+    private static final int TYPE_STEP = 32;
+    private static final int ATTR_Y = 76;
+    private static final int ATTR_W = 16;
+    private static final int ATTR_STEP = 18;
+    private static final int BUTTON_H = 16;
+    private static final int CLOSE_X = 420;
+    private static final int CLOSE_Y = 10;
+    private static final int CLOSE_W = 76;
+    private static final int CLOSE_H = 20;
 
     private static final String[] TYPE_LABELS = {"全部", "剑术", "术法", "动作", "常用"};
     private static final TechniqueType[] TYPE_VALUES =
@@ -56,6 +62,13 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
     private static final String[] ATTR_LABELS = {"无", "木", "火", "水", "土", "金"};
     private static final ShuAttribute[] ATTR_VALUES =
             {ShuAttribute.NONE, ShuAttribute.WOOD, ShuAttribute.FIRE, ShuAttribute.WATER, ShuAttribute.EARTH, ShuAttribute.METAL};
+    private static final String[] CHAIN_KEYS = {"右键", "C", "V", "R"};
+    private static final int[] STARS = buildStars();
+
+    private Button actionButton;
+    private int selectedGear;
+    private int currentChain;
+    private int panelScroll;
 
     public SpellAssemblyScreen(SpellAssemblyMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
@@ -68,58 +81,99 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
     @Override
     protected void init() {
         super.init();
-        this.retrieveButton = Button.builder(Component.literal("取回"), pressed -> {
-            if (this.selectedGear >= 0 && this.minecraft != null && this.minecraft.gameMode != null) {
-                this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, this.selectedGear);
+        this.actionButton = Button.builder(Component.literal("取回"), pressed -> {
+            if (this.minecraft != null && this.minecraft.gameMode != null) {
+                int buttonId = this.menu.peachMixed() ? PeachMixedChain.SLOTS : this.selectedGear;
+                this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, buttonId);
             }
-        }).bounds(0, 0, RETRIEVE_W, RETRIEVE_H).build();
-        this.retrieveButton.visible = false;
-        this.retrieveButton.active = false;
-        addRenderableWidget(this.retrieveButton);
-    }
-
-    @Override
-    public void removed() {
-        this.selectedGear = -1;
-        super.removed();
+        }).bounds(0, 0, 52, 16).build();
+        this.actionButton.visible = false;
+        addRenderableWidget(this.actionButton);
     }
 
     @Override
     protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
         int left = this.leftPos;
         int top = this.topPos;
-        int width = this.menu.panelWidth();
-        int height = this.menu.panelHeight();
-        graphics.fill(left, top, left + width, top + height, PANEL);
-        graphics.fill(left, top, left + width, top + 2, FRAME);
-        graphics.fill(left, top + height - 2, left + width, top + height, FRAME);
-        graphics.fill(left, top, left + 2, top + height, FRAME);
-        graphics.fill(left + width - 2, top, left + width, top + height, FRAME);
-        graphics.fill(left + 3, top + 3, left + SpellAssemblyMenu.GEAR_X - 2, top + SpellAssemblyMenu.LIST_Y - 1, FILTER_BG);
-        graphics.fill(left + 3, top + SpellAssemblyMenu.LIST_Y - 1, left + SpellAssemblyMenu.GEAR_X - 2, top + SpellAssemblyMenu.BOTTOM_Y - 1, LIST_BG);
-        graphics.fill(left + 3, top + SpellAssemblyMenu.BOTTOM_Y - 1, left + SpellAssemblyMenu.GEAR_X - 2, top + height - 3, INV_BG);
-        graphics.fill(left + SpellAssemblyMenu.GEAR_X - 2, top + SpellAssemblyMenu.BOTTOM_Y - 1,
-                left + SpellAssemblyMenu.PREVIEW_X - 2, top + height - 3, GEAR_BG);
-        graphics.fill(left + SpellAssemblyMenu.PREVIEW_X - 2, top + 3, left + width - 3, top + height - 3, PREVIEW_BG);
-        for (Slot slot : this.menu.slots) {
-            drawSlotBox(graphics, left + slot.x, top + slot.y);
+        graphics.fill(left, top, left + this.imageWidth, top + this.imageHeight, BACKGROUND_COLOR);
+        for (int packed : STARS) {
+            graphics.fill(left + (packed >>> 16), top + (packed & 0xFFFF), left + (packed >>> 16) + 1, top + (packed & 0xFFFF) + 1, 0x99C4D4F5);
         }
+        drawFrame(graphics, left + 14, top + 36, 296, 228);
+        drawFrame(graphics, left + 322, top + 36, 176, 124);
+        if (this.menu.swordChains()) {
+            Slot row = gearSlot(this.currentChain * Skill.CHAIN_LIMIT);
+            int bandY = top + row.y - 4;
+            int color = this.menu.chainPreserved(this.currentChain) ? PRESERVED : BAND;
+            graphics.fill(left + 16, bandY, left + 300, bandY + 24, color);
+        }
+        for (int index = 0; index < SpellAssemblyMenu.STORAGE; index++) {
+            Slot slot = this.menu.slots.get(index);
+            drawWell(graphics, left + slot.x, top + slot.y);
+        }
+        for (int index = 0; index < this.menu.gearSlotCount(); index++) {
+            Slot slot = gearSlot(index);
+            drawWell(graphics, left + slot.x, top + slot.y);
+        }
+        graphics.blit(DRAWER, left + SpellAssemblyMenu.DRAWER_X, top + SpellAssemblyMenu.DRAWER_Y,
+                178, 104, 0, 0, 178, 104, 178, 104);
+        graphics.blit(HUB, left + 208, top, 96, 30, 46, 0, 96, 30, 184, 192);
+        blitNine(graphics, BORDER, left, top, this.imageWidth, this.imageHeight, 24, 24, 8);
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         placePanel();
-        syncRetrieveButton();
+        syncActionButton();
         super.render(graphics, mouseX, mouseY, partialTick);
-        renderFilterButtons(graphics);
-        renderStaffOrder(graphics);
-        renderPreview(graphics, mouseX, mouseY);
-        renderStaffHover(graphics, mouseX, mouseY);
-        if (this.selectedGear >= 0) {
-            int hintX = this.leftPos + PREVIEW_X;
-            int hintY = this.topPos + PREVIEW_Y + 78 + 96 + RETRIEVE_H + 4;
-            graphics.drawString(this.font, HeldSwordGate.STAFF_HINT, hintX, hintY, 0xFFCC88, false);
+        drawChrome(graphics, mouseX, mouseY);
+        drawGhost(graphics, mouseX, mouseY);
+        if (this.selectedGear >= 0 && this.selectedGear < this.menu.gearSlotCount()) {
+            Slot selected = gearSlot(this.selectedGear);
+            drawCorners(graphics, this.leftPos + selected.x, this.topPos + selected.y, 16, GREEN);
         }
+        renderHoverCard(graphics, mouseX, mouseY);
+    }
+
+    @Override
+    protected void renderTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (this.hoveredSlot != null && SkillStoneItem.getData(this.hoveredSlot.getItem()) != null) {
+            return;
+        }
+        super.renderTooltip(graphics, mouseX, mouseY);
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && inside(mouseX, mouseY, CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H)) {
+            onClose();
+            return true;
+        }
+        if (button == 0) {
+            int typeIndex = buttonAt(mouseX, mouseY, TYPE_LABELS.length, FILTER_Y, TYPE_STEP, TYPE_W);
+            if (typeIndex >= 0) {
+                if (typeIndex == 0) {
+                    this.menu.setFilters(null, null);
+                } else {
+                    this.menu.setFilters(TYPE_VALUES[typeIndex], this.menu.currentAttribute());
+                }
+                return true;
+            }
+            int attributeIndex = buttonAt(mouseX, mouseY, ATTR_LABELS.length, ATTR_Y, ATTR_STEP, ATTR_W);
+            if (attributeIndex >= 0) {
+                this.menu.setFilters(this.menu.currentType(), ATTR_VALUES[attributeIndex]);
+                return true;
+            }
+        }
+        Slot clicked = slotAt((int) mouseX, (int) mouseY);
+        int gearIndex = gearIndexOf(clicked);
+        if (gearIndex >= 0) {
+            this.selectedGear = gearIndex;
+            if (this.menu.swordChains()) {
+                this.currentChain = gearIndex / Skill.CHAIN_LIMIT;
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
@@ -134,181 +188,242 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
     }
 
     private void placePanel() {
-        this.leftPos = (this.width - this.imageWidth) / 2;
-        int overflow = this.imageHeight - (this.height - 8);
-        if (overflow <= 0) {
+        int overflowX = this.imageWidth - this.width;
+        this.leftPos = overflowX > 0 ? 0 : (this.width - this.imageWidth) / 2;
+        int overflowY = this.imageHeight - (this.height - 8);
+        if (overflowY <= 0) {
             this.panelScroll = 0;
             this.topPos = (this.height - this.imageHeight) / 2;
             return;
         }
-        if (this.panelScroll > overflow) {
-            this.panelScroll = overflow;
-        }
+        this.panelScroll = Math.max(0, Math.min(overflowY, this.panelScroll));
         this.topPos = 4 - this.panelScroll;
     }
 
-    private void renderStaffOrder(GuiGraphics graphics) {
-        if (!this.menu.staff()) {
+    private void syncActionButton() {
+        if (this.actionButton == null) {
             return;
         }
-        int columns = 8;
-        for (int gearIndex = 0; gearIndex < this.menu.gearSlotCount(); gearIndex++) {
-            Slot slot = this.menu.slots.get(SpellAssemblyMenu.STORAGE + gearIndex);
-            int numberX = this.leftPos + slot.x;
-            int numberY = this.topPos + slot.y - 9;
-            if (this.menu.gearStride() <= SpellAssemblyMenu.CELL) {
-                numberY = this.topPos + slot.y + 9;
+        boolean retrieve = !this.menu.peachMixed() && this.menu.retrievalReady(this.selectedGear);
+        boolean release = this.menu.peachMixed();
+        this.actionButton.visible = retrieve || release;
+        this.actionButton.active = retrieve || release;
+        this.actionButton.setMessage(Component.literal(release ? "解除" : "取回"));
+        if (retrieve || release) {
+            this.actionButton.setX(this.leftPos + 236);
+            this.actionButton.setY(this.topPos + 196);
+        }
+    }
+
+    private void drawChrome(GuiGraphics graphics, int mouseX, int mouseY) {
+        int left = this.leftPos;
+        int top = this.topPos;
+        ItemStack held = this.minecraft != null && this.minecraft.player != null
+                ? this.minecraft.player.getMainHandItem() : ItemStack.EMPTY;
+        String page = this.menu.swordChains() ? "剑术装配" : this.menu.peachMixed() ? "混合装配" : "术法装配";
+        String heading = held.isEmpty() ? page : page + " | " + held.getHoverName().getString();
+        graphics.drawString(this.font, this.font.plainSubstrByWidth(heading, 180), left + 18, top + 14, TEXT, false);
+        boolean closeHover = inside(mouseX, mouseY, CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H);
+        graphics.blit(CONFIRM, left + CLOSE_X, top + CLOSE_Y, CLOSE_W, CLOSE_H, 0, closeHover ? 20 : 0, 60, 20, 60, 60);
+        graphics.drawString(this.font, "Esc 关闭", left + CLOSE_X + 16, top + CLOSE_Y + 6, TEXT, false);
+
+        drawChainHeader(graphics, left, top);
+        drawGearNumbers(graphics, left, top);
+        drawFilters(graphics);
+        drawStorageHeader(graphics, left, top);
+        graphics.drawString(this.font, "背包", left + SpellAssemblyMenu.DRAWER_X + 12, top + SpellAssemblyMenu.DRAWER_Y + 3, TEXT, false);
+        drawDetail(graphics, left, top);
+        graphics.drawString(this.font, "左键 拿起移位    Shift + 左键 退回收纳", left + 28, top + 250, MUTED, false);
+        if (this.actionButton != null && this.actionButton.visible && !this.menu.peachMixed()) {
+            graphics.drawString(this.font, HeldSwordGate.STAFF_HINT, left + 28, top + 262, 0xFFFFCC88, false);
+        }
+    }
+
+    private void drawChainHeader(GuiGraphics graphics, int left, int top) {
+        if (this.menu.swordChains()) {
+            Skill skill = BoundSkillSyncPacket.clientSlot(this.currentChain);
+            String name = skill == null || skill.getName() == null || skill.getName().isBlank() ? "未命名" : skill.getName();
+            if (this.menu.chainPreserved(this.currentChain)) {
+                graphics.drawString(this.font, "当前剑技  " + this.font.plainSubstrByWidth(name, 80), left + 22, top + 44, TEXT, false);
+                String preserved = "超过 " + Skill.CHAIN_LIMIT + " 段，原数据保留";
+                graphics.drawString(this.font, preserved, left + 300 - this.font.width(preserved), top + 44, 0xFFFFB4B4, false);
+            } else {
+                graphics.drawString(this.font, "当前剑技  " + this.font.plainSubstrByWidth(name, 150), left + 22, top + 44, TEXT, false);
+                drawCount(graphics, filled(this.currentChain * Skill.CHAIN_LIMIT, Skill.CHAIN_LIMIT), Skill.CHAIN_LIMIT, left, top);
             }
-            graphics.drawString(this.font, Integer.toString(gearIndex + 1), numberX, numberY, 0xFFCC88, false);
-            int column = gearIndex % columns;
-            int row = gearIndex / columns;
-            if (column < columns - 1 && gearIndex + 1 < this.menu.gearSlotCount()) {
-                graphics.drawString(this.font, ">", this.leftPos + slot.x + 12, this.topPos + slot.y + 4, 0x88CCFF, false);
+            for (int chain = 0; chain < CHAIN_KEYS.length; chain++) {
+                Slot slot = gearSlot(chain * Skill.CHAIN_LIMIT);
+                int color = chain == this.currentChain ? TEXT : MUTED;
+                graphics.drawString(this.font, CHAIN_KEYS[chain], left + 22, top + slot.y + 4, color, false);
             }
-            if (column == columns - 1 && row < this.menu.gearRows() - 1) {
-                graphics.drawString(this.font, "v", this.leftPos + slot.x + 4, this.topPos + slot.y + SpellAssemblyMenu.CELL, 0x88CCFF, false);
+            return;
+        }
+        graphics.drawString(this.font, this.menu.peachMixed() ? "当前混合链" : "当前施法链", left + 22, top + 44, TEXT, false);
+        drawCount(graphics, filled(0, this.menu.gearSlotCount()), this.menu.gearSlotCount(), left, top);
+        if (this.menu.gearRows() > 1) {
+            graphics.drawString(this.font, "阅读顺序", left + 236, top + 66, BLUE, false);
+            for (int row = 0; row < this.menu.gearRows() - 1; row++) {
+                Slot slot = gearSlot(row * this.menu.gridColumns());
+                String continuation = "← 续 " + number((row + 1) * this.menu.gridColumns());
+                graphics.drawString(this.font, continuation, left + 236, top + slot.y + 4, BLUE, false);
             }
         }
     }
 
-    private void renderStaffHover(GuiGraphics graphics, int mouseX, int mouseY) {
-        if (!this.menu.staff()) {
+    private void drawCount(GuiGraphics graphics, int filled, int capacity, int left, int top) {
+        String count = filled + " / " + capacity + " 格";
+        graphics.drawString(this.font, count, left + 300 - this.font.width(count), top + 44, BLUE, false);
+    }
+
+    private void drawGearNumbers(GuiGraphics graphics, int left, int top) {
+        int columns = Math.min(this.menu.gridColumns(), this.menu.gearSlotCount());
+        for (int column = 0; column < columns; column++) {
+            Slot slot = gearSlot(column);
+            String label = number(column);
+            graphics.drawString(this.font, label, left + slot.x + 8 - this.font.width(label) / 2, top + slot.y - 12, MUTED, false);
+        }
+    }
+
+    private void drawStorageHeader(GuiGraphics graphics, int left, int top) {
+        graphics.drawString(this.font, "术式收纳", left + 330, top + 44, TEXT, false);
+        int occupied = 0;
+        for (int index = 0; index < SpellAssemblyMenu.STORAGE; index++) {
+            if (this.menu.slots.get(index).hasItem()) {
+                occupied++;
+            }
+        }
+        String count = occupied + " / " + SpellAssemblyMenu.STORAGE;
+        graphics.drawString(this.font, count, left + 490 - this.font.width(count), top + 44, BLUE, false);
+    }
+
+    private void drawDetail(GuiGraphics graphics, int left, int top) {
+        graphics.fill(left + 22, top + 188, left + 302, top + 240, 0xFF161222);
+        graphics.fill(left + 22, top + 188, left + 302, top + 189, EDGE);
+        if (this.selectedGear < 0 || this.selectedGear >= this.menu.gearSlotCount()) {
+            graphics.drawString(this.font, "未选择术式", left + 30, top + 206, MUTED, false);
             return;
         }
-        Slot hovered = this.slotAt(mouseX, mouseY);
-        if (hovered == null) {
+        if (this.menu.swordChains() && this.menu.chainPreserved(this.selectedGear / Skill.CHAIN_LIMIT)) {
+            graphics.drawString(this.font, "这条剑技超过 " + Skill.CHAIN_LIMIT + " 段，原数据保留", left + 30, top + 206, 0xFFFFB4B4, false);
+            return;
+        }
+        Slot slot = gearSlot(this.selectedGear);
+        SkillStoneData data = SkillStoneItem.getData(slot.getItem());
+        Technique technique = data == null ? null : data.getTechnique();
+        String title = number(this.selectedGear) + " " + (technique == null ? "空格" : technique.getName());
+        if (technique != null) {
+            graphics.renderItem(slot.getItem(), left + 30, top + 198);
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(title, 150), left + 52, top + 196, TEXT, false);
+            if (this.actionButton == null || !this.actionButton.visible) {
+                String equipped = "已装配";
+                graphics.drawString(this.font, equipped, left + 292 - this.font.width(equipped), top + 196, GREEN, false);
+            }
+        } else {
+            graphics.drawString(this.font, title, left + 30, top + 196, TEXT, false);
+        }
+        String neighbors = this.font.plainSubstrByWidth(neighborLine(this.selectedGear), 264);
+        graphics.drawString(this.font, neighbors, left + 30, top + 216, MUTED, false);
+        String refusal = this.menu.capturePlacementRefusal(slot, this.menu.getCarried());
+        if (refusal != null) {
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(refusal, 264), left + 30, top + 228, 0xFFFF8A8A, false);
+        }
+    }
+
+    private String neighborLine(int gearIndex) {
+        int columns = this.menu.gridColumns();
+        int column = gearIndex % columns;
+        StringBuilder line = new StringBuilder("共边邻格");
+        if (!this.menu.swordChains() && gearIndex >= columns) {
+            line.append(" 上 ").append(neighborText(gearIndex - columns));
+        }
+        if (column > 0) {
+            line.append(" 左 ").append(neighborText(gearIndex - 1));
+        }
+        if (column < columns - 1 && gearIndex + 1 < this.menu.gearSlotCount()) {
+            line.append(" 右 ").append(neighborText(gearIndex + 1));
+        }
+        if (!this.menu.swordChains() && gearIndex + columns < this.menu.gearSlotCount()) {
+            line.append(" 下 ").append(neighborText(gearIndex + columns));
+        }
+        return line.toString();
+    }
+
+    private String neighborText(int gearIndex) {
+        SkillStoneData data = SkillStoneItem.getData(gearSlot(gearIndex).getItem());
+        Technique technique = data == null ? null : data.getTechnique();
+        return number(gearIndex) + " " + (technique == null ? "空格" : technique.getName());
+    }
+
+    private void drawFilters(GuiGraphics graphics) {
+        int selectedType = 0;
+        TechniqueType type = this.menu.currentType();
+        if (type != null) {
+            selectedType = -1;
+            for (int index = 1; index < TYPE_VALUES.length; index++) {
+                if (TYPE_VALUES[index] == type) {
+                    selectedType = index;
+                    break;
+                }
+            }
+        }
+        int selectedAttribute = -1;
+        ShuAttribute attribute = this.menu.currentAttribute();
+        if (attribute != null) {
+            for (int index = 0; index < ATTR_VALUES.length; index++) {
+                if (ATTR_VALUES[index] == attribute) {
+                    selectedAttribute = index;
+                    break;
+                }
+            }
+        }
+        for (int index = 0; index < TYPE_LABELS.length; index++) {
+            drawFilter(graphics, FILTER_X + index * TYPE_STEP, FILTER_Y, TYPE_W, TYPE_LABELS[index], index == selectedType);
+        }
+        for (int index = 0; index < ATTR_LABELS.length; index++) {
+            drawFilter(graphics, FILTER_X + index * ATTR_STEP, ATTR_Y, ATTR_W, ATTR_LABELS[index], index == selectedAttribute);
+        }
+    }
+
+    private void drawFilter(GuiGraphics graphics, int pixelX, int pixelY, int width, String label, boolean selected) {
+        int drawX = this.leftPos + pixelX;
+        int drawY = this.topPos + pixelY;
+        graphics.fill(drawX, drawY, drawX + width, drawY + BUTTON_H, selected ? BUTTON_ON : BUTTON);
+        if (selected) {
+            graphics.fill(drawX, drawY, drawX + width, drawY + 1, 0xFFE4D2FF);
+            graphics.fill(drawX, drawY + BUTTON_H - 1, drawX + width, drawY + BUTTON_H, 0xFFE4D2FF);
+            graphics.fill(drawX, drawY, drawX + 1, drawY + BUTTON_H, 0xFFE4D2FF);
+            graphics.fill(drawX + width - 1, drawY, drawX + width, drawY + BUTTON_H, 0xFFE4D2FF);
+        }
+        graphics.drawString(this.font, label, drawX + (width - this.font.width(label)) / 2, drawY + 4, selected ? TEXT : MUTED, false);
+    }
+
+    private void drawGhost(GuiGraphics graphics, int mouseX, int mouseY) {
+        ItemStack carried = this.menu.getCarried();
+        if (SkillStoneItem.getData(carried) == null) {
+            return;
+        }
+        Slot hovered = slotAt(mouseX, mouseY);
+        if (hovered == null || hovered.hasItem() || !hovered.mayPlace(carried)) {
+            return;
+        }
+        int gearIndex = gearIndexOf(hovered);
+        int storageIndex = this.menu.slots.indexOf(hovered);
+        if (gearIndex < 0 && (storageIndex < 0 || storageIndex >= SpellAssemblyMenu.STORAGE)) {
+            return;
+        }
+        RenderSystem.enableBlend();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 0.45F);
+        graphics.renderItem(carried, this.leftPos + hovered.x, this.topPos + hovered.y);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    private void renderHoverCard(GuiGraphics graphics, int mouseX, int mouseY) {
+        Slot hovered = slotAt(mouseX, mouseY);
+        if (hovered == null || !hovered.hasItem()) {
             return;
         }
         int menuIndex = this.menu.slots.indexOf(hovered);
-        if (menuIndex < SpellAssemblyMenu.STORAGE
-                || menuIndex >= SpellAssemblyMenu.STORAGE + this.menu.gearSlotCount()) {
-            return;
-        }
-        int shownIndex = menuIndex - SpellAssemblyMenu.STORAGE;
-        SkillStoneData data = SkillStoneItem.getData(hovered.getItem());
-        String techniqueName = "";
-        String branchText = "";
-        if (data != null && data.getTechnique() != null) {
-            Technique technique = data.getTechnique();
-            techniqueName = technique.getName();
-            ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
-            ChainRole role = definition == null ? ChainRole.ATTACK : definition.role();
-            branchText = Component.translatable(role.languageKey()).getString();
-        }
-        java.util.List<Component> lines = new java.util.ArrayList<>();
-        lines.add(Component.translatable("gui.xueximod.staff.slot_line", shownIndex + 1, techniqueName));
-        if (!branchText.isEmpty()) {
-            lines.add(Component.translatable("gui.xueximod.staff.branch", branchText));
-        }
-        graphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
-    }
-
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == 0) {
-            int buttonIndex = buttonAt(mouseX, mouseY, TYPE_LABELS.length, ROW1_Y, BTN_STEP, BTN_W);
-            if (buttonIndex >= 0) {
-                if (buttonIndex == 0) {
-                    this.menu.setFilters(null, null);
-                } else {
-                    this.menu.setFilters(TYPE_VALUES[buttonIndex], this.menu.currentAttribute());
-                }
-                return true;
-            }
-            buttonIndex = buttonAt(mouseX, mouseY, ATTR_LABELS.length, ROW2_Y, ATTR_STEP, ATTR_W);
-            if (buttonIndex >= 0) {
-                this.menu.setFilters(this.menu.currentType(), ATTR_VALUES[buttonIndex]);
-                return true;
-            }
-            Slot clicked = this.slotAt((int) mouseX, (int) mouseY);
-            if (clicked != null) {
-                int gearIndex = this.menu.lockedGearIndex(clicked);
-                if (gearIndex >= 0) {
-                    this.selectedGear = gearIndex;
-                    return true;
-                }
-            }
-        }
-        return super.mouseClicked(mouseX, mouseY, button);
-    }
-
-    private void renderFilterButtons(GuiGraphics graphics) {
-        int typeSel = -1;
-        TechniqueType type = this.menu.currentType();
-        if (type == null) {
-            typeSel = 0;
-        } else {
-            for (int typeIndex = 1; typeIndex < TYPE_VALUES.length; typeIndex++) {
-                if (TYPE_VALUES[typeIndex] == type) {
-                    typeSel = typeIndex;
-                    break;
-                }
-            }
-        }
-        int attrSel = -1;
-        ShuAttribute attr = this.menu.currentAttribute();
-        if (attr != null) {
-            for (int attrIndex = 0; attrIndex < ATTR_VALUES.length; attrIndex++) {
-                if (ATTR_VALUES[attrIndex] == attr) {
-                    attrSel = attrIndex;
-                    break;
-                }
-            }
-        }
-        for (int typeIndex = 0; typeIndex < TYPE_LABELS.length; typeIndex++) {
-            drawFilterButton(graphics, typeIndex, ROW1_Y, TYPE_LABELS[typeIndex], typeIndex == typeSel, BTN_STEP, BTN_W);
-        }
-        for (int attrIndex = 0; attrIndex < ATTR_LABELS.length; attrIndex++) {
-            drawFilterButton(graphics, attrIndex, ROW2_Y, ATTR_LABELS[attrIndex], attrIndex == attrSel, ATTR_STEP, ATTR_W);
-        }
-    }
-
-    private void drawFilterButton(GuiGraphics graphics, int index, int rowY, String label, boolean selected, int step, int width) {
-        int buttonX = this.leftPos + BTN_LEFT + index * step;
-        int buttonY = this.topPos + rowY;
-        graphics.fill(buttonX, buttonY, buttonX + width, buttonY + BTN_H, selected ? BTN_SELECTED : BTN_NORMAL);
-        int textX = buttonX + (width - this.font.width(label)) / 2;
-        int textY = buttonY + (BTN_H - this.font.lineHeight) / 2;
-        graphics.drawString(this.font, label, textX, textY, selected ? 0xFFFFFF : 0xDDDDDD, false);
-    }
-
-    private int buttonAt(double mouseX, double mouseY, int count, int rowY, int step, int width) {
-        for (int buttonIndex = 0; buttonIndex < count; buttonIndex++) {
-            int buttonX = this.leftPos + BTN_LEFT + buttonIndex * step;
-            int buttonY = this.topPos + rowY;
-            if (mouseX >= buttonX && mouseX < buttonX + width && mouseY >= buttonY && mouseY < buttonY + BTN_H) {
-                return buttonIndex;
-            }
-        }
-        return -1;
-    }
-
-    private void drawSlotBox(GuiGraphics graphics, int slotX, int slotY) {
-        graphics.fill(slotX, slotY, slotX + 16, slotY + 16, SLOT_FILL);
-        graphics.fill(slotX - 1, slotY - 1, slotX + 17, slotY, SLOT_BORDER);
-        graphics.fill(slotX - 1, slotY + 16, slotX + 17, slotY + 17, SLOT_BORDER);
-        graphics.fill(slotX - 1, slotY, slotX, slotY + 16, SLOT_BORDER);
-        graphics.fill(slotX + 16, slotY, slotX + 17, slotY + 16, SLOT_BORDER);
-    }
-
-    private void syncRetrieveButton() {
-        if (this.retrieveButton == null) {
-            return;
-        }
-        if (this.selectedGear >= 0 && !this.menu.retrievalReady(this.selectedGear)) {
-            this.selectedGear = -1;
-        }
-        boolean ready = this.selectedGear >= 0;
-        this.retrieveButton.visible = ready;
-        this.retrieveButton.active = ready;
-        if (ready) {
-            this.retrieveButton.setX(this.leftPos + PREVIEW_X);
-            this.retrieveButton.setY(this.topPos + PREVIEW_Y + 78 + 96);
-        }
-    }
-
-    private void renderPreview(GuiGraphics graphics, int mouseX, int mouseY) {
-        Slot hovered = this.slotAt(mouseX, mouseY);
-        if (hovered == null || !hovered.hasItem()) {
+        if (menuIndex < 0 || menuIndex >= SpellAssemblyMenu.STORAGE + this.menu.gearSlotCount()) {
             return;
         }
         SkillStoneData data = SkillStoneItem.getData(hovered.getItem());
@@ -316,22 +431,45 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
             return;
         }
         Technique technique = data.getTechnique();
-        int textX = this.leftPos + PREVIEW_X;
-        int textY = this.topPos + PREVIEW_Y + 78;
-        int iconX = this.leftPos + PREVIEW_X + 28;
-        int iconY = this.topPos + PREVIEW_Y + 28;
-        graphics.pose().pushPose();
-        graphics.pose().translate(iconX, iconY, 0.0F);
-        graphics.pose().scale(2.0F, 2.0F, 1.0F);
-        graphics.renderItem(hovered.getItem(), 0, 0);
-        graphics.pose().popPose();
-        graphics.drawString(this.font, "名称 " + technique.getName(), textX, textY, 0xFFFFFF, false);
-        graphics.drawString(this.font, "类型 " + typeName(technique), textX, textY + 12, 0xFFFFFF, false);
-        graphics.drawString(this.font, "属性 " + attrName(technique.getAttribute()), textX, textY + 24, 0xFFFFFF, false);
-        graphics.drawString(this.font, "伤害 " + trim(BalanceDisplay.damage(technique.getId(), technique.getBaseDamage())), textX, textY + 36, 0xFFFFFF, false);
-        graphics.drawString(this.font, "冷却 " + BalanceDisplay.cooldown(technique.getId(), technique.getBaseCooldown()), textX, textY + 48, 0xFFFFFF, false);
-        graphics.drawString(this.font, "法力消耗 " + BalanceDisplay.mana(technique.getId(), BalanceKeys.MANA_COST, technique.manaCost()), textX, textY + 60, 0xFFFFFF, false);
-        graphics.drawString(this.font, technique.getDescription(), textX, textY + 78, 0xDDDDDD, false);
+        int cooldown = BalanceDisplay.cooldown(technique.getId(), technique.getBaseCooldown());
+        float damageMultiplier = 1.0F;
+        SpellAssemblyMenu.CapturePreview capture = this.menu.capturePreview(hovered, data, cooldown);
+        if (capture != null) {
+            damageMultiplier = capture.damageMultiplier();
+            cooldown = capture.cooldownTicks();
+        }
+        float damage = BalanceDisplay.panelDamage(technique.getId(), technique.getBaseDamage() * damageMultiplier);
+        int mana = BalanceDisplay.mana(technique.getId(), BalanceKeys.MANA_COST, technique.manaCost());
+        TechniqueHoverCard.render(graphics, this.font, this.width, this.height,
+                this.leftPos, this.topPos, this.imageWidth, this.imageHeight,
+                this.leftPos + hovered.x, this.topPos + hovered.y, 16, 16,
+                technique, damage, cooldown, mana);
+    }
+
+    private int filled(int first, int count) {
+        int filled = 0;
+        for (int index = 0; index < count; index++) {
+            if (gearSlot(first + index).hasItem()) {
+                filled++;
+            }
+        }
+        return filled;
+    }
+
+    private Slot gearSlot(int gearIndex) {
+        return this.menu.slots.get(SpellAssemblyMenu.STORAGE + gearIndex);
+    }
+
+    private int gearIndexOf(Slot slot) {
+        if (slot == null) {
+            return -1;
+        }
+        int menuIndex = this.menu.slots.indexOf(slot);
+        int gearIndex = menuIndex - SpellAssemblyMenu.STORAGE;
+        if (gearIndex < 0 || gearIndex >= this.menu.gearSlotCount()) {
+            return -1;
+        }
+        return gearIndex;
     }
 
     private Slot slotAt(int mouseX, int mouseY) {
@@ -343,34 +481,84 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
         return null;
     }
 
-    private static String typeName(Technique technique) {
-        ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
-        if (definition != null && definition.domain() != null) {
-            return technique.isEnchantment() ? "领域附魔" : "领域术式";
+    private int buttonAt(double mouseX, double mouseY, int count, int rowY, int step, int width) {
+        for (int index = 0; index < count; index++) {
+            if (inside(mouseX, mouseY, FILTER_X + index * step, rowY, width, BUTTON_H)) {
+                return index;
+            }
         }
-        return switch (technique.getType()) {
-            case SWORD -> "剑术";
-            case MAGIC -> "术法";
-            case MOVEMENT -> "动作";
-            case UNIVERSAL -> "常用";
-        };
+        return -1;
     }
 
-    private static String attrName(ShuAttribute attribute) {
-        return switch (attribute) {
-            case NONE -> "无";
-            case WOOD -> "木";
-            case FIRE -> "火";
-            case WATER -> "水";
-            case EARTH -> "土";
-            case METAL -> "金";
-        };
+    private boolean inside(double mouseX, double mouseY, int pixelX, int pixelY, int width, int height) {
+        return mouseX >= this.leftPos + pixelX && mouseX < this.leftPos + pixelX + width
+                && mouseY >= this.topPos + pixelY && mouseY < this.topPos + pixelY + height;
     }
 
-    private static String trim(float value) {
-        if (value == (int) value) {
-            return Integer.toString((int) value);
+    private static String number(int gearIndex) {
+        int shown = gearIndex + 1;
+        return shown < 10 ? "0" + shown : Integer.toString(shown);
+    }
+
+    private static void drawFrame(GuiGraphics graphics, int pixelX, int pixelY, int width, int height) {
+        graphics.fill(pixelX, pixelY, pixelX + width, pixelY + height, PANEL);
+        graphics.fill(pixelX, pixelY, pixelX + width, pixelY + 1, EDGE);
+        graphics.fill(pixelX, pixelY + height - 1, pixelX + width, pixelY + height, EDGE);
+        graphics.fill(pixelX, pixelY, pixelX + 1, pixelY + height, EDGE);
+        graphics.fill(pixelX + width - 1, pixelY, pixelX + width, pixelY + height, EDGE);
+    }
+
+    private static void drawWell(GuiGraphics graphics, int pixelX, int pixelY) {
+        graphics.fill(pixelX - 1, pixelY - 1, pixelX + 17, pixelY + 17, WELL_EDGE);
+        graphics.fill(pixelX, pixelY, pixelX + 16, pixelY + 16, WELL);
+    }
+
+    private static void drawCorners(GuiGraphics graphics, int pixelX, int pixelY, int size, int color) {
+        int arm = 4;
+        graphics.fill(pixelX - 1, pixelY - 1, pixelX - 1 + arm, pixelY, color);
+        graphics.fill(pixelX - 1, pixelY, pixelX, pixelY - 1 + arm, color);
+        graphics.fill(pixelX + size + 1 - arm, pixelY - 1, pixelX + size + 1, pixelY, color);
+        graphics.fill(pixelX + size, pixelY - 1, pixelX + size + 1, pixelY - 1 + arm, color);
+        graphics.fill(pixelX - 1, pixelY + size, pixelX - 1 + arm, pixelY + size + 1, color);
+        graphics.fill(pixelX - 1, pixelY + size + 1 - arm, pixelX, pixelY + size + 1, color);
+        graphics.fill(pixelX + size + 1 - arm, pixelY + size, pixelX + size + 1, pixelY + size + 1, color);
+        graphics.fill(pixelX + size, pixelY + size + 1 - arm, pixelX + size + 1, pixelY + size + 1, color);
+    }
+
+    private static void blitNine(GuiGraphics graphics, ResourceLocation texture,
+                                 int pixelX, int pixelY, int width, int height, int sourceWidth, int sourceHeight, int corner) {
+        blit(graphics, texture, pixelX, pixelY, corner, corner, 0, 0, corner, corner, sourceWidth, sourceHeight);
+        blit(graphics, texture, pixelX + width - corner, pixelY, corner, corner, sourceWidth - corner, 0, corner, corner, sourceWidth, sourceHeight);
+        blit(graphics, texture, pixelX, pixelY + height - corner, corner, corner, 0, sourceHeight - corner, corner, corner, sourceWidth, sourceHeight);
+        blit(graphics, texture, pixelX + width - corner, pixelY + height - corner, corner, corner,
+                sourceWidth - corner, sourceHeight - corner, corner, corner, sourceWidth, sourceHeight);
+        if (width > corner * 2) {
+            blit(graphics, texture, pixelX + corner, pixelY, width - corner * 2, corner, corner, 0, sourceWidth - corner * 2, corner, sourceWidth, sourceHeight);
+            blit(graphics, texture, pixelX + corner, pixelY + height - corner, width - corner * 2, corner,
+                    corner, sourceHeight - corner, sourceWidth - corner * 2, corner, sourceWidth, sourceHeight);
         }
-        return Float.toString(value);
+        if (height > corner * 2) {
+            blit(graphics, texture, pixelX, pixelY + corner, corner, height - corner * 2, 0, corner, corner, sourceHeight - corner * 2, sourceWidth, sourceHeight);
+            blit(graphics, texture, pixelX + width - corner, pixelY + corner, corner, height - corner * 2,
+                    sourceWidth - corner, corner, corner, sourceHeight - corner * 2, sourceWidth, sourceHeight);
+        }
+    }
+
+    private static void blit(GuiGraphics graphics, ResourceLocation texture, int pixelX, int pixelY, int width, int height,
+                             int textureU, int textureV, int regionWidth, int regionHeight, int textureWidth, int textureHeight) {
+        graphics.blit(texture, pixelX, pixelY, width, height, textureU, textureV, regionWidth, regionHeight, textureWidth, textureHeight);
+    }
+
+    private static ResourceLocation gui(String file) {
+        return ResourceLocation.fromNamespaceAndPath(XueXiMod.MOD_ID, "textures/gui/imprint_desk/" + file);
+    }
+
+    private static int[] buildStars() {
+        java.util.Random random = new java.util.Random(20261208L);
+        int[] stars = new int[90];
+        for (int index = 0; index < stars.length; index++) {
+            stars[index] = (random.nextInt(SpellAssemblyMenu.GUI_W) << 16) | random.nextInt(SpellAssemblyMenu.GUI_H);
+        }
+        return stars;
     }
 }

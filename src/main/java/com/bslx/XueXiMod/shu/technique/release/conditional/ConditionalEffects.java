@@ -13,6 +13,11 @@ public final class ConditionalEffects {
         return effect != null && effect.copiesCoalesce();
     }
 
+    public static boolean stopsSequence(ReleaseDefinition definition) {
+        ConditionalEffect effect = definition == null ? null : definition.conditionalEffect();
+        return effect != null && effect.stopsSequence();
+    }
+
     /** 这个零伤宿主是否允许接触附魔。 */
     public static boolean supportsContact(ReleaseDefinition definition) {
         ConditionalEffect effect = definition == null ? null : definition.conditionalEffect();

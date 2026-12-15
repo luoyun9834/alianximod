@@ -126,8 +126,8 @@ minecraft {
         }
 
         data {
-            // Keep data-generation logs and other runtime files in the ignored run directory.
-            workingDirectory project.file('run/data')
+            // example of overriding the workingDirectory set in configureEach above
+            workingDirectory project.file('run-data')
 
             // Specify the modid for data generation, where to output the resulting resource, and where to look for existing resources.
             args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
@@ -155,9 +155,9 @@ repositories {
 
     // If you have mod jar dependencies in ./libs, you can declare them as a repository like so.
     // See https://docs.gradle.org/current/userguide/declaring_repositories.html#sub:flat_dir_resolver
-    // flatDir {
-    //     dir 'libs'
-    // }
+    flatDir {
+        dir 'libs'
+    }
 
     // Jade 11.13.3 的正式包。只给开发客户端重映射，不要再把同名 jar 放进 run/mods。
     // 不用 exclusiveContent：重映射后的构件仍是 maven.modrinth，独占过滤会挡住 ForgeGradle 的映射仓库。
@@ -166,6 +166,16 @@ repositories {
         url = 'https://api.modrinth.com/maven'
         content {
             includeGroup 'maven.modrinth'
+        }
+    }
+
+    // playerAnimator 1.0.2-rc1+1.20 的正式仓库。加号在版本中部，不是动态版本末尾。
+    maven {
+        name = 'KosmX'
+        url = 'https://maven.kosmx.dev/'
+        content {
+            includeGroup 'dev.kosmx.player-anim'
+            includeGroup 'io.github.kosmx.bendy-lib'
         }
     }
 }
@@ -198,6 +208,16 @@ dependencies {
 
     // 玉（Jade 11.13.3+forge）。只进开发运行时，用来看怪物血量。不参与编译，也不写进 mods.toml。
     runtimeOnly fg.deobf("maven.modrinth:jade:11.13.3+forge")
+
+    // ReForgedPlay 0.3.1（Replay Mod 的 Forge 1.20.1 移植版）。只进开发运行时用于录屏运镜，不参与编译，也不写进 mods.toml。
+    runtimeOnly fg.deobf("blank:reforgedplaymod-1.20.1:0.3.1")
+
+    // KosmX playerAnimator Forge 1.20.1 的精确版本。只进开发编译和运行，不打进模组 jar。
+    implementation fg.deobf('dev.kosmx.player-anim:player-animation-lib-forge:1.0.2-rc1+1.20')
+
+    // bendy-lib 4.0.0 只进开发运行时。这版 playerAnimator 不自带它，缺了肘和腰会静默变直臂。
+    // 这个 GPL 库不打进模组 jar，客户端由 mods.toml 另行要求安装。
+    runtimeOnly fg.deobf('io.github.kosmx.bendy-lib:bendy-lib-forge:4.0.0')
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
@@ -404,6 +424,7 @@ tasks.named('jar', Jar).configure {
 }
 
 minecraft.runs.configureEach { runConfig ->
+    // playerAnimator 1.20.1 开发环境要求：客户端和服务端运行都必须重映射 refmap，否则会在启动时崩溃。
     property 'mixin.env.remapRefMap', 'true'
     property 'mixin.env.refMapRemappingFile', srgToMcp.get().output.get().asFile.absolutePath
     def runTaskName = runConfig.taskName

@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.mixin;
 
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainMotion;
+import com.bslx.XueXiMod.status.wood.peach.PeachTreeRuntime;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.phys.Vec3;
@@ -15,7 +16,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class EntityMoveMixin {
     @ModifyVariable(method = "move", at = @At("HEAD"), argsOnly = true)
     private Vec3 xuexiDomainClip(Vec3 movement) {
-        return DomainMotion.clip((Entity) (Object) this, movement);
+        return PeachTreeRuntime.clipMove((Entity) (Object) this,
+                DomainMotion.clip((Entity) (Object) this, movement));
     }
 
     @Inject(method = "move", at = @At("RETURN"))

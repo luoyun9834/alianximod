@@ -87,12 +87,7 @@ public final class FireSeedFlameClient {
         PoseStack pose = event.getPoseStack();
         Vec3 camera = event.getCamera().getPosition();
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
-        RenderType ordinaryType = RenderType.entityTranslucentEmissive(FLAME_SHEET);
-        RenderType blueType = RenderType.entityTranslucentEmissive(BLUE_FLAME_SHEET);
-        VertexConsumer ordinaryConsumer = buffers.getBuffer(ordinaryType);
-        VertexConsumer blueConsumer = buffers.getBuffer(blueType);
-        boolean drew = false;
-        boolean drewBlue = false;
+        RenderType startedType = null;
         pose.pushPose();
         pose.translate(-camera.x, -camera.y, -camera.z);
         Iterator<SeedSight> sights = SIGHTS.values().iterator();
@@ -112,22 +107,22 @@ public final class FireSeedFlameClient {
             }
             sight.absentTicks = 0;
             boolean blueFlame = NetherBlueFlame.covers(clientLevel, entity, partialTick);
-            VertexConsumer consumer = blueFlame ? blueConsumer : ordinaryConsumer;
-            if (paint(pose, event.getCamera(), consumer, entity, sight, partialTick, camera)) {
-                if (blueFlame) {
-                    drewBlue = true;
-                } else {
-                    drew = true;
-                }
-            }
+            RenderType flameType = blueFlame ? blueFlameType() : ordinaryFlameType();
+            startedType = paint(pose, event.getCamera(), buffers, startedType, flameType,
+                    entity, sight, partialTick, camera);
         }
         pose.popPose();
-        if (drew) {
-            buffers.endBatch(ordinaryType);
+        if (startedType != null) {
+            buffers.endBatch(startedType);
         }
-        if (drewBlue) {
-            buffers.endBatch(blueType);
-        }
+    }
+
+    private static RenderType ordinaryFlameType() {
+        return WorldFxMaterial.emissive(FLAME_SHEET);
+    }
+
+    private static RenderType blueFlameType() {
+        return WorldFxMaterial.emissive(BLUE_FLAME_SHEET);
     }
 
     @SubscribeEvent
@@ -149,8 +144,9 @@ public final class FireSeedFlameClient {
         }
     }
 
-    private static boolean paint(PoseStack pose, Camera camera, VertexConsumer consumer, Entity entity, SeedSight sight,
-                                 float partialTick, Vec3 cameraPosition) {
+    private static RenderType paint(PoseStack pose, Camera camera, MultiBufferSource.BufferSource buffers,
+                                    RenderType startedType, RenderType flameType, Entity entity, SeedSight sight,
+                                    float partialTick, Vec3 cameraPosition) {
         double anchorX = Mth.lerp(partialTick, entity.xo, entity.getX());
         double anchorY = Mth.lerp(partialTick, entity.yo, entity.getY());
         double anchorZ = Mth.lerp(partialTick, entity.zo, entity.getZ());
@@ -158,11 +154,11 @@ public final class FireSeedFlameClient {
         double rise = anchorY - cameraPosition.y;
         double north = anchorZ - cameraPosition.z;
         if (east * east + rise * rise + north * north > VIEW_REACH * VIEW_REACH) {
-            return false;
+            return startedType;
         }
         int flames = FireSeedMath.tiers(sight.balance);
         if (flames <= 0) {
-            return false;
+            return startedType;
         }
         double span = entity.getBbWidth();
         if (span < 0.3d) {
@@ -187,6 +183,10 @@ public final class FireSeedFlameClient {
         if (limit > FLAME_RIGHT.length) {
             limit = FLAME_RIGHT.length;
         }
+        if (startedType != null && startedType != flameType) {
+            buffers.endBatch(startedType);
+        }
+        VertexConsumer consumer = buffers.getBuffer(flameType);
         while (slot < limit) {
             double right = FLAME_RIGHT[slot] * span;
             double forward = FLAME_FORWARD[slot] * span;
@@ -196,7 +196,7 @@ public final class FireSeedFlameClient {
             billboard(pose, camera, consumer, worldX, anchorY + height, worldZ, flameHalf, flameFrame(slot));
             slot += 1;
         }
-        return true;
+        return flameType;
     }
 
     /** 竖条从上往下第几帧。相位按朵错开，切帧间隔仍是 100 毫秒。 */

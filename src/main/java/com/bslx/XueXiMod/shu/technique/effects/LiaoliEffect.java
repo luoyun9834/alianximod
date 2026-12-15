@@ -23,6 +23,7 @@ import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
 import com.bslx.XueXiMod.visual.liaoli.LiaoliV6Layout;
 import com.bslx.XueXiMod.status.fire.seed.FireSeedSnapshot;
 import com.bslx.XueXiMod.status.fire.seed.FireSeedState;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -31,6 +32,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /** 燎里。走廊跟随准星，命中先看权限，再引爆火种，然后按迎面速度打一刀物理。 */
@@ -82,9 +84,11 @@ public final class LiaoliEffect implements TechniqueEffect {
         spec.height = corridorWidth;
         spec.lifetime = lifeTicks;
         spec.visual = LiaoliV6Layout.VISUAL;
+        UUID rootCastId = TrainingDamage.castId();
+        float directBase = TrainingDamage.directAmount(physical);
         SeedHit[] staged = new SeedHit[1];
         spec.listenerFactory = () -> {
-            SeedHit created = new SeedHit(player, fireCast, physical);
+            SeedHit created = new SeedHit(player, fireCast, physical, rootCastId, directBase);
             staged[0] = created;
             return created;
         };
@@ -111,12 +115,17 @@ public final class LiaoliEffect implements TechniqueEffect {
         private final ServerPlayer player;
         private final FireCastContext fireCast;
         private final float physical;
+        private final UUID rootCastId;
+        private final float directBase;
         private TechniqueHitEntity host;
 
-        private SeedHit(ServerPlayer player, FireCastContext fireCast, float physical) {
+        private SeedHit(ServerPlayer player, FireCastContext fireCast, float physical,
+                        UUID rootCastId, float directBase) {
             this.player = player;
             this.fireCast = fireCast;
             this.physical = physical;
+            this.rootCastId = rootCastId;
+            this.directBase = directBase;
         }
 
         private void attach(TechniqueHitEntity host) {
@@ -130,12 +139,20 @@ public final class LiaoliEffect implements TechniqueEffect {
             }
             Optional<FireSeedSnapshot> spent = Optional.empty();
             if (FireSeedState.value(target) > 0) {
-                spent = FireConsumption.detonate(target, this.fireCast, FireConsumerPlans.ALL_SEEDS, FireConsumerPlans::thrust);
+                spent = FireConsumption.detonate(target, this.fireCast, FireConsumerPlans.ALL_SEEDS,
+                        FireConsumerPlans::thrust, this.rootCastId, "fire_liaoli");
             }
             float struck = openingStrike(target);
             if (struck > 0.0f) {
-                TechniqueHits.hurtRoot(target, this.player,
-                        SpecialBalance.contributed("fire_liaoli", struck), TideMarkSuccess.NONE);
+                float physicalAmount = SpecialBalance.contributed("fire_liaoli", struck);
+                float directPhysical = directShare(physicalAmount);
+                TechniqueHits.bindAttribution(this.player.getUUID(), "fire_liaoli", "physical", directPhysical,
+                        this.rootCastId);
+                try (TrainingDamage.Scope castScope = TrainingDamage.cast(this.rootCastId)) {
+                    TechniqueHits.hurtRoot(target, this.player, physicalAmount, TideMarkSuccess.NONE);
+                } finally {
+                    TechniqueHits.clearAttribution();
+                }
             }
             if (this.host != null && !this.host.isRemoved() && spent.isPresent() && spent.get().amount() > 50) {
                 this.host.pulseRearRing();
@@ -150,6 +167,15 @@ public final class LiaoliEffect implements TechniqueEffect {
                 return 0.0f;
             }
             return (float) struck;
+        }
+
+        /** 迎面速度和领域供给只进分母。施放时捕获的本体不超过本次物理金额。 */
+        private float directShare(float physicalAmount) {
+            if (!Float.isFinite(physicalAmount) || physicalAmount <= 0.0f
+                    || !Float.isFinite(this.directBase) || this.directBase <= 0.0f) {
+                return 0.0f;
+            }
+            return Math.min(this.directBase, physicalAmount);
         }
 
         /**

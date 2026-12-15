@@ -28,13 +28,13 @@ public final class BalanceCatalog {
     private static final Set<String> DAMAGE_HOSTS = Set.of(
             "sword_thrust",
             "sword_horizontal_slash",
+            "peach_snap_blossom",
             "sword_vertical_slash",
             "movement_dash",
             "magic_arcane_missile",
             "test_sustained",
             "heat_beam",
             "space_cut",
-            "parasite_seed",
             "tide_sever",
             "stone_hammer",
             "metal_needle",
@@ -57,6 +57,7 @@ public final class BalanceCatalog {
             "fire_detonate",
             "fire_cool",
             "tide_mark",
+            "water_rapids",
             "vine_mark",
             "sinking_edge",
             "keen_mark",
@@ -64,7 +65,11 @@ public final class BalanceCatalog {
             "fire_pick_lamp",
             "water_wave",
             "water_disperse",
+            "water_arrow",
             "phantom_sword_surge",
+            "sword_flying_edge",
+            "sword_condensed_edge",
+            "parasite_seed",
             CloneBalance.PULSE_ID);
 
     private BalanceCatalog() {

@@ -10,6 +10,7 @@ import com.bslx.XueXiMod.shu.technique.release.multicast.MulticastMember;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseKind;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.Trajectory;
+import com.bslx.XueXiMod.shu.technique.release.chain.ChainModifierPlan;
 import com.bslx.XueXiMod.skill.Skill;
 
 import java.util.ArrayList;
@@ -27,7 +28,8 @@ public final class BatchReleaseCompiler {
             return null;
         }
         List<Technique> techniques = skill.getTechniques();
-        if (techniques == null || techniques.isEmpty() || !declaresBatch(techniques)) {
+        if (techniques == null || techniques.isEmpty()
+                || !(declaresBatch(techniques) || usesSharedChain(techniques))) {
             return null;
         }
         if (ordinaryDomainQuote(techniques)) {
@@ -70,6 +72,11 @@ public final class BatchReleaseCompiler {
                 return BatchReleasePlan.refused("gui.xueximod.batch.unsupported_host");
             }
             ChainRole role = definition.role();
+            if (role == ChainRole.TRAJECTORY_PIERCING
+                    || role == ChainRole.RULE_SEQUENTIAL_AMPLIFY
+                    || role == ChainRole.RULE_GUIDED_RELEASE) {
+                continue;
+            }
             if (role == ChainRole.RULE_HIT_CONTINUE) {
                 if (state.expectingChild || state.branches.isEmpty()) {
                     return BatchReleasePlan.refused(state.branches.isEmpty()
@@ -128,12 +135,14 @@ public final class BatchReleaseCompiler {
             return BatchReleasePlan.refused("gui.xueximod.batch.missing_child");
         }
         if (state.branches.isEmpty()) {
-            if (state.pendingModifiers.isEmpty() && onlyDomainEnchants(techniques, state.pendingEnchants)) {
+            if (state.pendingModifiers.isEmpty()
+                    && (onlyDomainEnchants(techniques, state.pendingEnchants)
+                    || SkillSegmentMath.peachToggleOnly(techniques))) {
                 return null;
             }
             return BatchReleasePlan.refused("gui.xueximod.batch.missing_parent");
         }
-        return expand(techniques, state, cooldownReduction);
+        return expand(skill, techniques, state, cooldownReduction);
     }
 
     /**
@@ -211,6 +220,24 @@ public final class BatchReleaseCompiler {
             }
         }
         return true;
+    }
+
+    private static boolean usesSharedChain(List<Technique> techniques) {
+        for (Technique technique : techniques) {
+            if (technique == null) {
+                continue;
+            }
+            ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
+            if (definition == null) {
+                continue;
+            }
+            ChainRole role = definition.role();
+            if (role == ChainRole.TRAJECTORY_PIERCING || role == ChainRole.RULE_SEQUENTIAL_AMPLIFY
+                    || role == ChainRole.RULE_GUIDED_RELEASE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean declaresBatch(List<Technique> techniques) {
@@ -341,7 +368,8 @@ public final class BatchReleaseCompiler {
                 state.upwellPath,
                 state.parallelPath,
                 state.stagger,
-                definition == null ? 20 : Math.max(1, definition.lifetimeTicks()));
+                definition == null ? 20 : Math.max(1, definition.lifetimeTicks()),
+                prefersSweep(definition));
         return null;
     }
 
@@ -362,6 +390,11 @@ public final class BatchReleaseCompiler {
     }
 
     private static BatchReleasePlan expand(List<Technique> techniques, ParseState state,
+                                           double cooldownReduction) {
+        return expand(null, techniques, state, cooldownReduction);
+    }
+
+    private static BatchReleasePlan expand(Skill skill, List<Technique> techniques, ParseState state,
                                            double cooldownReduction) {
         int instances = 0;
         int rawCooldown = 0;
@@ -435,8 +468,8 @@ public final class BatchReleaseCompiler {
                 parents.add(new BatchReleasePlan.ParentBirth(
                         branchOrdinal, copyOrdinal, branch.copies, delay,
                         new ChainSegment(branch.hostIndex, List.copyOf(branch.enchants)),
-                        branch.hostPrice, retained, branch.entityLock, branch.dropPath, branch.upwellPath,
-                        branch.parallelPath, branch.child,
+                        branch.memberOrdinal, branch.hostPrice, retained, branch.entityLock, branch.dropPath,
+                        branch.upwellPath, branch.parallelPath, branch.child,
                         branch.lifetimeTicks, branch.earliestSweep));
             }
         }
@@ -450,7 +483,10 @@ public final class BatchReleaseCompiler {
         }
         int scaled = SkillSegmentMath.scaleCooldown(Math.max(rawCooldown, 1), cooldownReduction);
         return BatchReleasePlan.ready(needsSurface, groupClearance.horizontalRadius(), groupClearance.verticalHalf(),
-                reserved, scaled, List.copyOf(parents), List.copyOf(fired));
+                reserved, scaled, List.copyOf(parents), List.copyOf(fired),
+                ChainModifierPlan.compile(techniques, skill == null ? List.of() : skill.assemblySlots(),
+                        ChainModifierPlan.layoutColumns(skill)),
+                state.sharedExpansion);
     }
 
     private static Integer exactAdd(int left, int right) {
@@ -474,6 +510,7 @@ public final class BatchReleaseCompiler {
      */
     private static String adoptSharedExpansion(Skill skill, List<Technique> techniques, MulticastExpansion expansion,
                                                ParseState state) {
+        state.sharedExpansion = expansion;
         List<Integer> pricedSlots = new ArrayList<>();
         for (MulticastMember member : expansion.orderedMembers()) {
             String refusalKey = adoptSharedMember(skill, techniques, expansion, state, member, pricedSlots);
@@ -550,6 +587,7 @@ public final class BatchReleaseCompiler {
                 return closed;
             }
             branch.memberDelay = MulticastCompileAdapter.memberDelayTicks(expansion, member.ordinal());
+            branch.memberOrdinal = member.ordinal();
             state.branches.add(branch);
             state.resetPending();
             return null;
@@ -676,6 +714,7 @@ public final class BatchReleaseCompiler {
         private int hostPrice;
         private int retainedPrice;
         private int memberDelay;
+        private int memberOrdinal;
         private int lifetimeTicks = 20;
         private boolean stagger;
         private boolean surface;
@@ -689,6 +728,7 @@ public final class BatchReleaseCompiler {
     }
 
     private static final class ParseState {
+        private com.bslx.XueXiMod.shu.technique.release.multicast.MulticastExpansion sharedExpansion;
         private final List<BranchDraft> branches = new ArrayList<>();
         private final List<Integer> pendingEnchants = new ArrayList<>();
         private final List<Integer> pendingModifiers = new ArrayList<>();

@@ -1,0 +1,37 @@
+package com.bslx.XueXiMod.client;
+
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.renderer.RenderStateShard;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
+
+/** 飞锋 v2 的硬边镀空。空片元丢弃，实体部分写入主颜色和深度。 */
+final class FlyingEdgeV2Material extends RenderStateShard {
+    private FlyingEdgeV2Material() {
+        super("xueximod_flying_edge_v2", () -> {
+        }, () -> {
+        });
+    }
+
+    static RenderType of(ResourceLocation texture) {
+        String meshName = "xueximod_flying_edge_v2_" + texture.getNamespace() + "_"
+                + texture.getPath().replace('/', '_').replace('.', '_');
+        return RenderType.create(
+                meshName,
+                DefaultVertexFormat.NEW_ENTITY,
+                VertexFormat.Mode.QUADS,
+                2097152,
+                true,
+                false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(RENDERTYPE_ENTITY_CUTOUT_NO_CULL_SHADER)
+                        .setTextureState(new TextureStateShard(texture, false, false))
+                        .setLightmapState(LIGHTMAP)
+                        .setCullState(NO_CULL)
+                        .setOverlayState(OVERLAY)
+                        .setDepthTestState(LEQUAL_DEPTH_TEST)
+                        .setWriteMaskState(COLOR_DEPTH_WRITE)
+                        .createCompositeState(true));
+    }
+}

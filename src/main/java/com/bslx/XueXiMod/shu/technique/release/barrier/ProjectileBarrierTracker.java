@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.shu.technique.release.barrier;
 
 import com.bslx.XueXiMod.XueXiMod;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterHooks;
 import com.bslx.XueXiMod.shu.technique.release.contact.ContactPolicy;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.projectile.AbstractArrow;
@@ -143,6 +144,9 @@ public final class ProjectileBarrierTracker {
                 continue;
             }
             if (replacedBody != null && replacedBody.equals(wall.getUUID())) {
+                continue;
+            }
+            if (!DaozhangWaterHooks.affectsBarrier(wall, arrow)) {
                 continue;
             }
             double interior = wall.wall().interiorLength(start, finish);

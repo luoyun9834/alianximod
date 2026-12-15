@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.shu.technique.release.ChainRole;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseKind;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
+import com.bslx.XueXiMod.shu.technique.release.Trajectory;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -323,6 +324,11 @@ public final class MulticastParser {
                 || role == ChainRole.TRAJECTORY_TRACKING) {
             return hostDefinition.acceptsPathOverride() || hostDefinition.trajectoryMutable();
         }
+        if (role == ChainRole.TRAJECTORY_PIERCING) {
+            return hostDefinition.acceptsPiercing() && hostDefinition.acceptsSizedSweep()
+                    && hostDefinition.moving() && hostDefinition.trajectory() == Trajectory.STRAIGHT
+                    && !hostDefinition.trajectoryMutable();
+        }
         return acceptsChainEnergy(host, hostDefinition, modifierDefinition);
     }
 
@@ -419,7 +425,10 @@ public final class MulticastParser {
         ChainRole role = definition.role();
         if (role == ChainRole.SEEK_SPACE || role == ChainRole.SEEK_ENTITY
                 || role == ChainRole.TRAJECTORY_TRACKING || role == ChainRole.TRAJECTORY_DROP
-                || role == ChainRole.TRAJECTORY_PARALLEL || role == ChainRole.TRAJECTORY_SCATTER) {
+                || role == ChainRole.TRAJECTORY_PARALLEL || role == ChainRole.TRAJECTORY_SCATTER
+                || role == ChainRole.TRAJECTORY_PIERCING
+                || role == ChainRole.RULE_SEQUENTIAL_AMPLIFY
+                || role == ChainRole.RULE_GUIDED_RELEASE) {
             return true;
         }
         float supplied = definition.chainEnergyScale();

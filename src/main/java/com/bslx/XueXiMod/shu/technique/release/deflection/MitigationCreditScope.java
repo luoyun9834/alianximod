@@ -44,6 +44,13 @@ public final class MitigationCreditScope {
         return credit > 0.001f && !drowningSuppress && !deflectionSuppress;
     }
 
+    /** 场地卸力和护体卸力共用。蔷薇归属伤害不发水势，其他抑制仍由原参数决定。 */
+    public static boolean allowsMitigatedCredit(float credit, boolean drowningSuppress, boolean deflectionSuppress,
+                                               net.minecraft.world.damagesource.DamageSource source) {
+        return allowsMitigatedCredit(credit, drowningSuppress, deflectionSuppress)
+                && !com.bslx.XueXiMod.status.wood.vine.VineMarkDamage.matches(source);
+    }
+
     public static final class Token implements AutoCloseable {
         public static final Token NONE = new Token(null);
 

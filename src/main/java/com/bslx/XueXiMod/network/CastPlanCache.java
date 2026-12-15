@@ -135,15 +135,17 @@ final class CastPlanCache {
         private final long structureEpoch;
         private final int capabilityStamp;
         private final int identityHash;
+        private final boolean segmentRouting;
 
         private CastPlanKey(SkillType skillType, String[] techniqueIds, ShuAttribute[] embryoMarks,
-                            long structureEpoch, int capabilityStamp, int identityHash) {
+                            long structureEpoch, int capabilityStamp, int identityHash, boolean segmentRouting) {
             this.skillType = skillType;
             this.techniqueIds = techniqueIds;
             this.embryoMarks = embryoMarks;
             this.structureEpoch = structureEpoch;
             this.capabilityStamp = capabilityStamp;
             this.identityHash = identityHash;
+            this.segmentRouting = segmentRouting;
         }
 
         static CastPlanKey capture(Skill skill, long structureEpoch) {
@@ -161,7 +163,10 @@ final class CastPlanCache {
             computedHash = 31 * computedHash + Arrays.hashCode(embryoMarks);
             computedHash = 31 * computedHash + Long.hashCode(structureEpoch);
             computedHash = 31 * computedHash + stamp;
-            return new CastPlanKey(skill.getType(), techniqueIds, embryoMarks, structureEpoch, stamp, computedHash);
+            boolean segmentRouting = skill.routesBySegment();
+            computedHash = 31 * computedHash + Boolean.hashCode(segmentRouting);
+            return new CastPlanKey(skill.getType(), techniqueIds, embryoMarks, structureEpoch, stamp, computedHash,
+                    segmentRouting);
         }
 
         private static int capabilityStamp(List<Technique> techniques) {
@@ -189,6 +194,7 @@ final class CastPlanCache {
             }
             return structureEpoch == otherKey.structureEpoch
                     && capabilityStamp == otherKey.capabilityStamp
+                    && segmentRouting == otherKey.segmentRouting
                     && skillType == otherKey.skillType
                     && Arrays.equals(techniqueIds, otherKey.techniqueIds)
                     && Arrays.equals(embryoMarks, otherKey.embryoMarks);

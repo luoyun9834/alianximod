@@ -1,6 +1,5 @@
 package com.bslx.XueXiMod.gui;
 
-import com.bslx.XueXiMod.XueXiMod;
 import com.bslx.XueXiMod.item.SkillStorageData;
 import com.bslx.XueXiMod.item.SkillStorageItem;
 import com.bslx.XueXiMod.item.StaffItem;
@@ -14,6 +13,8 @@ import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.TechniqueManager;
 import com.bslx.XueXiMod.shu.TechniqueType;
+import com.bslx.XueXiMod.shu.balance.BalanceDisplay;
+import com.bslx.XueXiMod.shu.balance.BalanceKeys;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -100,9 +101,12 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
             this.imageWidth = Math.max(256, STAFF_GRID_X + columns * (CELL + CELL_GAP) + STAFF_GRID_MARGIN);
             this.imageHeight = buttonY + 28;
             this.staffButtonOffset = buttonY;
-        } else if (this.slotCount > 4) {
-            this.imageHeight = 200;
-            buttonY = 174;
+        } else {
+            this.imageWidth = RIGHT_X + Skill.CHAIN_LIMIT * (CELL + CELL_GAP) + 8;
+            if (this.slotCount > 4) {
+                this.imageHeight = 200;
+                buttonY = 174;
+            }
         }
         super.init();
         int screenX = leftPos;
@@ -255,14 +259,11 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
     }
 
     private static ResourceLocation techniqueIcon(Technique technique) {
-        String kind = technique.getType() == TechniqueType.SWORD ? "attack" : "other";
-        ShuAttribute attr = technique.getAttribute();
-        String textureKey = attr == null ? "none" : attr.getId();
-        return ResourceLocation.fromNamespaceAndPath(XueXiMod.MOD_ID, "textures/gui/technique/" + kind + "_" + textureKey + ".png");
+        return TechniqueIconTextures.select(technique);
     }
 
     private static void blitTechniqueIcon(GuiGraphics graphics, Technique technique, int drawX, int drawY, int size) {
-        graphics.blit(techniqueIcon(technique), drawX, drawY, size, size, 0.0F, 0.0F, 32, 32, 32, 32);
+        TechniqueIconDraw.draw(graphics, techniqueIcon(technique), drawX, drawY, size);
     }
 
     private int visibleListRows() {
@@ -270,11 +271,15 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
     }
 
     private int cellsPerRow() {
-        return RIGHT_W / (CELL + CELL_GAP);
+        return Skill.CHAIN_LIMIT;
     }
 
     private int gridRows() {
-        return (COLUMN_BOTTOM - GRID_Y) / (CELL + CELL_GAP);
+        return 1;
+    }
+
+    private int chainPixelWidth() {
+        return Skill.CHAIN_LIMIT * (CELL + CELL_GAP);
     }
 
     private void clampListScroll(int size) {
@@ -328,7 +333,6 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
                 graphics.drawString(font, "槽" + (slotIndex + 1) + " " + hint, MID_X + 3, slotY + 6,
                         slotIndex == currentSlot ? CYAN : 0xFFFFFF, false);
             }
-
             graphics.drawString(font, "已用复杂度：" + usedCost(currentSlot) + "/" + capacity(), RIGHT_X, COLUMN_TOP, CYAN, false);
             Skill skill = slotSkill(currentSlot);
             List<Technique> techs = (skill == null) ? List.of() : skill.getTechniques();
@@ -426,10 +430,9 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
                         return true;
                     }
                 }
-
                 Skill skill = slotSkill(currentSlot);
                 List<Technique> techs = (skill == null) ? List.of() : skill.getTechniques();
-                if (panelX >= RIGHT_X && panelX < RIGHT_X + RIGHT_W
+                if (panelX >= RIGHT_X && panelX < RIGHT_X + chainPixelWidth()
                         && panelY >= GRID_Y && panelY < GRID_Y + gridRows() * (CELL + CELL_GAP)) {
                     int col = (panelX - RIGHT_X) / (CELL + CELL_GAP);
                     int row = (panelY - GRID_Y) / (CELL + CELL_GAP);
@@ -453,6 +456,98 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         alignStaffPanel();
         super.render(graphics, mouseX, mouseY, partialTick);
+        renderHoverCard(graphics, mouseX, mouseY);
+    }
+
+    private void renderHoverCard(GuiGraphics graphics, int mouseX, int mouseY) {
+        HoverAnchor anchor = hoverAnchor(mouseX, mouseY);
+        if (anchor == null) {
+            return;
+        }
+        Technique technique = anchor.technique();
+        float damage = BalanceDisplay.panelDamage(technique.getId(), technique.getBaseDamage());
+        int cooldown = BalanceDisplay.cooldown(technique.getId(), technique.getBaseCooldown());
+        int mana = BalanceDisplay.mana(technique.getId(), BalanceKeys.MANA_COST, technique.manaCost());
+        TechniqueHoverCard.render(graphics, this.font, this.width, this.height,
+                this.leftPos, this.topPos, this.imageWidth, this.imageHeight,
+                anchor.pixelX(), anchor.pixelY(), anchor.width(), anchor.height(),
+                technique, damage, cooldown, mana);
+    }
+
+    private HoverAnchor hoverAnchor(int mouseX, int mouseY) {
+        int panelX = mouseX - this.leftPos;
+        int panelY = mouseY - this.topPos;
+        List<SkillStorageData.Entry> entries = storageEntries();
+        if (panelX >= LEFT_X && panelX < LEFT_X + LEFT_W && panelY >= LIST_ROWS_Y && panelY < COLUMN_BOTTOM) {
+            int row = (panelY - LIST_ROWS_Y) / ROW_H;
+            int index = this.listScroll + row;
+            if (row >= 0 && row < visibleListRows() && index >= 0 && index < entries.size()) {
+                Technique technique = TechniqueManager.getById(entries.get(index).spellId());
+                if (technique != null) {
+                    int iconX = this.leftPos + LEFT_X + 1;
+                    int iconY = this.topPos + LIST_ROWS_Y + row * ROW_H + 1;
+                    return new HoverAnchor(technique, iconX, iconY, 10, 10);
+                }
+            }
+        }
+        if (isStaffMode()) {
+            return staffHoverAnchor(panelX, panelY);
+        }
+        return swordHoverAnchor(panelX, panelY);
+    }
+
+    private HoverAnchor staffHoverAnchor(int panelX, int panelY) {
+        int columns = staffColumns();
+        int rows = staffRows();
+        if (panelX < STAFF_GRID_X || panelY < GRID_Y || panelY >= GRID_Y + rows * (CELL + CELL_GAP)) {
+            return null;
+        }
+        int column = (panelX - STAFF_GRID_X) / (CELL + CELL_GAP);
+        int row = (panelY - GRID_Y) / (CELL + CELL_GAP);
+        int slotIndex = row * columns + column;
+        if (column < 0 || column >= columns || row < 0 || row >= rows
+                || slotIndex < 0 || slotIndex >= this.slotCount) {
+            return null;
+        }
+        Technique technique = staffSlotTechnique(slotIndex);
+        if (technique == null) {
+            return null;
+        }
+        return new HoverAnchor(technique,
+                this.leftPos + STAFF_GRID_X + column * (CELL + CELL_GAP),
+                this.topPos + GRID_Y + row * (CELL + CELL_GAP),
+                CELL, CELL);
+    }
+
+    private HoverAnchor swordHoverAnchor(int panelX, int panelY) {
+        return chainAnchor(panelX, panelY, this.currentSlot);
+    }
+
+    private HoverAnchor chainAnchor(int panelX, int panelY, int chain) {
+        if (panelX < RIGHT_X || panelX >= RIGHT_X + chainPixelWidth()
+                || panelY < GRID_Y || panelY >= GRID_Y + gridRows() * (CELL + CELL_GAP)) {
+            return null;
+        }
+        int column = (panelX - RIGHT_X) / (CELL + CELL_GAP);
+        int row = (panelY - GRID_Y) / (CELL + CELL_GAP);
+        if (column < 0 || column >= cellsPerRow() || row < 0 || row >= gridRows()) {
+            return null;
+        }
+        int cellX = RIGHT_X + column * (CELL + CELL_GAP);
+        int cellY = GRID_Y + row * (CELL + CELL_GAP);
+        if (panelX >= cellX + CELL || panelY >= cellY + CELL) {
+            return null;
+        }
+        Skill skill = slotSkill(chain);
+        List<Technique> techniques = skill == null ? List.of() : skill.getTechniques();
+        int index = row * cellsPerRow() + column;
+        if (index < 0 || index >= techniques.size() || techniques.get(index) == null) {
+            return null;
+        }
+        return new HoverAnchor(techniques.get(index),
+                this.leftPos + cellX,
+                this.topPos + cellY,
+                CELL, CELL);
     }
 
     private void alignStaffPanel() {
@@ -544,5 +639,8 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+
+    private record HoverAnchor(Technique technique, int pixelX, int pixelY, int width, int height) {
     }
 }

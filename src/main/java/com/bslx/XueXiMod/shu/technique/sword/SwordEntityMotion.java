@@ -13,7 +13,6 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.enchant.TideMarkSuccess;
 import com.bslx.XueXiMod.shu.technique.query.LivingCandidateQueries;
-import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
@@ -137,15 +136,15 @@ final class SwordEntityMotion {
             TideMarkSuccess tide = TideMarkSuccess.of(sword.tideMarks, sword.owner);
             if (ownerPlayer instanceof ServerPlayer server) {
                 float strikeDamage = sword.surgeFlight ? sword.surgeDamage : sword.copiedDamage;
-                HitVerdict verdict = sword.surgeFlight
-                        ? TechniqueHits.classifyRespecting(target, server, strikeDamage, tide)
-                        : TechniqueHits.classifyRoot(target, server, strikeDamage, tide);
+                HitVerdict verdict = SwordDamageAccount.classify(sword, target, server, strikeDamage, tide);
                 if (verdict != null && verdict.continues()) {
                     sword.hit.add(target.getUUID());
                     if (sword.vineActionId != null
                             && verdict == com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict.DAMAGE_ACCEPTED) {
                         VineMarkRuntime.offerQualifiedHit(server, target, sword.vineActionId, false, true,
                                 sword.vineSpectrumEligible);
+                        com.bslx.XueXiMod.status.wood.spectrum.FlowerSpectrumHits.offer(
+                                server, target, sword.vineActionId, false, true, sword.vineSpectrumEligible);
                     }
                     com.bslx.XueXiMod.shu.technique.release.payload.HitPayloads.apply(sword, target, server);
                     if (verdict.grantsSeeds()) {
@@ -160,7 +159,8 @@ final class SwordEntityMotion {
                     long damageStart = PerformanceRecorder.begin();
                     try {
                         float strikeDamage = sword.surgeFlight ? sword.surgeDamage : sword.copiedDamage;
-                        landed = target.hurt(level.damageSources().magic(), strikeDamage);
+                        landed = SwordDamageAccount.hurtOffline(
+                                sword, target, level.damageSources().magic(), strikeDamage);
                     } finally {
                         PerformanceRecorder.end(PerfMetric.DAMAGE_APPLY, damageStart);
                     }

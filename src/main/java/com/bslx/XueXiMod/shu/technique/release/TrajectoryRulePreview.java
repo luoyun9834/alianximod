@@ -28,6 +28,8 @@ public final class TrajectoryRulePreview {
     private static final double FALLBACK_SPEED = 1.0D;
     private static final double SCATTER_RADIUS = 1.5D;
     private static final double DROP_LIFT = 8.0D;
+    /** 示意图里同时画出的锥形抛物线数量。序号交给现有采样器均分方位角。 */
+    private static final int UPWELL_CONE_BRANCHES = 3;
 
     private TrajectoryRulePreview() {
     }
@@ -75,7 +77,7 @@ public final class TrajectoryRulePreview {
         long seed = level.getRandom().nextLong();
         ChainRole role = definition.role();
         if (role == ChainRole.TRAJECTORY_UPWELL) {
-            scheduleUpwell(player, level, origin, look);
+            scheduleUpwell(player, level, origin);
         } else if (role == ChainRole.TRAJECTORY_SCATTER) {
             scheduleScatter(player, level, origin, look, speedOf(definition, technique), seed);
         } else if (definition.trajectory() == Trajectory.VORTEX) {
@@ -122,15 +124,39 @@ public final class TrajectoryRulePreview {
         });
     }
 
-    private static void scheduleUpwell(ServerPlayer player, ServerLevel level, Vec3 origin, Vec3 look) {
+    /**
+     * 单独装配时同时示意两种运行方式：一条严格竖直，三条绕世界竖直轴的锥形抛物线。
+     * 只发原版粒子。不生成命中体、火柱、爆炸或落地火场。
+     */
+    private static void scheduleUpwell(ServerPlayer player, ServerLevel level, Vec3 origin) {
         MotionProfile profile = MotionProfile.approvedUpwell();
         int life = boundedLife(profile.motionTicks());
-        Vec3 velocity = TrajectorySampler.upwellVelocity(look, profile.speed(), profile.coneDegrees(), 0, 1);
+        Vec3 worldUp = new Vec3(0.0D, 1.0D, 0.0D);
+        Vec3 upwardVelocity = TrajectorySampler.upwellVelocity(
+                worldUp, profile.speed(), profile.coneDegrees(), 0, 1);
+        Vec3[] coneVelocities = new Vec3[UPWELL_CONE_BRANCHES];
+        for (int branch = 0; branch < UPWELL_CONE_BRANCHES; branch++) {
+            coneVelocities[branch] = TrajectorySampler.upwellVelocity(
+                    worldUp, profile.speed(), profile.coneDegrees(), branch, UPWELL_CONE_BRANCHES);
+        }
         schedule(player, level, life, age -> {
-            TrajectorySampler.Sample sample = TrajectorySampler.sampleBallistic(
-                    origin, velocity, profile.gravity(), age, life, profile.horizontalLimit());
-            emit(level, ParticleTypes.FLAME, sample.position());
+            emitUpwellSample(level, origin, upwardVelocity, profile, life, age, ParticleTypes.END_ROD);
+            for (int branch = 0; branch < coneVelocities.length; branch++) {
+                emitUpwellSample(level, origin, coneVelocities[branch], profile, life, age, ParticleTypes.FLAME);
+            }
         });
+    }
+
+    /** 落回起点高度后不再发粒子；调度上限仍由调用方传入的预览寿命截断。 */
+    private static void emitUpwellSample(ServerLevel level, Vec3 origin, Vec3 velocity, MotionProfile profile,
+                                         int life, int age, ParticleOptions particle) {
+        TrajectorySampler.Sample sample = TrajectorySampler.sampleBallistic(
+                origin, velocity, profile.gravity(), age, life, profile.horizontalLimit());
+        Vec3 position = sample.position();
+        if (age > 0 && position.y < origin.y) {
+            return;
+        }
+        emit(level, particle, position);
     }
 
     private static void scheduleScatter(ServerPlayer player, ServerLevel level, Vec3 origin, Vec3 look,

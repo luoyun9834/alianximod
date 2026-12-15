@@ -66,6 +66,16 @@ public final class TerrainMutationService {
     public static BreakGroundResult breakExistingOnce(ServerLevel level, UUID ownerIdentifier, BlockPos impact,
                                                        boolean allowOnce, boolean alreadyExecuted,
                                                        Runnable markBeforeBlocks) {
+        return breakExistingOnce(level, ownerIdentifier, impact, allowOnce, alreadyExecuted, 1.0F, markBeforeBlocks);
+    }
+
+    /**
+     * 一次崩地。{@code volumeScale} 必须是这次飞行出生时冻结的几何倍率，不在落地时另读施法帧。
+     * 开关开启且主人可操作时，先记一次标记，再按该倍率的浅碗改块。
+     */
+    public static BreakGroundResult breakExistingOnce(ServerLevel level, UUID ownerIdentifier, BlockPos impact,
+                                                       boolean allowOnce, boolean alreadyExecuted,
+                                                       float volumeScale, Runnable markBeforeBlocks) {
         if (level == null || ownerIdentifier == null || impact == null || markBeforeBlocks == null) {
             return BreakGroundResult.INVALID_CALL;
         }
@@ -86,7 +96,7 @@ public final class TerrainMutationService {
             return BreakGroundResult.SWITCH_CLOSED;
         }
         markBeforeBlocks.run();
-        for (BreakGroundShape.BreakOffset offset : BreakGroundShape.offsets()) {
+        for (BreakGroundShape.BreakOffset offset : BreakGroundShape.offsets(volumeScale)) {
             BlockPos cell = impact.offset(offset.eastSteps(), -offset.downSteps(), offset.southSteps());
             breakOne(level, owner, cell);
         }

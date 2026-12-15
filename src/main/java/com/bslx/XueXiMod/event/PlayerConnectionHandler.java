@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.player.DomainLearning;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.player.StarterLearning;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
+import com.bslx.XueXiMod.training.TrainingAimLock;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -24,6 +25,7 @@ public class PlayerConnectionHandler {
             BoundSkillSyncPacket.send(serverPlayer);
             ModNetwork.sendToPlayer(serverPlayer, new ShuSyncPacket(PlayerShuData.get(serverPlayer)));
             WaterMomentum.syncBalance(serverPlayer);
+            TrainingAimLock.clear(serverPlayer);
         }
     }
 
@@ -33,10 +35,12 @@ public class PlayerConnectionHandler {
         copyKey(oldData, newData, "xueximod_bound_skills");
         copyKey(oldData, newData, "xueximod_shu_data");
         copyKey(oldData, newData, "xueximod_spell_storage");
+        copyKey(oldData, newData, "xueximod_peach_mixed_chain");
     }
 
     public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            TrainingAimLock.clear(serverPlayer);
             BoundSkillSyncPacket.send(serverPlayer);
             ModNetwork.sendToPlayer(serverPlayer, new ShuSyncPacket(PlayerShuData.get(serverPlayer)));
             WaterMomentum.syncBalance(serverPlayer);
@@ -53,6 +57,9 @@ public class PlayerConnectionHandler {
         Player player = event.getEntity();
         if (player != null) {
             PlayerShuData.save(player, PlayerShuData.get(player));
+        }
+        if (player instanceof ServerPlayer serverPlayer) {
+            TrainingAimLock.clear(serverPlayer);
         }
     }
 }

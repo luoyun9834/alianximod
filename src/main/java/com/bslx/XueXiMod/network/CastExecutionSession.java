@@ -17,6 +17,14 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.multicast.MulticastExpansion;
 import com.bslx.XueXiMod.shu.technique.release.conditional.ConditionalIntent;
+import com.bslx.XueXiMod.shu.technique.release.conditional.ConditionalEffects;
+import com.bslx.XueXiMod.shu.technique.release.chain.ChainModifierPlan;
+import com.bslx.XueXiMod.shu.technique.release.chain.FiveFingerHeartRecognition;
+import com.bslx.XueXiMod.shu.technique.release.chain.GuidedReleasePlan;
+import com.bslx.XueXiMod.shu.technique.release.chain.PiercingQuota;
+import com.bslx.XueXiMod.shu.technique.release.chain.SequentialLedger;
+import com.bslx.XueXiMod.shu.technique.release.sword.SwordLightPierce;
+import com.bslx.XueXiMod.shu.technique.release.sword.PierceTrajectory;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostCast;
 import com.bslx.XueXiMod.shu.technique.release.water.CastSource;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupIds;
@@ -26,6 +34,7 @@ import com.bslx.XueXiMod.shu.technique.release.field.FieldZones;
 import com.bslx.XueXiMod.shu.technique.release.guard.GuardStates;
 import com.bslx.XueXiMod.shu.technique.release.momentum.ChargeGate;
 import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -37,6 +46,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,10 +55,24 @@ import java.util.concurrent.ConcurrentHashMap;
  * 多重释放的父会话。成员按展开的间隔排队，同一成员的复制同一刻提交。
  * 执行锁和正式冷却分开。游标和冷却只在全部分组终结时各做一次。
  */
-public final class CastExecutionSession implements ActionWindow.Sink {
+public final class CastExecutionSession implements ActionWindow.Sink, SwordLightPierce.QuotaSource {
     static final int STEP_GAP = MulticastExpansion.MEMBER_GAP_TICKS;
 
     private static final ConcurrentHashMap<String, CastExecutionSession> OPEN = new ConcurrentHashMap<>();
+
+    /** 这位玩家是否还有未终结的批量施法会话。只读。 */
+    public static CastExecutionSession current(ServerPlayer player) {
+        if (player == null) {
+            return null;
+        }
+        UUID ownerId = player.getUUID();
+        for (CastExecutionSession session : OPEN.values()) {
+            if (!session.closed && session.owner != null && ownerId.equals(session.owner.getUUID())) {
+                return session;
+            }
+        }
+        return null;
+    }
 
     private final ServerPlayer owner;
     private final ItemStack carrier;
@@ -79,6 +103,18 @@ public final class CastExecutionSession implements ActionWindow.Sink {
     private int pending;
     private HostCast hostCast;
     private final Set<String> conditionalUsage = new HashSet<>();
+    private final UUID trainingCastId = UUID.randomUUID();
+    private final GuidedReleasePlan guidedPlan;
+    private final SequentialLedger sequentialLedger;
+    private final Map<String, PiercingQuota> piercingQuotas = new ConcurrentHashMap<>();
+    private final Map<String, Object> sequentialAttacks = new ConcurrentHashMap<>();
+    private final Set<String> sequentialAdvanced = ConcurrentHashMap.newKeySet();
+    private boolean guidedOpened;
+    private int guidedCommitted;
+    private int guidedAnchorTick = -1;
+    private int guidedNextIndex;
+    private long guidedPressToken;
+    private boolean guidedCloserBound;
 
     private CastExecutionSession(ServerPlayer owner, ItemStack carrier, int slot, CastSource castSource, String carrierKey, Skill skill,
                                  List<Technique> techniques, List<ChainSegment> segments, CompiledReleaseStep plan,
@@ -100,6 +136,60 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         this.domainOpening = domainOpening;
         this.castLevel = owner.serverLevel();
         this.castEpoch = ChargeGate.epoch(owner.getUUID());
+        TrainingDamage.beginCast(this.trainingCastId);
+        TrainingDamage.rememberOrigin(this.trainingCastId, carrier,
+                skill == null || skill.getName() == null ? "" : skill.getName(), slot);
+        ChainModifierPlan.GroupBinding guidedBinding = guidedBinding(plan);
+        this.guidedPlan = guidedBinding == null
+                ? null
+                : new GuidedReleasePlan(trainingCastId, guidedBinding.rootSlot(), guidedBinding.memberSlots(),
+                        ChainModifierPlan.guidedOpeningTicks(), ChainModifierPlan.guidedIntervalTicks(),
+                        fistHeartStyle(techniques, plan));
+        ChainModifierPlan.GroupBinding sequentialBinding = sequentialBinding(plan);
+        this.sequentialLedger = sequentialBinding == null
+                ? null
+                : new SequentialLedger(trainingCastId, sequentialBinding.rootSlot());
+    }
+
+    private static ChainModifierPlan.GroupBinding guidedBinding(CompiledReleaseStep plan) {
+        if (plan == null || plan.modifierPlan() == null || plan.expansion() == null) {
+            return null;
+        }
+        return plan.modifierPlan().guidedForRoot(plan.expansion().startIndex());
+    }
+
+    private static ChainModifierPlan.GroupBinding sequentialBinding(CompiledReleaseStep plan) {
+        if (plan == null || plan.modifierPlan() == null || plan.expansion() == null) {
+            return null;
+        }
+        return plan.modifierPlan().sequentialForRoot(plan.expansion().startIndex());
+    }
+
+    /**
+     * 一条复制轨迹的贯穿额度。
+     * 宿主没有贯穿绑定时返回空。命中侧按这个额度去重和停墙，不在这里结算伤害。
+     */
+    @Override
+    public PiercingQuota piercingQuota(PierceTrajectory trajectory) {
+        if (trajectory == null || plan == null || plan.modifierPlan() == null) {
+            return null;
+        }
+        int hostSlot = trajectory.hostSlot();
+        if (plan.modifierPlan().piercingForHost(hostSlot) == null) {
+            return null;
+        }
+        String quotaKey = trajectory.quotaKey();
+        return piercingQuotas.computeIfAbsent(quotaKey, ignored -> new PiercingQuota(hostSlot));
+    }
+
+    /** 本组递势账。没有递势绑定时返回空，调用方只在实际发布时冻结贡献。 */
+    public SequentialLedger sequentialLedger() {
+        return sequentialLedger;
+    }
+
+    /** 本组引导计划。没有引导绑定时返回空。 */
+    public GuidedReleasePlan guidedPlan() {
+        return guidedPlan;
     }
 
     static CastTiming open(ServerPlayer owner, ItemStack carrier, int slot, CastSource castSource, Skill skill, List<Technique> techniques,
@@ -170,11 +260,24 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             return CastTiming.rejected();
         }
         accepted = true;
-        return CastTiming.deferred(owner.getServer().getTickCount(), proficiencyTechniques(techniques));
+        return deferredTiming(owner.getServer().getTickCount());
     }
 
     private CastTiming startOrdinary() {
         int nowTick = owner.getServer().getTickCount();
+        if (guidedPlan != null) {
+            if (!HoldRepeat.consumeFreshPress(owner.getUUID(), slot)) {
+                dropUnaccepted();
+                return CastTiming.rejected();
+            }
+            guidedPlan.open(nowTick);
+            guidedOpened = true;
+            guidedPressToken = HoldRepeat.pressToken(owner.getUUID(), slot);
+            HoldRepeat.bindGuided(owner.getUUID(), slot, guidedPressToken, this::closeFromInput);
+            guidedCloserBound = true;
+            HoldRepeat.spendGuided(owner.getUUID(), slot);
+            GuidedReleaseVisuals.begin(owner, guidedPressToken, guidedPlan.memberSlots().size(), guidedPlan.style());
+        }
         UUID groupId = UUID.randomUUID();
         ActionContact contact = new ActionContact(owner.getUUID(), nowTick, owner.position(), owner.getLookAngle(), groupId);
         beginGroup(contact);
@@ -183,7 +286,12 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             dropUnaccepted();
             return unpaid ? CastTiming.insufficient() : CastTiming.rejected();
         }
-        return CastTiming.deferred(nowTick, proficiencyTechniques(techniques));
+        return deferredTiming(nowTick);
+    }
+
+    /** 延迟会话的熟练度只在会话结束提交，外部同步看到空名单。 */
+    private CastTiming deferredTiming(int startedTick) {
+        return CastTiming.deferred(startedTick, List.of());
     }
 
     @Override
@@ -260,20 +368,37 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             return false;
         }
         group.budget = budget;
-        group.batch = ReleaseBatch.open(owner, skill);
+        if (guidedPlan != null && !guidedOpened) {
+            budget.settle(owner);
+            finishGroup(group);
+            return false;
+        }
+        try (TrainingDamage.Scope trainingCast = TrainingDamage.cast(this.trainingCastId)) {
+            group.batch = ReleaseBatch.open(owner, skill);
+        }
         String groupToken = contact.groupId() == null ? "none" : contact.groupId().toString();
         String openingToken = domainOpening == null ? "none" : domainOpening.laneToken();
         ExplicitHostOffers.capture(group.batch, skill, techniques, segments, domainOpening, owner,
                 "group:" + openingToken + ":" + groupToken);
+        group.landings = new Vec3[memberCount];
+        for (int landingIndex = 0; landingIndex < memberCount; landingIndex++) {
+            ChainSegment listed = plan.members.get(landingIndex);
+            group.landings[landingIndex] = SkillChainPlan.spaceLanding(owner, skill, techniques, listed.actionIndex());
+        }
         ReleaseBatch.unbind();
         boolean firstCommitted = false;
         int anchorTick = owner.getServer() == null ? 0 : owner.getServer().getTickCount();
         try {
-            ReleaseOutcome first = deliverMember(group, 0);
-            anchorTick = first.tick();
-            firstCommitted = first.committed();
+            ReleaseOutcome first = guidedPlan == null
+                    ? deliverMember(group, 0)
+                    : ReleaseOutcome.committed(anchorTick);
+            anchorTick = guidedPlan == null ? first.tick() : guidedPlan.openedTick();
+            firstCommitted = guidedPlan != null || first.committed();
             if (!firstCommitted && !first.reason().isEmpty()) {
                 owner.sendSystemMessage(Component.literal("§c" + first.reason()));
+            }
+            if (guidedPlan == null && first.committed()) {
+                finishSequential(0);
             }
         } catch (Throwable thrown) {
             DebugLog.log("多重成员执行异常：" + thrown);
@@ -286,8 +411,10 @@ public final class CastExecutionSession implements ActionWindow.Sink {
                 actionEnded = true;
             }
         }
-        group.settleMember(0);
-        if (!firstCommitted || group.openMembers() == 0) {
+        if (guidedPlan == null) {
+            group.settleMember(0);
+        }
+        if (!firstCommitted || (guidedPlan == null && group.openMembers() == 0)) {
             finishGroup(group);
             return firstCommitted || (plan.actionLed && accepted);
         }
@@ -295,12 +422,17 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             finishGroup(group);
             return true;
         }
+        if (guidedPlan != null) {
+            guidedAnchorTick = anchorTick;
+            scheduleGuided(group, 0);
+            return true;
+        }
         for (int memberIndex = 1; memberIndex < memberCount; memberIndex++) {
             if (group.closed || terminalAlready) {
                 break;
             }
             int scheduledIndex = memberIndex;
-            long delayedTick = (long) anchorTick + plan.gapTicks(memberIndex);
+            long delayedTick = (long) anchorTick + memberDelay(memberIndex);
             int fireTick = delayedTick > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) delayedTick;
             try {
                 ChainScheduler.schedule(owner.getServer(), fireTick, () -> runScheduledMember(group, scheduledIndex));
@@ -313,6 +445,21 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         return true;
     }
 
+    /** 引导只排下一发。上一发实际提交后，再按间隔排后面的份额。 */
+    private void scheduleGuided(Group group, int memberIndex) {
+        if (guidedPlan == null || group == null || group.closed || memberIndex < 0 || memberIndex >= plan.members.size()) {
+            return;
+        }
+        int dueTick = memberIndex == 0
+                ? guidedPlan.openedTick() + ChainModifierPlan.guidedOpeningTicks()
+                : guidedAnchorTick + ChainModifierPlan.guidedIntervalTicks();
+        if (owner.getServer() == null) {
+            finishGroup(group);
+            return;
+        }
+        ChainScheduler.schedule(owner.getServer(), Math.max(0, dueTick), () -> runScheduledMember(group, memberIndex));
+    }
+
     private void runScheduledMember(Group group, int memberIndex) {
         if (group.closed || terminalAlready) {
             return;
@@ -322,9 +469,45 @@ public final class CastExecutionSession implements ActionWindow.Sink {
                 finishGroup(group);
                 return;
             }
-            deliverMember(group, memberIndex);
+            if (guidedPlan != null && !guidedPlan.closed()) {
+                GuidedReleasePlan.Beat beat = guidedPlan.commit(owner.getServer().getTickCount(), owner.getLookAngle());
+                if (beat == null) {
+                    finishGroup(group);
+                    return;
+                }
+                group.guidedAim = beat.aim();
+            }
+            ReleaseOutcome delivered = deliverMember(group, memberIndex);
+            if (delivered != null && delivered.committed()) {
+                guidedCommitted++;
+                if (guidedPlan != null) {
+                    guidedAnchorTick = owner.getServer() == null ? guidedAnchorTick : owner.getServer().getTickCount();
+                    GuidedReleaseVisuals.attack(owner, guidedPressToken, guidedCommitted,
+                            guidedPlan.memberSlots().size(), guidedPlan.style());
+                }
+                finishSequential(memberIndex);
+            } else if (guidedPlan != null) {
+                closeGuidedNow();
+                return;
+            } else if (delivered != null && !delivered.committed() && stopsSequence(memberIndex)) {
+                stopSequentialAfter(group, memberIndex);
+                finishGroup(group);
+                return;
+            }
+            if (guidedPlan != null && delivered != null && delivered.committed()) {
+                guidedNextIndex = memberIndex + 1;
+                if (guidedNextIndex < plan.members.size()) {
+                    scheduleGuided(group, guidedNextIndex);
+                } else {
+                    GuidedReleaseVisuals.complete(owner, guidedPressToken, guidedCommitted,
+                            guidedPlan.memberSlots().size(), guidedPlan.style());
+                }
+            }
         } catch (Throwable thrown) {
             DebugLog.log("多重成员执行异常：" + thrown);
+            if (guidedPlan != null) {
+                closeGuidedNow();
+            }
         } finally {
             if (group.closed) {
                 return;
@@ -345,6 +528,14 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             return ReleaseOutcome.rejected(nowTick, "");
         }
         return commitMember(group, memberIndex);
+    }
+
+    /** 引导按实际提交节拍；没有引导时仍用多重原来的间隔。 */
+    private int memberDelay(int memberIndex) {
+        if (guidedPlan == null || memberIndex <= 0) {
+            return plan.gapTicks(memberIndex);
+        }
+        return memberIndex * ChainModifierPlan.guidedIntervalTicks();
     }
 
     private int memberShareAt(int memberIndex) {
@@ -381,7 +572,7 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         MemberCastView castView = plan.memberView(memberIndex);
         ReleaseInput chainInput = castView != null ? castView.chainInput : plan.memberInput(memberIndex);
         Vec3 point = group.contact.point();
-        Vec3 look = group.contact.direction();
+        Vec3 look = group.guidedAim != null ? group.guidedAim : group.contact.direction();
         SkillSegmentRunner.bindMemberView(castView);
         try {
         if (technique.isEnchantment()) {
@@ -411,10 +602,21 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         }
         final String claimSuffix = resolvedClaim;
         if (definition != null && technique.getBaseDamage() <= 0f && definition.conditionalEffect() != null) {
-            HostCast parentCast = hostLedger();
-            UUID operationId = ConditionalIntent.operationId(parentCast.tokenId(), memberIndex, 0, group.contact.groupId());
+            UUID operationId = UUID.randomUUID();
             ManaPaymentReceipt parentReceipt = group.budget == null ? null : group.budget.receipt;
-            ReleaseOutcome outcome = SkillSegmentRunner.commitConditional(owner, definition, operationId, snapshot, chainInput, parentReceipt);
+            Vec3 frozenLanding = group.landingAt(memberIndex);
+            if (memberLock) {
+                SkillSegmentRunner.bindEntityLock(true);
+            }
+            com.bslx.XueXiMod.status.wood.peach.PeachCastContext.freezeLanding(frozenLanding);
+            ReleaseOutcome outcome;
+            try {
+                try (TrainingDamage.Scope trainingCast = TrainingDamage.cast(this.trainingCastId)) {
+                    outcome = SkillSegmentRunner.commitConditional(owner, definition, operationId, snapshot, chainInput, parentReceipt);
+                }
+            } finally {
+                com.bslx.XueXiMod.status.wood.peach.PeachCastContext.thawLanding();
+            }
             if (outcome.committed()) {
                 recordConditionalUse(technique);
                 retainPreparedMember(group, memberIndex);
@@ -453,6 +655,7 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         }
         ReleaseBatch previous = ReleaseBatch.current();
         ReleaseBatch.bind(group.batch);
+        TrainingDamage.Scope trainingCast = TrainingDamage.cast(this.trainingCastId);
         try {
             if (definition != null && definition.submitsHostGroup()) {
                 return publishHostMember(group, memberIndex, nowTick, member, technique, definition, copies,
@@ -464,7 +667,8 @@ public final class CastExecutionSession implements ActionWindow.Sink {
                     owner, technique, skill, member.enchantIndexes(),
                     EnchantBonus.resolve(skill, member.enchantIndexes(), technique.getBaseDamage(), 1));
             float damage = SkillSegmentMath.configuredSegmentDamage(technique, member, weaponBonus,
-                    SkillSegmentMath.segmentMagicDamage(skill, member), null, bonus);
+                    SkillSegmentMath.segmentMagicDamage(skill, member), null, bonus,
+                    sequentialContribution(member, technique));
             boolean fieldHost = definition != null && definition.fieldRadius() > 0f;
             boolean carries = !fieldHost && technique.getBaseDamage() > 0f
                     && (!member.enchantIndexes().isEmpty() || (bonus.resourceLoad != null && !bonus.resourceLoad.empty()));
@@ -488,6 +692,7 @@ public final class CastExecutionSession implements ActionWindow.Sink {
                         if (attempt.accepted()) {
                             anyCommitted = true;
                             commitTick = outcome.tick();
+                noteSequentialPublication(memberIndex);
                         }
                     } catch (Throwable thrown) {
                         DebugLog.log("多重复制执行异常：" + thrown);
@@ -510,6 +715,7 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             }
             return ReleaseOutcome.committed(commitTick);
         } finally {
+            trainingCast.close();
             ReleaseBatch.bind(previous);
         }
         } finally {
@@ -555,7 +761,8 @@ public final class CastExecutionSession implements ActionWindow.Sink {
                 owner, technique, skill, member.enchantIndexes(),
                 EnchantBonus.resolve(skill, member.enchantIndexes(), technique.getBaseDamage(), 1));
         float damage = SkillSegmentMath.configuredSegmentDamage(technique, member, weaponBonus,
-                SkillSegmentMath.segmentMagicDamage(skill, member), null, bonus);
+                SkillSegmentMath.segmentMagicDamage(skill, member), null, bonus,
+                sequentialContribution(member, technique));
         boolean fieldHost = definition.fieldRadius() > 0f;
         boolean carries = !fieldHost && technique.getBaseDamage() > 0f
                 && (!member.enchantIndexes().isEmpty() || (bonus.resourceLoad != null && !bonus.resourceLoad.empty()));
@@ -578,6 +785,7 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             if (attempt != null) {
                 if (outcome != null && outcome.committed()) {
                     attempt.noteHostCommitted(true);
+                    noteSequentialPublication(memberIndex);
                 }
                 attempt.close();
             }
@@ -607,6 +815,13 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             return;
         }
         group.closed = true;
+        if (guidedPlan != null) {
+            guidedPlan.close();
+            if (guidedCommitted == 0 && group.budget != null) {
+                group.budget.settle(owner);
+                group.budget = null;
+            }
+        }
         if (group.budget != null) {
             group.budget.settle(owner);
         }
@@ -620,12 +835,22 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         }
         terminalAlready = true;
         closed = true;
+        releaseGuidedCloser();
         int nowTick = owner.getServer().getTickCount();
+        if (guidedPlan != null) {
+            guidedPlan.close();
+        }
+        if (sequentialLedger != null) {
+            sequentialLedger.close();
+        }
         int cooldown = legalCollision ? plan.fullCooldown : plan.actionCooldown;
         int readyTick = nowTick + Math.max(cooldown, 1);
         CastCooldown.mark(owner, carrier, slot, readyTick);
         if (stepCount > 0) {
             ChainProgress.advance(owner, carrier, slot, signature, stepCount);
+        }
+        for (Technique technique : proficiencyTechniques(techniques)) {
+            SkillUsePacket.recordTechniqueUse(owner, technique, conditionalUsage);
         }
         CastCooldown.release(carrierKey);
         OPEN.remove(carrierKey);
@@ -639,6 +864,7 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         }
         terminalAlready = true;
         closed = true;
+        releaseGuidedCloser();
         for (Group group : groups) {
             if (!group.closed && group.budget != null) {
                 group.budget.settle(owner);
@@ -665,10 +891,161 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         if (current != null) {
             current.close();
         }
+        if (sequentialLedger != null) {
+            sequentialLedger.close();
+        }
+        if (guidedPlan != null) {
+            guidedPlan.close();
+        }
+    }
+
+    /**
+     * 首份实际发布时占用递势序号，并冻结加到宿主原始基础伤害上的贡献。
+     * 同发复制、贯穿目标和后发份读取同一份，宿主原有缩放仍只走一次。
+     */
+    private float sequentialContribution(ChainSegment member, Technique technique) {
+        if (sequentialLedger == null || member == null || technique == null || technique.getBaseDamage() <= 0f) {
+            return 0f;
+        }
+        ChainModifierPlan.GroupBinding binding = sequentialBinding(plan);
+        if (binding == null || !binding.containsMember(member.actionIndex())) {
+            return 0f;
+        }
+        float frozenBase = sequentialLedger.freezeContribution(member.actionIndex(), technique.getBaseDamage(),
+                sequentialAttack(memberIndexOf(member), member.actionIndex()));
+        return Math.max(0f, frozenBase);
+    }
+
+    private int memberIndexOf(ChainSegment member) {
+        if (member == null || plan == null) {
+            return -1;
+        }
+        for (int memberIndex = 0; memberIndex < plan.members.size(); memberIndex++) {
+            if (plan.members.get(memberIndex) == member) {
+                return memberIndex;
+            }
+        }
+        return -1;
+    }
+
+    /** 这一段的首份实际发布后才推进。同段复制和错时后发份复用同一个攻击对象。 */
+    private Object sequentialAttack(int memberIndex, int hostSlot) {
+        String attackKey = memberIndex + ":" + hostSlot;
+        return sequentialAttacks.computeIfAbsent(attackKey, ignored -> new Object());
+    }
+
+    private void finishSequential(int memberIndex) {
+        if (sequentialLedger == null || memberIndex < 0 || memberIndex >= plan.members.size()) {
+            return;
+        }
+        ChainSegment member = plan.members.get(memberIndex);
+        ChainModifierPlan.GroupBinding binding = sequentialBinding(plan);
+        if (binding == null || member == null || !binding.containsMember(member.actionIndex())) {
+            return;
+        }
+        sequentialLedger.finishPublication(member.actionIndex(), sequentialAttack(memberIndex, member.actionIndex()));
+    }
+
+    /** 顺序成员被拒绝后，取消同一序列里尚未提交的后续成员。 */
+    private void stopSequentialAfter(Group group, int memberIndex) {
+        if (group == null) {
+            return;
+        }
+        for (int later = memberIndex + 1; later < plan.members.size(); later++) {
+            if (group.tracksMember(later) && !group.memberWasRetained(later)) {
+                group.settleMember(later);
+            }
+        }
+    }
+
+    /** 这一逻辑攻击的首份已经进入世界。复制份复用，不再删除身份。 */
+    private void noteSequentialPublication(int memberIndex) {
+        if (sequentialLedger == null || memberIndex < 0 || memberIndex >= plan.members.size()) {
+            return;
+        }
+        ChainSegment member = plan.members.get(memberIndex);
+        ChainModifierPlan.GroupBinding binding = sequentialBinding(plan);
+        if (binding == null || member == null || !binding.containsMember(member.actionIndex())) {
+            return;
+        }
+        String attackKey = memberIndex + ":" + member.actionIndex();
+        if (!sequentialAdvanced.add(attackKey)) {
+            return;
+        }
+        if (memberIndex > 0 && binding.containsMember(plan.members.get(memberIndex - 1).actionIndex())) {
+            sequentialLedger.armContinuation();
+        }
+        sequentialLedger.notePublication(member.actionIndex(), sequentialAttack(memberIndex, member.actionIndex()));
+        SequentialAmplifyVisuals.publish(owner, sequentialLedger.publishedSequence());
+    }
+
+    private boolean stopsSequence(int memberIndex) {
+        if (memberIndex < 0 || memberIndex >= plan.members.size()) {
+            return false;
+        }
+        Technique technique = techniques.get(plan.members.get(memberIndex).actionIndex());
+        ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
+        return technique.getBaseDamage() <= 0f && ConditionalEffects.stopsSequence(definition);
     }
 
     private boolean continues() {
-        return owner.isAlive() && owner.level() == castLevel && ChargeGate.same(owner.getUUID(), castEpoch);
+        boolean eligible = owner.isAlive() && owner.level() == castLevel && ChargeGate.same(owner.getUUID(), castEpoch);
+        if (guidedPlan == null) {
+            return eligible;
+        }
+        boolean samePress = guidedPressToken != 0L && HoldRepeat.pressToken(owner.getUUID(), slot) == guidedPressToken;
+        boolean physicallyHeld = samePress && HoldRepeat.physicallyHeld(owner.getUUID(), slot);
+        boolean pressCancelled = HoldRepeat.pressCancelled(owner.getUUID(), slot, guidedPressToken);
+        if (!eligible || !physicallyHeld || pressCancelled) {
+            guidedPlan.close();
+            return false;
+        }
+        return true;
+    }
+
+    /** 提交失败或资格取消时立即停掉未提交份额，已出手的份额保留。 */
+    private void closeGuidedNow() {
+        boolean wasOpen = guidedPlan != null && !guidedPlan.closed();
+        if (guidedPlan != null) {
+            guidedPlan.close();
+        }
+        if (wasOpen) {
+            int shownCount = guidedPlan == null ? 0 : guidedPlan.memberSlots().size();
+            int shownStyle = guidedPlan == null ? 0 : guidedPlan.style();
+            GuidedReleaseVisuals.cancel(owner, guidedPressToken, guidedCommitted, shownCount, shownStyle);
+        }
+        releaseGuidedCloser();
+        for (Group group : groups) {
+            if (group != null && !group.closed) {
+                finishGroup(group);
+            }
+        }
+        if (!terminalAlready) {
+            dropUnaccepted();
+        }
+    }
+
+    /** 输入关闭回调已经把登记摘掉，这里不能再按同一令牌递归关闭。 */
+    private void releaseGuidedCloser() {
+        if (!guidedCloserBound) {
+            return;
+        }
+        guidedCloserBound = false;
+        HoldRepeat.closeGuided(owner.getUUID(), slot, guidedPressToken);
+    }
+
+    /** 输入包已经到达。状态由调用方更新，这里只关闭匹配引导组。 */
+    private void closeFromInput() {
+        guidedCloserBound = false;
+        closeGuidedNow();
+    }
+
+    private static int fistHeartStyle(List<Technique> techniques, CompiledReleaseStep plan) {
+        if (plan == null || plan.modifierPlan() == null) {
+            return 0;
+        }
+        FiveFingerHeartRecognition.Match match = FiveFingerHeartRecognition.match(techniques, plan.modifierPlan());
+        return match == null ? 0 : GuidedReleasePlan.FIST_HEART_STYLE;
     }
 
     private void recordConditionalUse(Technique technique) {
@@ -717,6 +1094,7 @@ public final class CastExecutionSession implements ActionWindow.Sink {
         GroupBudget budget;
         ReleaseBatch batch;
         boolean closed;
+        Vec3[] landings = new Vec3[0];
         private UUID publicationRound;
         private int publicationMember = -1;
         private int[] copyPrices = new int[0];
@@ -730,6 +1108,15 @@ public final class CastExecutionSession implements ActionWindow.Sink {
             this.memberSettled = new boolean[safeCount];
             this.memberRetained = new boolean[safeCount];
             this.openMembers = safeCount;
+        }
+
+        Vec3 guidedAim;
+
+        Vec3 landingAt(int memberIndex) {
+            if (memberIndex < 0 || memberIndex >= landings.length) {
+                return null;
+            }
+            return landings[memberIndex];
         }
 
         boolean tracksMember(int memberIndex) {

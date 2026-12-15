@@ -8,7 +8,9 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
 import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
+import com.bslx.XueXiMod.shu.technique.release.fire.ElementDamageScope;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
+import com.bslx.XueXiMod.network.WaterDisperseVisualPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -41,8 +43,10 @@ public final class WaterDisperseEffect implements TechniqueEffect {
         if (!momentumPaid(player)) {
             return;
         }
-        ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
+        Vec3 feet = player.position();
         Vec3 forward = flatLook(cast.getLook());
+        WaterDisperseVisualPacket.send(player, feet.x, feet.y, feet.z, (float) forward.x, (float) forward.z);
+        ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
         Consumer<Vec3> trigger = cast.onFirstTrigger();
         AtomicBoolean triggered = new AtomicBoolean(false);
         TechniqueHitSpec spec = new TechniqueHitSpec();
@@ -91,7 +95,16 @@ public final class WaterDisperseEffect implements TechniqueEffect {
         if (!DamagePermission.allows(player, target)) {
             return;
         }
-        if (!TechniqueHits.hurtRoot(target, player, BASE_DAMAGE)) {
+        ElementDamageScope.ElementArm water = ElementDamageScope.armWater();
+        ElementDamageScope.Boundary boundary = ElementDamageScope.mark();
+        boolean accepted;
+        try {
+            accepted = TechniqueHits.hurtRoot(target, player, BASE_DAMAGE);
+        } finally {
+            ElementDamageScope.restore(boundary);
+            ElementDamageScope.disarm(water);
+        }
+        if (!accepted) {
             return;
         }
         Vec3 sideways = sideOf(forward, target.position().subtract(player.position()));

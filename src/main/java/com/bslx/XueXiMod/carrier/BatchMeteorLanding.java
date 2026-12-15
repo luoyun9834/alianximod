@@ -44,7 +44,7 @@ public final class BatchMeteorLanding {
         }
         if (!terrainImpact) {
             MeteoriteWreckageEntity.spawnAfterSettlement(level, record.ownerIdentifier, point, Vec3.ZERO,
-                    record.breakGround);
+                    record.breakGround, record.breakVolumeScale);
             return;
         }
         BlockPos impactCell = BlockPos.containing(point);
@@ -52,7 +52,8 @@ public final class BatchMeteorLanding {
         if (record.breakGround) {
             boolean[] markHolder = new boolean[1];
             TerrainMutationService.BreakGroundResult breakResult = TerrainMutationService.breakExistingOnce(
-                    level, record.ownerIdentifier, impactCell, true, false, () -> markHolder[0] = true);
+                    level, record.ownerIdentifier, impactCell, true, false, record.breakVolumeScale,
+                    () -> markHolder[0] = true);
             marked = markHolder[0];
             if (breakResult == TerrainMutationService.BreakGroundResult.EXECUTED) {
                 BatchTriggerVisuals.dust(level, Vec3.atCenterOf(impactCell));
@@ -64,6 +65,7 @@ public final class BatchMeteorLanding {
             return;
         }
         boolean allowLaterBreak = record.breakGround && !marked;
-        MeteoriteWreckageEntity.spawnAfterSettlement(level, record.ownerIdentifier, point, Vec3.ZERO, allowLaterBreak);
+        MeteoriteWreckageEntity.spawnAfterSettlement(level, record.ownerIdentifier, point, Vec3.ZERO,
+                allowLaterBreak, record.breakVolumeScale);
     }
 }

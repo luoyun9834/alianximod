@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.shu.technique.release.momentum;
 
 import com.bslx.XueXiMod.XueXiMod;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangWaterHooks;
 import com.bslx.XueXiMod.network.GuardSyncPacket;
 import com.bslx.XueXiMod.network.DomainSyncPacket;
 import com.bslx.XueXiMod.shu.technique.release.barrier.BarrierService;
@@ -10,12 +11,16 @@ import com.bslx.XueXiMod.shu.technique.release.barrier.ProjectileBarrierTracker;
 import com.bslx.XueXiMod.shu.technique.release.contact.ContactEnchantState;
 import com.bslx.XueXiMod.shu.technique.release.field.FieldZones;
 import com.bslx.XueXiMod.shu.technique.release.deflection.MitigationCreditScope;
+import com.bslx.XueXiMod.shu.technique.release.deflection.RingAoeBypass;
+import com.bslx.XueXiMod.shu.technique.release.deflection.RingTurbulence;
+import com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark;
 import com.bslx.XueXiMod.shu.technique.release.guard.GuardMitigation;
 import com.bslx.XueXiMod.shu.technique.release.guard.GuardPose;
 import com.bslx.XueXiMod.shu.technique.release.guard.GuardStates;
 import com.bslx.XueXiMod.shu.technique.release.parting.WaterPartingService;
 import com.bslx.XueXiMod.shu.technique.release.prison.PrisonPressure;
 import com.bslx.XueXiMod.shu.technique.release.payload.ObstacleBodies;
+import com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableMomentum;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -56,6 +61,10 @@ public final class ReleaseBaseEvents {
         }
         Entity directEntity = event.getSource().getDirectEntity();
         if (directEntity instanceof AbstractArrow arrow) {
+            if (!DaozhangWaterHooks.allowsArrowDamage(arrow, victim)) {
+                event.setCanceled(true);
+                return;
+            }
             float kept = ProjectileBarrierTracker.keptFraction(arrow);
             if (kept < 1f) {
                 event.setAmount(event.getAmount() * kept);
@@ -66,7 +75,10 @@ public final class ReleaseBaseEvents {
         }
         float fieldRatio = FieldZones.unloadRatio(player);
         boolean bypassGuard = event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY);
-        float guardRatio = bypassGuard ? 0f : GuardStates.unloadRatio(player);
+        boolean prioritySkipped = GuardSkipMark.skips(player, event.getSource());
+        boolean ringAoe = RingAoeBypass.matches(event.getSource())
+                && RingAoeBypass.bypassesGuard(GuardStates.typeKey(player));
+        float guardRatio = bypassGuard || ringAoe || prioritySkipped ? 0f : GuardStates.unloadRatio(player);
         float ratio = fieldRatio > guardRatio ? fieldRatio : guardRatio;
         if (ratio <= 0f) {
             return;
@@ -85,10 +97,11 @@ public final class ReleaseBaseEvents {
         }
         if (MitigationCreditScope.allowsMitigatedCredit(reduced,
                 MomentumCreditPolicy.suppresses(player, event.getSource()),
-                MitigationCreditScope.suppressesMitigated(player, event.getSource()))) {
+                MitigationCreditScope.suppressesMitigated(player, event.getSource()),
+                event.getSource())) {
             WaterMomentum.creditMitigated(player, reduced);
         }
-        if (guardRatio > 0f && poseKind != GuardPose.NONE) {
+        if (!ringAoe && guardRatio > 0f && poseKind != GuardPose.NONE) {
             GuardMitigation.offer(event, player, 0f, poseKind, incoming);
         }
     }
@@ -123,6 +136,10 @@ public final class ReleaseBaseEvents {
         if (!prisonPressure) {
             com.bslx.XueXiMod.shu.technique.enchant.TideMarkDamageScope.observe(event);
         }
+        if (com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark.skips(
+                event.getEntity(), event.getSource())) {
+            com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark.clear();
+        }
         if (event.isCanceled() || event.getAmount() <= 0f) {
             return;
         }
@@ -136,7 +153,9 @@ public final class ReleaseBaseEvents {
             dealt = pool;
         }
         // 实际掉血和反击。偏转的 partial 不进这里，溺水策略仍只拦溺水本身。
-        if (dealt <= 0f || MomentumCreditPolicy.suppresses(victim, event.getSource())) {
+        if (dealt <= 0f || MomentumCreditPolicy.suppresses(victim, event.getSource())
+                || MomentumCreditGate.suppresses(victim)
+                || com.bslx.XueXiMod.status.wood.vine.VineMarkDamage.matches(event.getSource())) {
             return;
         }
         if (victim instanceof ServerPlayer player) {
@@ -147,7 +166,7 @@ public final class ReleaseBaseEvents {
         }
         Entity source = event.getSource().getEntity();
         if (source instanceof ServerPlayer attacker && source != victim) {
-            WaterMomentum.credit(attacker, dealt);
+            WaterMomentum.credit(attacker, ConsumableMomentum.hostShare(victim, dealt));
         }
         WetAttackReward.grant(victim, event.getSource());
     }
@@ -156,6 +175,7 @@ public final class ReleaseBaseEvents {
     @SubscribeEvent
     public static void onDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RingTurbulence.forget(player.getUUID());
             endCast(player);
         }
     }
@@ -164,6 +184,7 @@ public final class ReleaseBaseEvents {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RingTurbulence.forget(player.getUUID());
             endCast(player);
         }
     }
@@ -203,6 +224,7 @@ public final class ReleaseBaseEvents {
 
     /** 打断蓄力并关掉这位玩家持有的释放、场地、格挡、屏障和领域。 */
     private static void endCast(ServerPlayer player) {
+        com.bslx.XueXiMod.network.DaojueChargeSession.end(player, true);
         com.bslx.XueXiMod.network.HoldRepeat.dropAll(player.getUUID());
         ChargeGate.interrupt(player.getUUID());
         WaterPartingService.cancelUncommitted(player.getUUID());

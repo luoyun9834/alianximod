@@ -315,7 +315,7 @@ public final class FireSeedCheck {
             check(state.contains("target.isAlive()"), "预览扣点和生产要求目标存活");
             check(!state.contains("new FireCastContext"), "状态入口不另造施法账本");
             check(!account.contains("new FireCastContext"), "纯账户不另造施法账本");
-            check(countOf(state, "persist(") == 4, "扣点、按段抽取和生产会回写");
+            check(countOf(state, "persist(target") == 5, "扣点、按段抽取、产种和无施法入账会回写");
             check(snapshot.contains("public record FireSeedSnapshot"), "快照是不可变记录");
             check(lifecycle.contains("LivingDeathEvent") && lifecycle.contains("isCanceled"), "未取消的死亡才清理");
             check(lifecycle.contains("isWasDeath") && lifecycle.contains("retainLivingClone"), "死亡克隆与存活克隆分开");

@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.shu.technique.release.cooperative;
 
 import com.bslx.XueXiMod.shu.Technique;
+import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CancelReason;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -14,10 +15,11 @@ public final class CooperativeCastBuild {
     private final boolean deferredCooldown;
     private final int quotedCooldownTicks;
     private final List<Technique> fired;
+    private final @Nullable CancelReason soloReason;
 
     private CooperativeCastBuild(@Nullable ExecutionFamilyPlan plan, @Nullable CooperativeCastRecipe recipe,
                                  @Nullable String refusalKey, boolean insufficientMana, boolean deferredCooldown,
-                                 int quotedCooldownTicks, List<Technique> fired) {
+                                 int quotedCooldownTicks, List<Technique> fired, @Nullable CancelReason soloReason) {
         this.plan = plan;
         this.recipe = recipe;
         this.refusalKey = refusalKey;
@@ -25,23 +27,30 @@ public final class CooperativeCastBuild {
         this.deferredCooldown = deferredCooldown;
         this.quotedCooldownTicks = quotedCooldownTicks;
         this.fired = fired;
+        this.soloReason = soloReason;
     }
 
     public static CooperativeCastBuild ready(ExecutionFamilyPlan plan, CooperativeCastRecipe recipe,
-                                             boolean deferredCooldown, int quotedCooldownTicks, List<Technique> fired) {
-        return new CooperativeCastBuild(plan, recipe, null, false, deferredCooldown, quotedCooldownTicks, List.copyOf(fired));
+                                             boolean deferredCooldown, int quotedCooldownTicks, List<Technique> fired,
+                                             @Nullable CancelReason soloReason) {
+        return new CooperativeCastBuild(plan, recipe, null, false, deferredCooldown, quotedCooldownTicks,
+                List.copyOf(fired), soloReason);
     }
 
     public static CooperativeCastBuild refused(String refusalKey) {
-        return new CooperativeCastBuild(null, null, refusalKey, false, false, 0, List.of());
+        return new CooperativeCastBuild(null, null, refusalKey, false, false, 0, List.of(), null);
     }
 
     public static CooperativeCastBuild unaffordable() {
-        return new CooperativeCastBuild(null, null, null, true, false, 0, List.of());
+        return new CooperativeCastBuild(null, null, null, true, false, 0, List.of(), null);
     }
 
     public boolean accepted() {
         return plan != null && recipe != null;
+    }
+
+    public @Nullable CancelReason soloReason() {
+        return soloReason;
     }
 
     public @Nullable ExecutionFamilyPlan plan() {

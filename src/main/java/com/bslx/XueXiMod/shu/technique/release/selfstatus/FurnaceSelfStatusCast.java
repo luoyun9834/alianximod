@@ -1,6 +1,8 @@
 package com.bslx.XueXiMod.shu.technique.release.selfstatus;
 
 import com.bslx.XueXiMod.shu.technique.release.fire.FireVisualRelay;
+import com.bslx.XueXiMod.shu.technique.release.fire.SteamCast;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.status.fire.furnace.FurnaceChange;
 import com.bslx.XueXiMod.status.fire.furnace.FurnaceMath;
 import com.bslx.XueXiMod.status.fire.furnace.FurnaceService;
@@ -100,6 +102,9 @@ public final class FurnaceSelfStatusCast implements SelfStatusCast {
 
         @Override
         public boolean commit(ServerPlayer player) {
+            if (this.furnaceAction == FurnaceMath.Action.COOL) {
+                SteamCast.remember(player, TrainingDamage.castId());
+            }
             FurnaceChange committed = install(player, this.furnaceAction);
             if (committed == null || !committed.succeeded()) {
                 return false;

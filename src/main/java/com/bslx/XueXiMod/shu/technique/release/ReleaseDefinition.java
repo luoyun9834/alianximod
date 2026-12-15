@@ -419,6 +419,14 @@ public interface ReleaseDefinition {
     }
 
     /**
+     * 本次释放第一次正伤只回一次的水势。
+     * 0 表示不回。结算只看这个数是否大于 0，不按术式编号分叉。
+     */
+    default float releaseMomentumRefund() {
+        return 0f;
+    }
+
+    /**
      * 多重读取声明。没有声明时保持原来的单段路径。
      * 固定正整数用 {@link MulticastSpec#fixed(int)}，从当前游标读到链尾用 {@link MulticastSpec#remaining()}。
      * 只描述本层直接读取的格数，不含玩家、报价、目标或随机结果。
@@ -495,6 +503,24 @@ public interface ReleaseDefinition {
         return false;
     }
 
+    /**
+     * 飞锋、凝锋等直线宿主显式声明后，相邻贯穿才绑定。
+     * 默认关闭。固定直线、落点和平行仍可共存，追踪、垂落、弧带和持续体不因此打开。
+     */
+    default boolean acceptsPiercing() {
+        return false;
+    }
+
+    /** 为真时，命中体按自己的长宽高做直线扫掠。默认关闭，不从术式编号推断。 */
+    default boolean acceptsSizedSweep() {
+        return false;
+    }
+
+    /** 为真时，碰到实体就爆散并结束。贯穿宿主必须保持关闭。 */
+    default boolean burstOnImpact() {
+        return false;
+    }
+
     /** 宿主自己的新产种基数。火苗是 2。旧点火、光束和火球不写在这里。 */
     default int bodyScaledSeedBase() {
         return 0;
@@ -505,5 +531,13 @@ public interface ReleaseDefinition {
      */
     default com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureContract actorCapture() {
         return com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureContract.NONE;
+    }
+
+    /**
+     * 基础伤害登记为 0 时，仍能按自己的条件造成伤害。
+     * 水幻形只把这个声明当作载荷能力，不因此放行没有声明的零伤辅助。
+     */
+    default boolean declaresCapturedHarm() {
+        return false;
     }
 }

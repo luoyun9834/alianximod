@@ -32,6 +32,7 @@ import com.bslx.XueXiMod.shu.technique.release.cooperative.api.ContactFamilySour
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CooperationReservation;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CooperativeActionIds;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CooperativeStructureLimits;
+import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CooperativeTexts;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.FamilyExecutionRuntime;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.FamilyKey;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.FamilyRuntimeHandle;
@@ -48,6 +49,7 @@ import com.bslx.XueXiMod.shu.technique.release.cooperative.api.ShareSlot;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.TriggerGeometry;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.WeaponDisplaySnapshot;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -73,6 +75,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 
 /**
  * 每个服务器一份执行表。计划本身不持有技能或主手，运行态只在这一层。
@@ -126,7 +129,8 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
             return CooperativeRuntime.Room.REFUSE;
         }
         long dualEmits = cooperation ? Math.multiplyExact(soloEmits, 2L) : soloEmits;
-        if (liveEmits + dualEmits > CooperativeStructureLimits.LIVE_PLANNED_EMIT_CAP) {
+        if (dualEmits > CooperativeStructureLimits.FAMILY_PLANNED_EMIT_CAP
+                || liveEmits + dualEmits > CooperativeStructureLimits.LIVE_PLANNED_EMIT_CAP) {
             if (cooperation && liveEmits + soloEmits <= CooperativeStructureLimits.LIVE_PLANNED_EMIT_CAP) {
                 return CooperativeRuntime.Room.SOLO;
             }
@@ -141,6 +145,11 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
 
     public Opened open(ServerPlayer player, ItemStack weapon, int skillSlot, CooperativeCastBuild build,
                        @Nullable ManaPaymentReceipt fundedReceipt) {
+        return open(player, weapon, skillSlot, build, fundedReceipt, false);
+    }
+
+    public Opened open(ServerPlayer player, ItemStack weapon, int skillSlot, CooperativeCastBuild build,
+                       @Nullable ManaPaymentReceipt fundedReceipt, boolean manualPlayerRelease) {
         if (player == null || player.getServer() == null || build == null || !build.accepted()) {
             return Opened.rejected(null);
         }
@@ -170,16 +179,15 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                 }
             }
             RunningFamily running = new RunningFamily(
-                    build, receipt, weapon, skillSlot, player.getServer().getTickCount(), executionKey);
+                    build, receipt, weapon, skillSlot, player.getServer().getTickCount(), executionKey,
+                    manualPlayerRelease);
             book(player.getServer()).families.put(build.plan().family(), running);
             familyHeld = true;
             book(player.getServer()).openedThisTick += 1;
             note(PerfCounter.COOPERATIVE_PREPARES);
             running.playLeaps(player);
             running.beginGate(player);
-            boolean actorReady = running.reservation == null || running.soloFallback
-                    || ports.readyFrame(running.reservation).isPresent();
-            if (running.plan.gate().kind() == ReleaseGateKind.IMMEDIATE && actorReady) {
+            if (running.plan.gate().kind() == ReleaseGateKind.IMMEDIATE && !running.actorPreparing) {
                 running.tryRelease(player, player.serverLevel(), running.startTick, null);
             }
             return Opened.started(running);
@@ -374,6 +382,7 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
         private int publishedThisTick;
         private long nextSequence = 1L;
         private final Map<FamilyKey, RunningFamily> families = new HashMap<>();
+        private final Map<ServerPlayer, Integer> lastSoloNotice = new WeakHashMap<>();
     }
 
     private final class RunningFamily implements FamilyRuntimeHandle {
@@ -392,7 +401,9 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
         private final Set<String> publishedSlots = new HashSet<>();
         private final Set<Integer> continueReady = new HashSet<>();
         private final Set<String> slashPlayed = new HashSet<>();
+        private final Set<String> firstPersonStarted = new HashSet<>();
         private final List<PlaybackMark> playbacks = new ArrayList<>();
+        private final boolean manualPlayerRelease;
         private UncommittedShare actionShare = UncommittedShare.none();
         private UncommittedShare cooperationShare = UncommittedShare.none();
         private ActionLifecycle lifecycle = ActionLifecycle.PREPARED;
@@ -408,12 +419,14 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
         private long runningTick;
         private int committedCooldown;
         private @Nullable CooperationReservation reservation;
-        private int waitedTicks;
+        private boolean actorPreparing;
+        private long spinStartGameTime;
+        private @Nullable CancelReason soloReason;
         private final String executionKey;
         private boolean executionClosed;
 
         private RunningFamily(CooperativeCastBuild build, @Nullable ManaPaymentReceipt receipt, ItemStack weapon,
-                              int skillSlot, long startTick, String executionKey) {
+                              int skillSlot, long startTick, String executionKey, boolean manualPlayerRelease) {
             this.plan = build.plan();
             this.recipe = build.recipe();
             this.receipt = receipt;
@@ -422,6 +435,8 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
             this.fired = build.fired();
             this.startTick = startTick;
             this.executionKey = executionKey;
+            this.manualPlayerRelease = manualPlayerRelease;
+            this.soloReason = build.soloReason();
             for (ShareSlot slot : plan.shares().slots()) {
                 UncommittedShare share = receipt == null ? UncommittedShare.none() : UncommittedShare.open(receipt, slot.amount());
                 if (slot.role() == ShareRole.ACTION) {
@@ -465,29 +480,47 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
         private void beginGate(ServerPlayer player) {
             openTallies(player);
             if (plan.cooperation() != null) {
-                ActorFrame ownerFrame = ownerFrame(player);
-                // 归位只发生在分身端口内。这里不按距离再调用短距或远距搬移。
-                reservation = ports.tryReserve(player, plan.family(), ownerFrame, plan.cooperation().settings(),
-                        plan.cooperation().expiryTick());
-                if (reservation == null || !reservation.actorPresent()) {
-                    fallbackSolo(CancelReason.NO_ACTOR);
-                } else if (ports.readyFrame(reservation).isEmpty()) {
-                    ports.advance(player.serverLevel(), reservation, ownerFrame, startTick);
+                // 原地响应只接玩家主动、从身体起手的攻击，不跟随冲刺接触点或指定落点。
+                boolean allowStationary = manualPlayerRelease && plan.gate().kind() != ReleaseGateKind.CONTACT
+                        && !recipe.spaceLock() && !recipe.dropPath();
+                reservation = ports.tryReserve(player, plan.family(), ownerFrame(player), plan.cooperation().settings(),
+                        plan.cooperation().expiryTick(), allowStationary);
+                if (reservation.rejection() != null) {
+                    fallbackSolo(reservation.rejection());
+                } else {
+                    actorPreparing = true;
+                    advanceActor(player, player.serverLevel(), startTick);
                 }
             }
-            if (!spinWaiting() && (plan.gate().kind() == ReleaseGateKind.TIMED
-                    || plan.gate().kind() == ReleaseGateKind.CONTACT)) {
+            // 玩家前摇与分身归位共用起始刻。即使没有分身，玩家也按原定时刻出手。
+            if (plan.gate().kind() == ReleaseGateKind.TIMED || plan.gate().kind() == ReleaseGateKind.CONTACT) {
                 beginRunning(player);
             }
         }
 
-        private boolean spinWaiting() {
-            return plan.gate().kind() == ReleaseGateKind.TIMED && actorStillPreparing();
-        }
-
-        private boolean actorStillPreparing() {
-            return plan.cooperation() != null && !soloFallback && reservation != null
-                    && reservation.actorPresent() && ports.readyFrame(reservation).isEmpty();
+        private void advanceActor(ServerPlayer player, ServerLevel level, long tick) {
+            if (!actorPreparing || reservation == null) {
+                return;
+            }
+            long deadline = startTick + CooperativeStructureLimits.PREPARE_TICK_CAP;
+            if (plan.gate().timeline() != null) {
+                deadline = Math.min(deadline, startTick + plan.gate().timeline().releaseTick());
+            }
+            if (tick > deadline) {
+                fallbackSolo(CancelReason.PREPARE_TIMEOUT);
+                return;
+            }
+            PreparationState state = ports.advance(level, reservation, ownerFrame(player), tick);
+            if (state.failure() != null) {
+                fallbackSolo(state.failure());
+            } else if (state.ready()) {
+                actorPreparing = false;
+                if (runningStarted && plan.gate().kind() == ReleaseGateKind.TIMED) {
+                    playCloneSpin(player);
+                }
+            } else if (tick >= deadline) {
+                fallbackSolo(CancelReason.PREPARE_TIMEOUT);
+            }
         }
 
         private void beginRunning(ServerPlayer player) {
@@ -552,29 +585,18 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                 cancel(CancelReason.CARRIER_INVALID);
                 return;
             }
-            if (reservation != null && reservation.actorPresent() && !soloFallback) {
-                PreparationState state = ports.advance(level, reservation, ownerFrame(player), tick);
-                if (state == PreparationState.UNAVAILABLE) {
-                    fallbackSolo(CancelReason.NO_ACTOR);
-                }
-                waitedTicks += 1;
-                if (actorStillPreparing() && waitedTicks > CooperativeStructureLimits.PREPARE_TICK_CAP) {
-                    fallbackSolo(CancelReason.PREPARE_TIMEOUT);
-                }
-            }
-            if (plan.gate().kind() == ReleaseGateKind.TIMED && !runningStarted && !spinWaiting()) {
-                beginRunning(player);
+            if (actorPreparing && tick != startTick) {
+                advanceActor(player, level, tick);
             }
             long releaseTick = plan.gate().timeline() == null ? 0L : plan.gate().timeline().releaseTick();
             long gateOrigin = plan.gate().kind() == ReleaseGateKind.TIMED && runningStarted ? runningTick : startTick;
             boolean contactHold = plan.gate().kind() == ReleaseGateKind.CONTACT;
-            if (!contactHold && !actorStillPreparing() && tick >= gateOrigin + releaseTick) {
+            if (!contactHold && !actorPreparing && tick >= gateOrigin + releaseTick) {
                 tryRelease(player, level, tick, book);
             }
             long tail = plan.gate().timeline() == null ? 20L : plan.gate().timeline().endTickOffset() + 8L;
-            long tailOrigin = plan.gate().kind() == ReleaseGateKind.TIMED && runningStarted ? runningTick : startTick;
             boolean contactDone = plan.gate().kind() != ReleaseGateKind.CONTACT || windowFinished || tick > startTick + 80L;
-            if (contactDone && tick >= tailOrigin + tail) {
+            if (contactDone && tick >= gateOrigin + tail) {
                 finish(player);
             }
         }
@@ -619,40 +641,45 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                 restoreStrikeMember(player, member, strike);
                 return;
             }
-            if (!retryingSolo && reservation != null && reservation.actorPresent() && !soloFallback
-                    && !ports.validate(reservation, ownerFrame(player))) {
-                fallbackSolo(CancelReason.VALIDATION_FAILED);
-            }
+            Set<String> slotBook = strike == null ? publishedSlots : strike.publishedSlots;
+            String strokeId = strike == null ? "family" : strike.strikeId.toString();
+            String memberPrefix = strokeId + ":" + member.memberOrdinal() + ":";
             long gateOrigin = plan.gate().kind() == ReleaseGateKind.TIMED && runningStarted ? runningTick : startTick;
-            List<ActorFrame> actors = actorsFor(player);
-            int dueCopies = 0;
+            List<Integer> dueCopies = new ArrayList<>();
             for (int copyOrdinal = 0; copyOrdinal < member.copyCount(); copyOrdinal++) {
                 long copyDue = gateOrigin + member.delayTicks();
                 if (member.stagger()) {
                     copyDue += (long) BatchReleasePlan.STAGGER_GAP * copyOrdinal;
                 }
-                if (strike != null || tick >= copyDue) {
-                    dueCopies += 1;
+                // 发布和回滚以整份为单位。已发布的份数不再占用下一刻预算，也不再触发站位失败。
+                if ((strike != null || tick >= copyDue) && !slotBook.contains(memberPrefix + copyOrdinal + ":0:"
+                        + CooperativeStructureLimits.OWNER_ACTOR_ORDINAL)) {
+                    dueCopies.add(copyOrdinal);
                 }
             }
-            int upcoming = dueCopies * member.spawnCount() * actors.size();
-            if (upcoming > CooperativeStructureLimits.PUBLISH_PER_TICK_CAP && actors.size() > 1
-                    && dueCopies * member.spawnCount() <= CooperativeStructureLimits.PUBLISH_PER_TICK_CAP) {
-                fallbackSolo(CancelReason.BUDGET_EXHAUSTED);
-                actors = actorsFor(player);
-                upcoming = dueCopies * member.spawnCount();
+            if (dueCopies.isEmpty()) {
+                return;
             }
-            if (book != null && book.publishedThisTick + upcoming > CooperativeStructureLimits.PUBLISH_PER_TICK_CAP) {
+            int soloEmits = dueCopies.size() * member.spawnCount();
+            int remaining = CooperativeStructureLimits.PUBLISH_PER_TICK_CAP - (book == null ? 0 : book.publishedThisTick);
+            if (soloEmits > remaining) {
                 restoreStrikeMember(player, member, strike);
                 return;
             }
+            if (!retryingSolo && reservation != null && reservation.actorPresent() && !soloFallback) {
+                CancelReason problem = ports.validationProblem(reservation, ownerFrame(player));
+                if (problem != null) {
+                    fallbackSolo(problem);
+                } else if (soloEmits * CooperativeStructureLimits.ACTORS_PER_COOPERATION > remaining) {
+                    fallbackSolo(CancelReason.BUDGET_EXHAUSTED);
+                }
+            }
+            List<ActorFrame> actors = actorsFor(player);
             ActorAttackAdapter adapter = ActorAttackAdapterRegistry.find(member.techniqueId()).orElse(null);
             if (adapter == null) {
                 cancel(CancelReason.ADAPTER_MISSING);
                 return;
             }
-            Set<String> slotBook = strike == null ? publishedSlots : strike.publishedSlots;
-            String strokeId = strike == null ? "family" : strike.strikeId.toString();
             Vec3 strokeAim = strike == null ? aim : strike.direction;
             Vec3 strokePoint = strike == null ? contactPoint : strike.point;
             UUID strokeTarget = strike == null ? contactTarget : strike.targetId;
@@ -668,16 +695,9 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
             boolean failed = false;
             int emittedNow = 0;
             for (ActorFrame actor : actors) {
-                for (int copyOrdinal = 0; copyOrdinal < member.copyCount(); copyOrdinal++) {
-                    long copyDue = gateOrigin + member.delayTicks();
-                    if (member.stagger()) {
-                        copyDue += (long) BatchReleasePlan.STAGGER_GAP * copyOrdinal;
-                    }
-                    if (strike == null && tick < copyDue) {
-                        continue;
-                    }
+                for (int copyOrdinal : dueCopies) {
                     for (int spawnOrdinal = 0; spawnOrdinal < member.spawnCount(); spawnOrdinal++) {
-                        String slotKey = strokeId + ":" + member.memberOrdinal() + ":" + copyOrdinal + ":"
+                        String slotKey = memberPrefix + copyOrdinal + ":"
                                 + spawnOrdinal + ":" + actor.actorOrdinal();
                         if (!slotBook.add(slotKey)) {
                             continue;
@@ -706,7 +726,6 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                         if (book != null) {
                             book.publishedThisTick += 1;
                         }
-                        playSlash(player, actor, tick, member.techniqueId(), strokeId);
                     }
                     if (failed) {
                         break;
@@ -749,9 +768,29 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                         ports.markCommitted(reservation, new MemberKey(plan.family(), member.memberOrdinal()));
                     }
                 }
+                for (ActorFrame actor : actors) {
+                    playSlash(player, actor, tick, member.techniqueId(), strokeId);
+                }
+                if (manualPlayerRelease && actors.size() == 1 && soloReason != null && book != null) {
+                    Integer lastTick = book.lastSoloNotice.get(player);
+                    if (lastTick == null || player.tickCount - lastTick >= 60) {
+                        book.lastSoloNotice.put(player, player.tickCount);
+                        player.displayClientMessage(Component.translatable(CooperativeTexts.soloKey(soloReason)), true);
+                    }
+                    soloReason = null;
+                }
                 note(PerfCounter.COOPERATIVE_PUBLISHES);
             } else {
                 restoreStrikeMember(player, member, strike);
+            }
+            if (!failed && !spawned.isEmpty() && strike == null
+                    && manualPlayerRelease
+                    && ObliqueSlashFpCue.soloOblique(plan, recipe)
+                    && firstPersonStarted.add(String.valueOf(member.memberOrdinal()))) {
+                long firstPersonSequence = nextSequence(player.getServer());
+                ObliqueSlashFpCue.start(player, plan.family(), firstPersonSequence,
+                        member.prepared().preparation().volume().lifetimeTicks());
+                ObliqueSlashFpCue.watch(player, plan.family(), firstPersonSequence, strokeTally);
             }
         }
 
@@ -782,7 +821,7 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                 Optional<ActorFrame> ready = ports.readyFrame(reservation);
                 ready.ifPresent(actors::add);
                 if (ready.isEmpty()) {
-                    fallbackSolo(CancelReason.NO_ACTOR);
+                    fallbackSolo(CancelReason.ACTOR_UNAVAILABLE);
                 }
             }
             return actors;
@@ -790,7 +829,7 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
 
         private ActorFrame ownerFrame(ServerPlayer player) {
             return new ActorFrame(player.getUUID(), CooperativeStructureLimits.OWNER_ACTOR_ORDINAL,
-                    player.position(), player.getEyePosition(), plan.frozenAim(), player.getYRot(), false);
+                    player.position(), player.getEyePosition(), plan.frozenAim(), plan.frozenYaw(), false);
         }
 
         private ResolvedCopyGeometry solve(ServerPlayer player, ServerLevel level, Vec3 aim, int copyOrdinal, int copyCount,
@@ -832,14 +871,14 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
             if (plan.gate().timeline() == null || player.getServer() == null) {
                 return;
             }
-            int windupTicks = plan.gate().timeline().windupTicks();
-            int recoveryTicks = plan.gate().timeline().recoveryTicks();
-            WeaponDisplaySnapshot weaponSnapshot = plan.attacks().isEmpty()
-                    ? null : plan.attacks().get(0).prepared().preparation().weapon();
-            long worldAge = player.serverLevel().getGameTime();
+            spinStartGameTime = player.serverLevel().getGameTime();
             startSpin(player, player.getUUID(), player.getId(), CooperativeStructureLimits.OWNER_BODY_GENERATION,
-                    false, player.getYRot(), worldAge, windupTicks, recoveryTicks, weaponSnapshot);
-            if (soloFallback || reservation == null || reservation.body() == null) {
+                    false, plan.frozenYaw());
+            playCloneSpin(player);
+        }
+
+        private void playCloneSpin(ServerPlayer player) {
+            if (actorPreparing || soloFallback || reservation == null || reservation.body() == null) {
                 return;
             }
             Optional<ActorFrame> ready = ports.readyFrame(reservation);
@@ -851,16 +890,19 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                 return;
             }
             startSpin(player, ready.get().actorId(), body.getId(), reservation.body().actorGeneration(),
-                    true, ready.get().visualYaw(), worldAge, windupTicks, recoveryTicks, weaponSnapshot);
+                    true, ready.get().visualYaw());
         }
 
         private void startSpin(ServerPlayer player, UUID actorId, int entityId, long actorGeneration, boolean mirrored,
-                               float visualYaw, long worldAge, int windupTicks, int recoveryTicks,
-                               @Nullable WeaponDisplaySnapshot weaponSnapshot) {
+                               float visualYaw) {
+            int windupTicks = plan.gate().timeline().windupTicks();
+            int recoveryTicks = plan.gate().timeline().recoveryTicks();
+            WeaponDisplaySnapshot weaponSnapshot = plan.attacks().isEmpty()
+                    ? null : plan.attacks().get(0).prepared().preparation().weapon();
             long sequence = nextSequence(player.getServer());
             ActionPlayback playback = new ActionPlayback(
                     plan.family().serverSession(), plan.family().dimension(), plan.family(), null, actorId,
-                    entityId, actorGeneration, sequence, CooperativeActionIds.SPIN, worldAge, windupTicks,
+                    entityId, actorGeneration, sequence, CooperativeActionIds.SPIN, spinStartGameTime, windupTicks,
                     recoveryTicks, visualYaw, mirrored, weaponSnapshot);
             publisher.start(playback);
             playbacks.add(new PlaybackMark(actorId, sequence));
@@ -917,7 +959,9 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
                 return;
             }
             soloFallback = true;
+            actorPreparing = false;
             if (!cooperationCommitted) {
+                soloReason = reason;
                 cooperationShare.cancel(playerOrNull());
             }
             if (reservation != null && reservation.body() != null) {
@@ -1005,6 +1049,11 @@ public final class FamilyExecutionService implements FamilyExecutionRuntime {
             if (reason == CancelReason.CARRIER_INVALID) {
                 releaseUncommitted(playerOrNull());
                 lifecycle = ActionLifecycle.CANCELLED;
+                if (!released && !cooperationCommitted) {
+                    for (PlaybackMark mark : playbacks) {
+                        publisher.stop(plan.family(), mark.actorId, mark.sequence);
+                    }
+                }
                 if (reservation != null) {
                     ports.cancel(reservation, reason);
                 }

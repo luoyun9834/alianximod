@@ -175,4 +175,16 @@ public final class ActionRegistry {
         }
     }
 
+    /** 只给无头证明清掉本进程内的注册。不影响正在运行的游戏会话。 */
+    public static void releaseForProof() {
+        synchronized (GUARD) {
+            DEFINITIONS.clear();
+            CLIPS.clear();
+            STATUSES.clear();
+            ARMATURES.clear();
+            sourceArmature = null;
+            gateText = "授权动作尚未加载";
+        }
+    }
+
 }

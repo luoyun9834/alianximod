@@ -3,6 +3,7 @@ package com.bslx.XueXiMod.carrier;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.technique.TechniqueCastContext;
 import com.bslx.XueXiMod.shu.technique.TechniqueEffect;
+import com.bslx.XueXiMod.shu.technique.release.CastFrame;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
@@ -40,6 +41,11 @@ public final class BatchMeteoriteEffect implements TechniqueEffect {
         spec.retainFlightAfterEntity = true;
         spec.lockThisCast = cast.lockThisCast();
         spec.dropThisCast = cast.dropThisCast();
+        CastFrame frame = CastFrame.current();
+        float gatheredScale = frame == null ? 1.0F : frame.volumeScale();
+        if (Float.isFinite(gatheredScale) && Math.abs(gatheredScale - 1.0F) > 0.001F) {
+            spec.sizedSweep = true;
+        }
         AtomicBoolean gate = new AtomicBoolean(false);
         spec.listenerFactory = () -> BatchFlightBook.listener(BatchCarrierIds.METEORITE, cast.onFirstTrigger(), gate);
         spec.publishedHook = BatchFlightBook::publish;

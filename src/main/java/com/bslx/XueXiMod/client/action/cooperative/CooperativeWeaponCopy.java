@@ -11,7 +11,6 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.ItemRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -29,7 +28,7 @@ public final class CooperativeWeaponCopy {
     private CooperativeWeaponCopy() {
     }
 
-    public static void draw(HumanoidModel<?> model, LivingEntity living, float partialTick, PoseStack poseStack,
+    public static void draw(HumanoidModel<?> model, LivingEntity living, PoseStack poseStack,
                             MultiBufferSource buffer, int packedLight) {
         if (model == null || model.rightArm == null || living == null || poseStack == null || buffer == null) {
             return;
@@ -47,25 +46,14 @@ public final class CooperativeWeaponCopy {
             return;
         }
         ItemRenderer itemRenderer = minecraft.getItemRenderer();
-        ModelPart arm = model.rightArm;
-        float bodyYaw = Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot);
         poseStack.pushPose();
-        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYaw));
-        poseStack.scale(-1.0F, -1.0F, 1.0F);
-        poseStack.translate(0.0F, -1.501F, 0.0F);
-        CooperativePose pose = CooperativeActionViews.pose(living, partialTick);
-        poseStack.mulPose(Axis.YP.rotation(CooperativePoseApplier.rootSpinRadians(pose)));
-        appendHeldItem(poseStack, arm, true);
-        itemRenderer.renderStatic(
-                stack,
-                ItemDisplayContext.THIRD_PERSON_RIGHT_HAND,
-                packedLight,
-                OverlayTexture.NO_OVERLAY,
-                poseStack,
-                buffer,
-                living.level(),
-                living.getId());
-        poseStack.popPose();
+        try {
+            appendHeldItem(poseStack, model.rightArm, true);
+            itemRenderer.renderStatic(stack, ItemDisplayContext.THIRD_PERSON_RIGHT_HAND, packedLight,
+                    OverlayTexture.NO_OVERLAY, poseStack, buffer, living.level(), living.getId());
+        } finally {
+            poseStack.popPose();
+        }
     }
 
     /** 握柄在手臂局部空间。右侧是确认握点，左侧只镜像横向。 */

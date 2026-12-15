@@ -94,7 +94,7 @@ public final class TideSeverActorAdapter implements ActorPayloadAdapter {
                     ? scaledBase + context.weaponBonus() + magicDamage
                     : scaledBase + context.weaponBonus();
             ConfiguredDamage configuredDamage = BalanceService.damageContribution(
-                    BalanceSide.SERVER, TECHNIQUE_ID, RawDamage.of(rawAmount));
+                    BalanceSide.SERVER, TECHNIQUE_ID, RawDamage.of(rawAmount * context.damageMultiplier()));
             int configuredMana = BalanceService.manaCost(
                     BalanceSide.SERVER, TECHNIQUE_ID, BalanceKeys.MANA_COST, payload.manaCost());
             int configuredCooldownTicks = BalanceService.cooldownTicks(

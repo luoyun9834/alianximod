@@ -10,6 +10,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
@@ -138,6 +139,56 @@ public final class WoodResourceService {
         return result;
     }
 
+    /**
+     * 只给已经确认真实落地的蔷薇落点。校验与普通发布相同，仅不要求该坐标区块当前已加载，也不强制加载。
+     */
+    public static CreateResult publishConfirmedRose(ProductionTicket ticket, GroundLotSpec lot) {
+        if (ticket == null) {
+            return CreateResult.rejected(WoodReject.TICKET);
+        }
+        MinecraftServer server = TICKET_SERVERS.get(ticket.token());
+        if (server == null) {
+            return CreateResult.rejected(WoodReject.TICKET, ticket.serial());
+        }
+        if (!server.isSameThread()) {
+            return CreateResult.rejected(WoodReject.THREAD, ticket.serial());
+        }
+        WoodResourceSavedData data = dataOrNull(server);
+        if (data == null || !data.writable()) {
+            TICKET_SERVERS.remove(ticket.token());
+            return CreateResult.rejected(data == null ? WoodReject.THREAD : WoodReject.SEALED, ticket.serial());
+        }
+        ServerPlayer owner = findPlayer(server, ticket.ownerId());
+        if (!livingActor(owner)) {
+            data.ledger().burnIfOpen(ticket);
+            TICKET_SERVERS.remove(ticket.token());
+            return CreateResult.rejected(WoodReject.ACTOR, ticket.serial());
+        }
+        if (lot == null || lot.flower() != FlowerKind.ROSE) {
+            data.ledger().burnIfOpen(ticket);
+            TICKET_SERVERS.remove(ticket.token());
+            return CreateResult.rejected(WoodReject.VALIDATION, ticket.serial());
+        }
+        WoodLedger.LotDraft draft = resolveLot(server, lot, true);
+        if (draft == null) {
+            data.ledger().burnIfOpen(ticket);
+            TICKET_SERVERS.remove(ticket.token());
+            return CreateResult.rejected(WoodReject.VALIDATION, ticket.serial());
+        }
+        if (!(owner.level() instanceof ServerLevel ownerLevel)) {
+            data.ledger().burnIfOpen(ticket);
+            TICKET_SERVERS.remove(ticket.token());
+            return CreateResult.rejected(WoodReject.ACTOR, ticket.serial());
+        }
+        CreateResult result = data.ledger().publishTicket(ticket, server.getTickCount(),
+                ownerLevel.dimension().location().toString(), ownerLevel.getGameTime(), List.of(draft));
+        TICKET_SERVERS.remove(ticket.token());
+        if (result.accepted()) {
+            data.setDirty();
+        }
+        return result;
+    }
+
     public static GroundQueryResult query(ServerLevel level, UUID ownerId, AABB bounds, int limit) {
         if (level == null || !serverThread(level.getServer())) {
             return GroundQueryResult.rejected(WoodReject.THREAD);
@@ -156,6 +207,55 @@ public final class WoodResourceService {
                 bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ, limit);
     }
 
+    /** 按已发布的片段身份只读读取当前账本。片段不存在时返回空。 */
+    public static GroundFragmentView viewFragment(MinecraftServer server, UUID fragmentId) {
+        if (server == null || !server.isSameThread() || fragmentId == null) {
+            return null;
+        }
+        WoodResourceSavedData data = dataOrNull(server);
+        if (data == null || !data.writable()) {
+            return null;
+        }
+        return data.ledger().view(fragmentId);
+    }
+
+    /** 仍在账本里、余量大于零的指定花种。过期由调用方按维度时间排除。 */
+    public static List<GroundFragmentView> livingFragments(MinecraftServer server, FlowerKind flower) {
+        return livingFragments(server, null, flower);
+    }
+
+    public static List<GroundFragmentView> livingFragments(MinecraftServer server, UUID ownerId, FlowerKind flower) {
+        if (server == null || !server.isSameThread() || flower == null) {
+            return null;
+        }
+        WoodResourceSavedData data = dataOrNull(server);
+        if (data == null || !data.writable()) {
+            return null;
+        }
+        return data.ledger().living(flower, ownerId);
+    }
+
+    /**
+     * 当前维度的只读落英汇总。球形半径含边界，统计任意归属的实际剩余，不消费、不改归属。
+     */
+    public static PetalCensus census(ServerLevel level, Vec3 center, double radius) {
+        if (level == null || !serverThread(level.getServer())) {
+            return PetalCensus.rejected(WoodReject.THREAD);
+        }
+        if (center == null) {
+            return PetalCensus.rejected(WoodReject.VALIDATION);
+        }
+        WoodResourceSavedData data = dataOrNull(level.getServer());
+        if (data == null) {
+            return PetalCensus.rejected(WoodReject.THREAD);
+        }
+        if (!data.writable()) {
+            return PetalCensus.rejected(WoodReject.SEALED);
+        }
+        return data.ledger().census(level.dimension().location().toString(),
+                center.x, center.y, center.z, radius);
+    }
+
     public static Optional<GroundConsumeReceipt> consumePrepared(ServerPlayer actor, List<FragmentTake> takes,
                                                                  Predicate<GroundConsumePreview> ready) {
         if (!livingActor(actor) || ready == null) {
@@ -168,8 +268,26 @@ public final class WoodResourceService {
         Optional<GroundConsumeReceipt> receipt = data.ledger().consume(actor.getUUID(), takes, ready);
         if (receipt.isPresent()) {
             data.setDirty();
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.afterConsume(actor, receipt);
         }
         return receipt;
+    }
+
+    /** 调用方结算失败时退回刚刚消费的单位。不新造落英。 */
+    public static boolean restoreUnits(ServerPlayer actor, UUID fragmentId, int units) {
+        if (!livingActor(actor) || fragmentId == null || units <= 0) {
+            return false;
+        }
+        WoodResourceSavedData data = dataOrNull(actor.getServer());
+        if (data == null || !data.writable()) {
+            return false;
+        }
+        boolean restored = data.ledger().restoreUnits(actor.getUUID(), fragmentId, units);
+        if (restored) {
+            data.setDirty();
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.afterRestore(actor, fragmentId, units, true);
+        }
+        return restored;
     }
 
     public static SplitResult split(ServerPlayer actor, FragmentHandle fragment, int leftUnits) {
@@ -189,6 +307,7 @@ public final class WoodResourceService {
         SplitResult result = data.ledger().split(actor.getUUID(), fragment.fragmentId(), fragment.revision(), leftUnits);
         if (result.accepted()) {
             data.setDirty();
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.afterSplit(actor, result);
         }
         return result;
     }
@@ -211,6 +330,7 @@ public final class WoodResourceService {
         RemoveResult result = data.ledger().discard(actor.getUUID(), fragment.fragmentId(), fragment.revision(), reason);
         if (result.accepted()) {
             data.setDirty();
+            com.bslx.XueXiMod.status.wood.peach.PeachBranchRuntime.afterDiscard(actor, fragment, result);
         }
         return result;
     }
@@ -281,6 +401,8 @@ public final class WoodResourceService {
         if (data.ledger().clearChunk(level.dimension().location().toString(), chunkX, chunkZ)) {
             data.setDirty();
         }
+        com.bslx.XueXiMod.status.wood.peach.PeachTreeRuntime.forgetChunk(
+                level.dimension().location().toString(), chunkX, chunkZ);
     }
 
     /** 清这个维度里的地面记录，不发奖。岁华仍留在主世界那一份账上。 */
@@ -295,6 +417,7 @@ public final class WoodResourceService {
         if (data.ledger().clearDimension(level.dimension().location().toString())) {
             data.setDirty();
         }
+        com.bslx.XueXiMod.status.wood.peach.PeachTreeRuntime.forgetDimension(level.dimension().location().toString());
     }
 
     /**
@@ -323,6 +446,7 @@ public final class WoodResourceService {
             }
         }
         TICKET_SERVERS.entrySet().removeIf(entry -> entry.getValue() == server);
+        com.bslx.XueXiMod.status.wood.peach.PeachTreeRuntime.forgetAll();
     }
 
     private static void clearOwner(ServerPlayer player, boolean death, String action) {
@@ -377,6 +501,11 @@ public final class WoodResourceService {
     }
 
     private static WoodLedger.LotDraft resolveLot(MinecraftServer server, GroundLotSpec lot) {
+        return resolveLot(server, lot, false);
+    }
+
+    private static WoodLedger.LotDraft resolveLot(MinecraftServer server, GroundLotSpec lot,
+                                                  boolean allowUnloadedConfirmedRose) {
         if (lot == null || lot.flower() == null || lot.dimension() == null || lot.position() == null) {
             return null;
         }
@@ -391,7 +520,7 @@ public final class WoodResourceService {
             return null;
         }
         BlockPos block = BlockPos.containing(lot.position());
-        if (!lotLevel.hasChunkAt(block)) {
+        if (!allowUnloadedConfirmedRose && !lotLevel.hasChunkAt(block)) {
             return null;
         }
         long gameTime = lotLevel.getGameTime();
@@ -400,7 +529,7 @@ public final class WoodResourceService {
         }
         return new WoodLedger.LotDraft(lot.flower(), lot.effectiveUnits(), lot.potentialUnits(), lot.lifeTicks(),
                 gameTime + lot.lifeTicks(), lotLevel.dimension().location().toString(),
-                lot.position().x, lot.position().y, lot.position().z);
+                lot.position().x, lot.position().y, lot.position().z, Math.max(0, lot.petalPieces()));
     }
 
     private static ServerPlayer findPlayer(MinecraftServer server, UUID ownerId) {

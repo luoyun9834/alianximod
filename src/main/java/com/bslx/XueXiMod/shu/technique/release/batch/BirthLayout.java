@@ -15,7 +15,9 @@ public final class BirthLayout {
         public boolean earliestSweep;
         public HitClock hitClock;
         public UUID rootCastId;
+        public UUID trainingCastId;
         public int branchOrdinal;
+        public int parentCopyOrdinal;
         public BatchFollow follow;
         public OcclusionSnapshot occlusion;
         public ImpactPartition partition = ImpactPartition.none();
@@ -56,12 +58,16 @@ public final class BirthLayout {
         if (slot == null || spec == null) {
             return;
         }
-        spec.settleCopyIndex = slot.copyOrdinal;
+        spec.parentCopyOrdinal = slot.parentCopyOrdinal;
+        spec.childCopyOrdinal = slot.childInstance ? slot.copyOrdinal : 0;
         spec.spreadCount = Math.max(1, slot.spreadCount);
         spec.respectLanding = slot.respectLanding;
         spec.earliestSweep = slot.earliestSweep;
         spec.hitClock = slot.hitClock;
         spec.rootCastId = slot.rootCastId;
+        if (slot.trainingCastId != null) {
+            spec.trainingCastId = slot.trainingCastId;
+        }
         spec.branchOrdinal = slot.branchOrdinal;
         spec.batchFollow = slot.follow;
         spec.occlusion = slot.occlusion;

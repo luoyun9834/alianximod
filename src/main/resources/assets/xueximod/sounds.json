@@ -1,0 +1,50 @@
+{
+  "condensed_edge_v8.edge_release": {
+    "sounds": [
+      {
+        "name": "xueximod:condensed_edge_v8/edge_release",
+        "stream": false
+      }
+    ]
+  },
+  "condensed_edge_v8.edge_cutoff": {
+    "sounds": [
+      {
+        "name": "xueximod:condensed_edge_v8/edge_cutoff",
+        "stream": false
+      }
+    ]
+  },
+  "sequential_amplify.accent_l1": {
+    "sounds": [
+      {
+        "name": "xueximod:effect/sequential_amplify/accent_L1",
+        "stream": false
+      }
+    ]
+  },
+  "sequential_amplify.accent_l2": {
+    "sounds": [
+      {
+        "name": "xueximod:effect/sequential_amplify/accent_L2",
+        "stream": false
+      }
+    ]
+  },
+  "sequential_amplify.accent_l3": {
+    "sounds": [
+      {
+        "name": "xueximod:effect/sequential_amplify/accent_L3",
+        "stream": false
+      }
+    ]
+  },
+  "sequential_amplify.accent_l4": {
+    "sounds": [
+      {
+        "name": "xueximod:effect/sequential_amplify/accent_L4",
+        "stream": false
+      }
+    ]
+  }
+}

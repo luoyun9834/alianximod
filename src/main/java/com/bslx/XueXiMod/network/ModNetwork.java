@@ -15,7 +15,8 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * OpenShuGuiPacket（打开术管理）、ImprintPacket（刻印确认）
  */
 public class ModNetwork {
-    private static final String PROTOCOL_VERSION = "5";
+    private static final String PROTOCOL_VERSION = "24";
+    public static final String PROTOCOL = PROTOCOL_VERSION;
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(XueXiMod.MOD_ID, "main"),
@@ -58,5 +59,27 @@ public class ModNetwork {
         SuihuaSyncPacket.register(CHANNEL, 22);
         DaozhangActionPacket.register(CHANNEL, 23);
         DaozhangSyncPacket.register(CHANNEL, 24);
+        SwordGuardContactPacket.register(CHANNEL, 25);
+        TrainingDummyReportPacket.register(CHANNEL, 26);
+        TrainingDummyDpsPacket.register(CHANNEL, 29);
+        TrainingDetailPacket.register(CHANNEL, 46);
+        TrainingAimLockPacket.register(CHANNEL, 27);
+        WaterWaveVisualPacket.register(CHANNEL, 28);
+        WaterDisperseVisualPacket.register(CHANNEL, 30);
+        GuidedReleaseVisualPacket.register(CHANNEL, 31);
+        VineMarkVisualPacket.register(CHANNEL, 32);
+        VineMarkLitterPacket.register(CHANNEL, 33);
+        RoseThornWhipVisualPacket.register(CHANNEL, 34);
+        RoseThornDrawVisualPacket.register(CHANNEL, 35);
+        ObliqueSlashFpS2CPacket.register(CHANNEL, 36);
+        RoseBriarBloomVisualPacket.register(CHANNEL, 37);
+        TidebreakFpS2CPacket.register(CHANNEL, 38);
+        SequentialAmplifyVisualPacket.register(CHANNEL, 39);
+        PeachZhuozhuoVisualPacket.register(CHANNEL, 40);
+        PeachFlyingVisualPacket.register(CHANNEL, 41);
+        PeachGatheredVisualPacket.register(CHANNEL, 44);
+        PeachSnapVisualPacket.register(CHANNEL, 45);
+        PeachFirstPersonSwingPacket.register(CHANNEL, 42);
+        PlayerAnimSyncS2CPacket.register(CHANNEL, 43);
     }
 }

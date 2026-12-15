@@ -138,7 +138,8 @@ public final class WoodResourceSavedData extends SavedData {
                     rootTag.getString("flower"),
                     rootTag.getInt("effective"),
                     rootTag.getInt("potential"),
-                    rootTag.contains("expireGameTime", Tag.TAG_LONG) ? rootTag.getLong("expireGameTime") : Long.MIN_VALUE));
+                    rootTag.contains("expireGameTime", Tag.TAG_LONG) ? rootTag.getLong("expireGameTime") : Long.MIN_VALUE,
+                    Math.max(0, rootTag.getInt("petalPieces"))));
         }
         List<WoodLedger.FragmentImage> fragments = new ArrayList<>();
         ListTag fragmentList = source.getList(TAG_FRAGMENTS, Tag.TAG_COMPOUND);
@@ -207,6 +208,9 @@ public final class WoodResourceSavedData extends SavedData {
             rootTag.putInt("effective", root.effectiveUnits);
             rootTag.putInt("potential", root.potentialUnits);
             rootTag.putLong("expireGameTime", root.expireGameTime);
+            if (root.petalPieces > 0) {
+                rootTag.putInt("petalPieces", root.petalPieces);
+            }
             rootList.add(rootTag);
         }
         tag.put(TAG_ROOTS, rootList);

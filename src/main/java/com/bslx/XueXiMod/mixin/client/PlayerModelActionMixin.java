@@ -9,6 +9,8 @@ import com.bslx.XueXiMod.client.action.ActionRenderQueries;
 import com.bslx.XueXiMod.client.action.RenderPoseScope;
 import com.bslx.XueXiMod.client.action.ThirdPersonPoseWriter;
 import com.bslx.XueXiMod.client.action.cooperative.CooperativePoseApplier;
+import com.bslx.XueXiMod.client.SwordFlightVisual;
+import com.bslx.XueXiMod.client.peach.PeachZhuozhuoStroke;
 
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.world.entity.LivingEntity;
@@ -43,7 +45,15 @@ public class PlayerModelActionMixin {
             return;
         }
         float partialTick = ActionRenderQueries.partialTick(living, ageInTicks);
+        com.bslx.XueXiMod.client.action.sequential.SequentialAmplifyGrip.noteBodyPartial(partialTick);
         ThirdPersonPoseWriter.applyScoped(model, player, ActionRenderQueries.thirdPersonPose(player, partialTick));
         CooperativePoseApplier.apply(model, player, partialTick);
+        PeachZhuozhuoStroke.poseThirdPerson(model, player, partialTick);
+        SwordFlightVisual.poseLegs(model, player, partialTick);
+        if (com.bslx.XueXiMod.client.action.guided.FiveFingerHeartPose.activeFor(player)) {
+            com.bslx.XueXiMod.client.action.guided.FiveFingerHeartMount.poseArms(model, player, partialTick);
+            float turn = com.bslx.XueXiMod.client.action.guided.FiveFingerHeartMount.bodyTurn(player, partialTick);
+            model.body.yRot += turn * ((float) Math.PI / 180.0F);
+        }
     }
 }

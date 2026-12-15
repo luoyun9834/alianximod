@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "actions": [
+    {
+      "action": "xueximod:space_cut",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/space_cut_grip_fast_v6.json",
+      "duration": 0.5,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "空间切割 0.5 秒单次，骨骼曲线在确认版 v6",
+      "notices": [
+        {
+          "time": 0.15,
+          "id": "draw-release"
+        }
+      ]
+    },
+    {
+      "action": "xueximod:dev_pose_second",
+      "armature": "xueximod:target/humanoid",
+      "track": "xueximod:actions/dev_pose_second_v5.json",
+      "duration": 1.6,
+      "loop": false,
+      "blend": 0.06,
+      "hand": "right",
+      "mount": "right-palm",
+      "origin": "开发第二动作 1.6 秒单次，复用 v5 同骨架，不进入发行包",
+      "notices": [
+        {
+          "time": 0.8,
+          "id": "dev-second-mid"
+        }
+      ]
+    }
+  ]
+}

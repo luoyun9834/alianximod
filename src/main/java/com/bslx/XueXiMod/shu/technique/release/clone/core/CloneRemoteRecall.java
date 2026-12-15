@@ -81,7 +81,11 @@ final class CloneRemoteRecall {
         if (grant.isEmpty() || grant.get().phase() != RemoteCheckPhase.CHANNEL) {
             return new RejectedRecall(CancelReason.BUDGET_EXHAUSTED);
         }
-        if (ineligible(runtime, level, handle) != null || !runtime.trySpendWork()) {
+        CancelReason beforeMove = ineligible(runtime, level, handle);
+        if (beforeMove != null) {
+            return new RejectedRecall(beforeMove);
+        }
+        if (!runtime.trySpendWork()) {
             return new RejectedRecall(CancelReason.BUDGET_EXHAUSTED);
         }
         actor.snapToFeet(destination);

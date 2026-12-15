@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 import com.bslx.XueXiMod.client.action.skinned.attachments.SkinAttachmentBridge;
 import com.bslx.XueXiMod.client.action.spacecut.SpaceCutItemMount;
+import com.bslx.XueXiMod.client.peach.PeachZhuozhuoStroke;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
@@ -66,12 +67,47 @@ public abstract class ItemInHandSkinMixin {
                 packedLight)) {
             return;
         }
-        EntityModel<?> model = layer.getParentModel();
+        float peachPartial = com.bslx.XueXiMod.client.action.ActionRenderClock.partialOr(0.0F);
+        net.minecraft.world.entity.player.Player peachOwner = entity instanceof net.minecraft.world.entity.player.Player owner
+                ? owner : null;
+        boolean peachPlayer = peachOwner != null && arm == peachOwner.getMainArm();
+        boolean peachOpen = peachPlayer
+                && PeachZhuozhuoStroke.strokeWindow((net.minecraft.world.entity.player.Player) entity, peachPartial);
+        boolean peachSample = peachPlayer && !peachOpen && PeachZhuozhuoStroke.activeFor(
+                (net.minecraft.world.entity.player.Player) entity);
+        if (peachOpen) {
+            PeachZhuozhuoStroke.beginItem((net.minecraft.world.entity.player.Player) entity, stack, displayContext,
+                    arm == HumanoidArm.LEFT, peachPartial);
+        } else if (peachSample) {
+            PeachZhuozhuoStroke.beginItem((net.minecraft.world.entity.player.Player) entity, stack, displayContext,
+                    arm == HumanoidArm.LEFT, peachPartial);
+        }
+        try {
+            if (peachOpen && peachOwner != null) {
+                if (PeachZhuozhuoStroke.drawThirdSword(
+                        mixin.itemInHandRenderer, peachOwner, stack, arm, poseStack, buffers, packedLight, peachPartial)) {
+                    return;
+                }
+            }
+            if (entity instanceof net.minecraft.world.entity.player.Player player
+                    && com.bslx.XueXiMod.client.action.guided.GuidedReleasePose.activeFor(player)) {
+                if (com.bslx.XueXiMod.client.action.guided.FiveFingerHeartPose.activeFor(player)) {
+                mixin.xuexiCallArm(entity, stack, displayContext, arm, poseStack, buffers, packedLight);
+                com.bslx.XueXiMod.client.action.guided.FiveFingerHeartMount.drawThirdPerson(
+                        mixin.itemInHandRenderer, player, poseStack, buffers, packedLight, 0.0F);
+                return;
+            }
+                mixin.xuexiCallArm(entity, stack, displayContext, arm, poseStack, buffers, packedLight);
+            com.bslx.XueXiMod.client.action.guided.GuidedReleaseKnuckle.drawThirdPerson(
+                    player, 0.0F, poseStack, buffers, packedLight);
+            return;
+        }
+            EntityModel<?> model = layer.getParentModel();
         if (stack == null || stack.isEmpty() || !SkinAttachmentBridge.heldReplaces(entity, model, arm)) {
             mixin.xuexiCallArm(entity, stack, displayContext, arm, poseStack, buffers, packedLight);
             return;
         }
-        poseStack.pushPose();
+            poseStack.pushPose();
         try {
             SkinAttachmentBridge.applyHeld(entity, model, arm, poseStack);
             poseStack.mulPose(Axis.XP.rotationDegrees(-90.0F));
@@ -81,6 +117,11 @@ public abstract class ItemInHandSkinMixin {
             mixin.itemInHandRenderer.renderItem(entity, stack, displayContext, leftSide, poseStack, buffers, packedLight);
         } finally {
             poseStack.popPose();
+        }
+        } finally {
+            if (peachOpen || peachSample) {
+                PeachZhuozhuoStroke.endItem();
+            }
         }
     }
 }

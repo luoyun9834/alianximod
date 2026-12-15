@@ -1,0 +1,82 @@
+{
+  "name": "peach/zhuozhuo_idle_fp",
+  "version": 3,
+  "author": "XueXi Mod",
+  "emote": {
+    "beginTick": 0,
+    "endTick": 27,
+    "stopTick": 28,
+    "isLoop": true,
+    "returnTick": 0,
+    "degrees": true,
+    "easeBeforeKeyframe": false,
+    "moves": [
+      {
+        "tick": 0,
+        "easing": "easeInOutSine",
+        "rightArm": {
+          "pitch": -66.0,
+          "yaw": 0.5,
+          "roll": 10.0,
+          "x": -7.97867,
+          "y": 4.76267,
+          "z": -7.59467,
+          "bend": -49.0,
+          "axis": 0
+        },
+        "rightItem": {
+          "pitch": 8.16987,
+          "yaw": -3.92976,
+          "roll": -12.22935,
+          "x": 0.4044,
+          "y": -0.53414,
+          "z": 0.16679
+        }
+      },
+      {
+        "tick": 14,
+        "easing": "easeInOutSine",
+        "rightArm": {
+          "pitch": -66.56,
+          "yaw": 0.22,
+          "roll": 9.7,
+          "x": -7.99467,
+          "y": 4.68267,
+          "z": -7.616,
+          "bend": -48.65,
+          "axis": 0
+        },
+        "rightItem": {
+          "pitch": 8.22531,
+          "yaw": -4.00025,
+          "roll": -11.64507,
+          "x": 0.39106,
+          "y": -0.52921,
+          "z": 0.16836
+        }
+      },
+      {
+        "tick": 28,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -66.0,
+          "yaw": 0.5,
+          "roll": 10.0,
+          "x": -7.97867,
+          "y": 4.76267,
+          "z": -7.59467,
+          "bend": -49.0,
+          "axis": 0
+        },
+        "rightItem": {
+          "pitch": 8.16987,
+          "yaw": -3.92976,
+          "roll": -12.22935,
+          "x": 0.4044,
+          "y": -0.53414,
+          "z": 0.16679
+        }
+      }
+    ]
+  }
+}

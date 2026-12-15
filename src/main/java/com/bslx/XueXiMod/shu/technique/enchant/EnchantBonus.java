@@ -8,6 +8,8 @@ import com.bslx.XueXiMod.shu.technique.EnchantmentRegistry;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceEnchantCatalog;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceEnchantLoad;
 import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.shu.technique.release.water.rapids.RapidsRelease;
+import com.bslx.XueXiMod.shu.technique.release.water.soak.SoakMarkRelease;
 
 import java.util.List;
 import java.util.UUID;
@@ -36,6 +38,10 @@ public final class EnchantBonus {
     public final int seedPoints;
     /** 本批新附魔载荷。为空时旧结算数字保持原样。 */
     public final ResourceEnchantLoad resourceLoad;
+    /** 链上带浸润。不改宿主伤害和施湿频率。 */
+    public final boolean soakMark;
+    /** 链上带激流。附加伤在命中时按实时水势另算。 */
+    public final boolean rapids;
 
     public EnchantBonus(float attackDamage, float addedDamage, int burnSeconds, float radiusMultiplier,
                         float cooldownMultiplier, int controlTicks, boolean extinguish, float knockback,
@@ -55,13 +61,21 @@ public final class EnchantBonus {
                         float cooldownMultiplier, int controlTicks, boolean extinguish, float knockback,
                         float speedMultiplier, int tideMarks, int seedPoints, ResourceEnchantLoad resourceLoad) {
         this(attackDamage, addedDamage, burnSeconds, radiusMultiplier, cooldownMultiplier, controlTicks,
-                extinguish, knockback, speedMultiplier, tideMarks, seedPoints, resourceLoad, "");
+                extinguish, knockback, speedMultiplier, tideMarks, seedPoints, resourceLoad, "", false, false);
     }
 
     public EnchantBonus(float attackDamage, float addedDamage, int burnSeconds, float radiusMultiplier,
                         float cooldownMultiplier, int controlTicks, boolean extinguish, float knockback,
                         float speedMultiplier, int tideMarks, int seedPoints, ResourceEnchantLoad resourceLoad,
                         String addedSourceId) {
+        this(attackDamage, addedDamage, burnSeconds, radiusMultiplier, cooldownMultiplier, controlTicks,
+                extinguish, knockback, speedMultiplier, tideMarks, seedPoints, resourceLoad, addedSourceId, false, false);
+    }
+
+    public EnchantBonus(float attackDamage, float addedDamage, int burnSeconds, float radiusMultiplier,
+                        float cooldownMultiplier, int controlTicks, boolean extinguish, float knockback,
+                        float speedMultiplier, int tideMarks, int seedPoints, ResourceEnchantLoad resourceLoad,
+                        String addedSourceId, boolean soakMark, boolean rapids) {
         this.attackDamage = attackDamage;
         this.addedDamage = addedDamage;
         this.burnSeconds = burnSeconds;
@@ -75,6 +89,8 @@ public final class EnchantBonus {
         this.seedPoints = Math.max(0, seedPoints);
         this.resourceLoad = resourceLoad == null ? ResourceEnchantLoad.EMPTY : resourceLoad;
         this.addedSourceId = addedSourceId == null ? "" : addedSourceId;
+        this.soakMark = soakMark;
+        this.rapids = rapids;
     }
 
     public float rawHostAttack() {
@@ -128,6 +144,8 @@ public final class EnchantBonus {
         boolean metal = false;
         int tideMarks = 0;
         String addedSourceId = "";
+        boolean soakMark = false;
+        boolean rapids = false;
         int times = Math.max(1, layers);
         var techniques = skill.getTechniques();
         for (int layer = 0; layer < times; layer++) {
@@ -136,6 +154,12 @@ public final class EnchantBonus {
                     continue;
                 }
                 Technique technique = techniques.get(index);
+                if (technique != null && SoakMarkRelease.TECHNIQUE_ID.equals(technique.getId())) {
+                    soakMark = true;
+                }
+                if (technique != null && RapidsRelease.TECHNIQUE_ID.equals(technique.getId())) {
+                    rapids = true;
+                }
                 if (SpecialBalance.VINE_MARK.equals(technique.getId())) {
                     continue;
                 }
@@ -207,7 +231,8 @@ public final class EnchantBonus {
             }
         }
         if (!any) {
-            return new EnchantBonus(attackBase, 0f, 0, 1f, 1f, 0, false, 0f, 1f, 0, 0, resourceLoad);
+            return new EnchantBonus(attackBase, 0f, 0, 1f, 1f, 0, false, 0f, 1f, 0, 0, resourceLoad, "",
+                    soakMark, rapids);
         }
         float cooldown = 1f;
         if (same) {
@@ -236,7 +261,7 @@ public final class EnchantBonus {
         }
         int seedPoints = hasFire ? 2 : 0;
         return new EnchantBonus(attack, added, burn, radius, cooldown, controlTicks, extinguish, knockback, speed,
-                tideMarks, seedPoints, resourceLoad, addedSourceId);
+                tideMarks, seedPoints, resourceLoad, addedSourceId, soakMark, rapids);
     }
 
     private static String canonicalSource(Technique technique) {

@@ -20,22 +20,36 @@ import com.bslx.XueXiMod.item.ShuEmbryoItem;
 import com.bslx.XueXiMod.item.SkillStoneItem;
 import com.bslx.XueXiMod.item.ModCreativeModTabs;
 import com.bslx.XueXiMod.client.CloneAfterimagePlayback;
+import com.bslx.XueXiMod.client.playeranim.PlayerAnimClient;
 import com.bslx.XueXiMod.client.CloneRenderer;
 import com.bslx.XueXiMod.client.DaozhangRenderer;
 import com.bslx.XueXiMod.client.DaozhangSpellRenderer;
+import com.bslx.XueXiMod.client.DaozhangVolumeRenderer;
+import com.bslx.XueXiMod.client.DaozhangWaterCurtainRenderer;
 import com.bslx.XueXiMod.client.DomainClientState;
 import com.bslx.XueXiMod.client.FireVisualClient;
+import com.bslx.XueXiMod.client.VineMarkRoseRenderer;
+import com.bslx.XueXiMod.client.RoseThornWhipRenderer;
+import com.bslx.XueXiMod.client.RoseBriarBloomRenderer;
 import com.bslx.XueXiMod.client.MagicHudOverlay;
 import com.bslx.XueXiMod.client.MeteoriteWreckageRenderer;
 import com.bslx.XueXiMod.client.StillDomainWaterClient;
+import com.bslx.XueXiMod.client.TrainingDpsHudOverlay;
 import com.bslx.XueXiMod.client.WaterMomentumOverlay;
+import com.bslx.XueXiMod.training.TrainingDummyRenderer;
+import com.bslx.XueXiMod.training.TrainingDummyReportClient;
+import com.bslx.XueXiMod.training.TrainingDummyDpsClient;
+import com.bslx.XueXiMod.training.TrainingDummyTypes;
+import com.bslx.XueXiMod.training.TrainingDummyEntity;
 import com.bslx.XueXiMod.client.action.ActionClientPlayback;
+import com.bslx.XueXiMod.client.action.picklamp.PickLampFireTail;
 import com.bslx.XueXiMod.keybind.ModKeyBindings;
 import com.bslx.XueXiMod.network.ClonePresentationS2CPacket;
 import com.bslx.XueXiMod.network.ModNetwork;
 import com.bslx.XueXiMod.player.ModLootModifiers;
 import com.bslx.XueXiMod.player.ModVillagers;
 import com.bslx.XueXiMod.shu.ModTechniques;
+import com.bslx.XueXiMod.shu.ModSounds;
 import com.bslx.XueXiMod.shu.TechniqueManager;
 import com.bslx.XueXiMod.shu.TechniqueType;
 import com.bslx.XueXiMod.shu.balance.BalanceCatalog;
@@ -119,6 +133,7 @@ public class XueXiMod {
     private void registerContent(IEventBus modEventBus) {
         //通过EventBus添加物品
         ModItems.register(modEventBus);
+        ModSounds.register(modEventBus);
         // 流体注册表要先挂上，静水方块再跟其他方块一起登记，并且不带物品。
         StillDomainFluids.register(modEventBus);
         //通过EventBus添加方块
@@ -137,6 +152,8 @@ public class XueXiMod {
         BatchCarrierTypes.register(modEventBus);
         DaozhangTypes.register(modEventBus);
         modEventBus.addListener(XueXiMod::onCreateDaozhangAttributes);
+        TrainingDummyTypes.register(modEventBus);
+        modEventBus.addListener(XueXiMod::onCreateTrainingDummyAttributes);
         ModMobEffects.register(modEventBus);
         ModLootModifiers.register(modEventBus);
         ModVillagers.register(modEventBus);
@@ -148,6 +165,10 @@ public class XueXiMod {
 
     private static void onCreateDaozhangAttributes(EntityAttributeCreationEvent event) {
         event.put(DaozhangTypes.DAOZHANG.get(), DaozhangEntity.createAttributes().build());
+    }
+
+    private static void onCreateTrainingDummyAttributes(EntityAttributeCreationEvent event) {
+        event.put(TrainingDummyTypes.TRAINING_DUMMY.get(), TrainingDummyEntity.createAttributes().build());
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
@@ -195,6 +216,7 @@ public class XueXiMod {
     public static class ClientModEvents {
         @SubscribeEvent
         public static void onClientSetup(FMLClientSetupEvent event) {
+            event.enqueueWork(PlayerAnimClient::register);
             // 注册GUI屏幕
             MenuScreens.register(ModMenuTypes.IMPRINT_DESK.get(), ImprintDeskScreen::new);
             MenuScreens.register(ModMenuTypes.SHU_MANAGEMENT.get(), ShuManagementScreen::new);
@@ -205,8 +227,28 @@ public class XueXiMod {
             DomainClientState.bind();
             event.enqueueWork(StillDomainWaterClient::renderLayers);
             ActionClientPlayback.bindIngress();
+            com.bslx.XueXiMod.client.action.guided.GuidedReleasePose.bind();
+            com.bslx.XueXiMod.client.action.guided.FiveFingerHeartPose.bind();
+            com.bslx.XueXiMod.client.action.sequential.SequentialAmplifyGrip.bind();
             FireVisualClient.bind();
+            VineMarkRoseRenderer.bind();
+            RoseThornWhipRenderer.bind();
+            com.bslx.XueXiMod.client.RoseThornDrawRenderer.bind();
+            RoseBriarBloomRenderer.bind();
+            com.bslx.XueXiMod.client.peach.PeachZhuozhuoRenderer.bind();
+            com.bslx.XueXiMod.client.peach.PeachFlyingPetalsRenderer.install();
+            com.bslx.XueXiMod.client.peach.PeachGatheredPetalsRenderer.install();
+            com.bslx.XueXiMod.client.peach.PeachSnapBlossomVisual.install();
+            PickLampFireTail.bind();
             CloneAfterimagePlayback.bind();
+            TrainingDummyReportClient.bind();
+            TrainingDummyDpsClient.bind();
+            com.bslx.XueXiMod.training.TrainingDetailBridge.bind(lines -> {
+                net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+                if (minecraft != null) {
+                    minecraft.setScreen(new com.bslx.XueXiMod.client.TrainingDetailScreen(lines));
+                }
+            });
             event.enqueueWork(() -> {
                 ItemProperties.register(
                         ModItems.shu_embryo.get(),
@@ -238,6 +280,9 @@ public class XueXiMod {
             event.registerEntityRenderer(CloneEntityTypes.cloneType(), CloneRenderer::new);
             event.registerEntityRenderer(DaozhangTypes.DAOZHANG.get(), DaozhangRenderer::new);
             event.registerEntityRenderer(DaozhangTypes.SPELL.get(), DaozhangSpellRenderer::new);
+            event.registerEntityRenderer(DaozhangTypes.VOLUME.get(), DaozhangVolumeRenderer::new);
+            event.registerEntityRenderer(DaozhangTypes.WATER_CURTAIN.get(), DaozhangWaterCurtainRenderer::new);
+            event.registerEntityRenderer(TrainingDummyTypes.TRAINING_DUMMY.get(), TrainingDummyRenderer::new);
         }
 
         @SubscribeEvent
@@ -249,6 +294,7 @@ public class XueXiMod {
         public static void onRegisterGuiOverlays(RegisterGuiOverlaysEvent event) {
             event.registerAbove(VanillaGuiOverlay.HOTBAR.id(), "magic", MagicHudOverlay::render);
             event.registerAbove(VanillaGuiOverlay.HOTBAR.id(), "water_momentum", WaterMomentumOverlay::render);
+            event.registerAbove(VanillaGuiOverlay.HOTBAR.id(), "training_dps", TrainingDpsHudOverlay::render);
         }
     }
 }

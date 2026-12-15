@@ -8,8 +8,10 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
+import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupContext;
 import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
 import com.bslx.XueXiMod.status.fire.seed.FireSeedGrant;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -23,6 +25,8 @@ import java.util.function.Consumer;
 
 /** 挑灯。持剑向前上方一次短火弧，不生成独立飞行物。 */
 public final class FirePickLampEffect implements TechniqueEffect {
+    public static final ResourceLocation RISE_ACTION_ID = ResourceLocation.fromNamespaceAndPath(
+            "xueximod", "fire_pick_lamp_rise_v1");
     static final String TECHNIQUE_ID = "fire_pick_lamp";
     static final float MANA_COST = 10.0F;
     static final int COOLDOWN_TICKS = 30;
@@ -47,6 +51,10 @@ public final class FirePickLampEffect implements TechniqueEffect {
         ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
         if (!HeldSwordGate.allows(definition, player.getMainHandItem())) {
             return;
+        }
+        HostGroupContext group = HostGroupContext.current();
+        if (group != null) {
+            group.registerAction(RISE_ACTION_ID);
         }
         Consumer<Vec3> trigger = cast.onFirstTrigger();
         AtomicBoolean triggered = new AtomicBoolean(false);

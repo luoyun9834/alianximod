@@ -64,6 +64,7 @@ public class ModCreativeModTabs {
                 pOutput.accept(ModItems.STUDY_SCROLL_FIRE.get());
                 pOutput.accept(ModItems.DAOZHANG_SPAWN_EGG.get());
                 pOutput.accept(ModBlocks.METEORITE.get());
+                pOutput.accept(ModItems.TRAINING_DUMMY.get());
             })
             .build());
     //存入bus

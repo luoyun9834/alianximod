@@ -3,7 +3,6 @@ package com.bslx.XueXiMod.status.wood.vine;
 import com.bslx.XueXiMod.shu.technique.release.entity.ReleaseEntities;
 import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -24,6 +23,8 @@ public final class RoseVineProjectile extends ThrowableItemProjectile {
     private UUID ownerId = new UUID(0L, 0L);
     private int lifeTicks;
     private boolean spent;
+    private UUID litterId;
+    private int litterSlot = -1;
 
     public RoseVineProjectile(EntityType<? extends RoseVineProjectile> type, Level level) {
         super(type, level);
@@ -44,12 +45,23 @@ public final class RoseVineProjectile extends ThrowableItemProjectile {
         return projectile;
     }
 
+    public void assignLitter(UUID fragmentId, int slot) {
+        this.litterId = fragmentId;
+        this.litterSlot = slot;
+    }
+
+    public UUID litterId() {
+        return this.litterId;
+    }
+
+    public int litterSlot() {
+        return this.litterSlot;
+    }
+
     @Override
     public void tick() {
         super.tick();
         if (this.level().isClientSide()) {
-            this.level().addParticle(ParticleTypes.FALLING_SPORE_BLOSSOM,
-                    this.getX(), this.getY(), this.getZ(), 0.0d, 0.0d, 0.0d);
             return;
         }
         this.lifeTicks--;
@@ -91,6 +103,11 @@ public final class RoseVineProjectile extends ThrowableItemProjectile {
         tag.putUUID("RoseOwner", this.ownerId);
         tag.putInt("RoseLife", this.lifeTicks);
         tag.putBoolean("RoseSpent", this.spent);
+        tag.putBoolean("RoseLitter", this.litterId != null);
+        if (this.litterId != null) {
+            tag.putUUID("RoseLitterId", this.litterId);
+        }
+        tag.putInt("RoseLitterSlot", this.litterSlot);
     }
 
     @Override
@@ -99,6 +116,9 @@ public final class RoseVineProjectile extends ThrowableItemProjectile {
         this.ownerId = tag.hasUUID("RoseOwner") ? tag.getUUID("RoseOwner") : new UUID(0L, 0L);
         this.lifeTicks = tag.getInt("RoseLife");
         this.spent = tag.getBoolean("RoseSpent");
+        this.litterId = tag.getBoolean("RoseLitter") && tag.hasUUID("RoseLitterId")
+                ? tag.getUUID("RoseLitterId") : null;
+        this.litterSlot = tag.getInt("RoseLitterSlot");
         this.setNoGravity(true);
     }
 

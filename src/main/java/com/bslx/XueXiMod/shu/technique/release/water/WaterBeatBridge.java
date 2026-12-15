@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.animation.runtime.ActionRuntime;
 import com.bslx.XueXiMod.animation.runtime.ActionVisualFallback;
 import com.bslx.XueXiMod.animation.runtime.CommitPermit;
 import com.bslx.XueXiMod.animation.runtime.WaterBladeActionMap;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.debug.DebugLog;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostBeatHooks;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostCast;
@@ -110,6 +111,7 @@ public final class WaterBeatBridge {
             if (permit == null) {
                 return;
             }
+            DaojueCastPose.keepSpecial();
             ActionRuntime.notifyAttackGroup(player, permit, commit);
         } catch (RuntimeException visualFailure) {
             DebugLog.log("水刃姿态没有播成，攻击和拍号保持提交: " + visualFailure.getClass().getSimpleName());

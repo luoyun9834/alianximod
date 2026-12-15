@@ -3,7 +3,10 @@ package com.bslx.XueXiMod.shu.technique.effects;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.technique.TechniqueCastContext;
 import com.bslx.XueXiMod.shu.technique.TechniqueEffect;
+import com.bslx.XueXiMod.network.SwordGuardContactPacket;
 import com.bslx.XueXiMod.shu.technique.release.event.ResponseWindowService;
+import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupContext;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -21,6 +24,8 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class SwordGuardEffect implements TechniqueEffect {
     public static final String TECHNIQUE_ID = "sword_guard";
+    public static final ResourceLocation CROSS_GUARD_ID = ResourceLocation.fromNamespaceAndPath(
+            "xueximod", "sword_guard_cross");
     public static final float MANA_COST = 4.0F;
     public static final int COOLDOWN_TICKS = 30;
     public static final int ASSEMBLY_COST = 1;
@@ -36,8 +41,15 @@ public final class SwordGuardEffect implements TechniqueEffect {
             return;
         }
         long startTick = serverLevel.getGameTime();
+        HostGroupContext group = HostGroupContext.current();
+        if (group != null) {
+            group.registerAction(CROSS_GUARD_ID);
+        }
         ResponseWindowService.open(player.getUUID(), TECHNIQUE_ID, startTick, WINDOW_TICKS,
                 () -> casterReady(player, serverLevel), null);
+        if (group != null) {
+            group.stagePublished(new HostGroupContext.VisualPublication());
+        }
     }
 
     /** 这次实际近战是否落在架剑窗口和身前角度内。 */
@@ -58,7 +70,7 @@ public final class SwordGuardEffect implements TechniqueEffect {
         if (!(attacker instanceof LivingEntity livingAttacker) || !(target instanceof ServerPlayer player)) {
             return false;
         }
-        return coversMelee(player, livingAttacker);
+        return parry(player, coversMelee(player, livingAttacker));
     }
 
     /**
@@ -69,7 +81,7 @@ public final class SwordGuardEffect implements TechniqueEffect {
         if (!(target instanceof ServerPlayer player)) {
             return false;
         }
-        return coversMelee(player, attacker);
+        return parry(player, coversMelee(player, attacker));
     }
 
     /**
@@ -84,7 +96,14 @@ public final class SwordGuardEffect implements TechniqueEffect {
         if (!(target instanceof ServerPlayer player)) {
             return false;
         }
-        return coversArrow(player, arrow);
+        return parry(player, coversArrow(player, arrow));
+    }
+
+    private static boolean parry(ServerPlayer player, boolean covered) {
+        if (covered) {
+            SwordGuardContactPacket.send(player);
+        }
+        return covered;
     }
 
     private static boolean covers(ServerPlayer player, Entity incoming) {

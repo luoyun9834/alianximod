@@ -6,7 +6,9 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.contact.ContactCarrier;
 import com.bslx.XueXiMod.shu.technique.release.contact.ContactEnchantState;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
+import com.bslx.XueXiMod.shu.technique.release.fire.ElementDamageScope;
 import com.bslx.XueXiMod.shu.technique.release.Trajectory;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.status.WetnessState;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -49,6 +51,17 @@ public final class FieldZones {
                            float healAmount, float pullStrength, int wetnessGrant, boolean purify,
                            float pressurePulse, float erosionPulse, float unloadRatio, int slowTicks,
                            float endBurstDamage, ReleaseInput input) {
+        add(owner, anchor, radius, lifetimeTicks, upkeepCost, upkeepPeriod, attachedPath, attachedLock, attachedTracking,
+                healAmount, pullStrength, wetnessGrant, purify, pressurePulse, erosionPulse, unloadRatio, slowTicks,
+                endBurstDamage, input, null, null);
+    }
+
+    /** 创建时保存真实场地术式和根。旧入口没有这两项时，后续伤害不补记账。 */
+    public static void add(ServerPlayer owner, Vec3 anchor, double radius, int lifetimeTicks,
+                           int upkeepCost, int upkeepPeriod, Trajectory attachedPath, boolean attachedLock, boolean attachedTracking,
+                           float healAmount, float pullStrength, int wetnessGrant, boolean purify,
+                           float pressurePulse, float erosionPulse, float unloadRatio, int slowTicks,
+                           float endBurstDamage, ReleaseInput input, String techniqueId, UUID rootCastId) {
         if (owner == null || anchor == null || radius <= 0.0 || !(owner.level() instanceof ServerLevel level)) {
             return;
         }
@@ -58,7 +71,7 @@ public final class FieldZones {
         FieldZone zone = new FieldZone(owner.getUUID(), level.dimension(), anchor, planned.radius, planned.expireTick,
                 now + period, Math.max(0, upkeepCost), period, attachedPath, attachedLock, attachedTracking,
                 healAmount, pullStrength, wetnessGrant, purify, pressurePulse, erosionPulse,
-                unloadRatio, slowTicks, endBurstDamage);
+                unloadRatio, slowTicks, endBurstDamage, techniqueId, rootCastId);
         zone.bornTick = now;
         zone.serverLevel = level;
         ZONES.add(zone);
@@ -291,11 +304,13 @@ public final class FieldZones {
                 if (current.owner == null) {
                     current.owner = owner;
                 }
-                if (current.pressure <= 0f && zone.pressurePulse > 0f) {
+                if (current.pressureSource == null && zone.pressurePulse > 0f) {
                     current.pressure = zone.pressurePulse;
+                    current.pressureSource = zone;
                 }
-                if (current.erosion <= 0f && zone.erosionPulse > 0f) {
+                if (current.erosionSource == null && zone.erosionPulse > 0f) {
                     current.erosion = zone.erosionPulse;
+                    current.erosionSource = zone;
                 }
                 if (!current.purify && zone.purify) {
                     current.purify = true;
@@ -320,10 +335,10 @@ public final class FieldZones {
                 current.living.clearFire();
             }
             if (current.pressure > 0f) {
-                TechniqueHits.hurt(current.living, current.owner, current.pressure);
+                hurtField(current.living, current.owner, current.pressureSource, current.pressure, "water");
             }
             if (current.erosion > 0f) {
-                TechniqueHits.hurt(current.living, current.owner, current.erosion);
+                hurtField(current.living, current.owner, current.erosionSource, current.erosion, "water");
             }
             if (current.wetnessGrant > 0) {
                 WetnessState.grant(current.living, current.wetnessGrant);
@@ -370,7 +385,36 @@ public final class FieldZones {
             if (living.getUUID().equals(zone.ownerId) || living.isSpectator()) {
                 continue;
             }
-            TechniqueHits.hurt(living, owner, zone.endBurstDamage);
+            hurtField(living, owner, zone, zone.endBurstDamage, "water");
+        }
+    }
+
+    /** 场地本体有真实术式和根时记账；缺任一身份时仍打原伤，不用内部名补记。 */
+    private static void hurtField(LivingEntity target, ServerPlayer owner, FieldZone zone,
+                                  float amount, String element) {
+        boolean water = "water".equals(element);
+        ElementDamageScope.ElementArm waterArm = water ? ElementDamageScope.armWater() : null;
+        ElementDamageScope.Boundary boundary = water ? ElementDamageScope.mark() : null;
+        try {
+        if (zone == null || zone.techniqueId == null || zone.techniqueId.isBlank()
+                || zone.rootCastId == null || !Float.isFinite(amount) || amount <= 0.0F) {
+            TechniqueHits.hurt(target, owner, amount);
+            return;
+        }
+        long roundIndex = zone.pulseOrdinal;
+        zone.pulseOrdinal += 1L;
+        UUID reportCast = TrainingDamage.round(zone.rootCastId, zone.hostId, roundIndex);
+        TechniqueHits.bindAttribution(owner.getUUID(), zone.techniqueId, element, amount);
+        try (TrainingDamage.Scope castScope = TrainingDamage.cast(reportCast)) {
+            TechniqueHits.hurt(target, owner, amount);
+        } finally {
+            TechniqueHits.clearAttribution();
+        }
+        } finally {
+            if (water) {
+                ElementDamageScope.restore(boundary);
+                ElementDamageScope.disarm(waterArm);
+            }
         }
     }
 
@@ -390,6 +434,8 @@ public final class FieldZones {
         ServerPlayer owner;
         float pressure;
         float erosion;
+        FieldZone pressureSource;
+        FieldZone erosionSource;
         boolean purify;
         int wetnessGrant;
         float pullStrength;

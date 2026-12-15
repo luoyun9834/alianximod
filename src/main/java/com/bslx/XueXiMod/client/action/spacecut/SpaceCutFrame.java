@@ -4,12 +4,15 @@ import java.util.UUID;
 
 import com.bslx.XueXiMod.animation.core.math.OpenMatrix4f;
 
+import net.minecraft.resources.ResourceLocation;
+
 /**
  * 一帧已经合成并换到玩家模型空间的左腰右拔。
  * 旋转是合成之后的 S*R*S，平移是 (x, 24-y, z)，单位是模型像素。
  */
 public final class SpaceCutFrame {
     private final UUID ownerId;
+    private final ResourceLocation actionId;
     private final float elapsedSeconds;
     private final SpaceCutBone body;
     private final SpaceCutBone head;
@@ -30,6 +33,7 @@ public final class SpaceCutFrame {
 
     SpaceCutFrame(
             UUID ownerId,
+            ResourceLocation actionId,
             float elapsedSeconds,
             SpaceCutBone body,
             SpaceCutBone head,
@@ -44,6 +48,7 @@ public final class SpaceCutFrame {
             float bladeY,
             float bladeZ) {
         this.ownerId = ownerId;
+        this.actionId = actionId;
         this.elapsedSeconds = elapsedSeconds;
         this.body = body;
         this.head = head;
@@ -61,6 +66,10 @@ public final class SpaceCutFrame {
 
     public UUID ownerId() {
         return this.ownerId;
+    }
+
+    public ResourceLocation actionId() {
+        return this.actionId;
     }
 
     public float elapsedSeconds() {

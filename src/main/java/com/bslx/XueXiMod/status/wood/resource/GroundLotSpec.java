@@ -14,5 +14,10 @@ public record GroundLotSpec(
         int potentialUnits,
         long lifeTicks,
         ResourceKey<Level> dimension,
-        Vec3 position) {
+        Vec3 position,
+        int petalPieces) {
+    public GroundLotSpec(FlowerKind flower, int effectiveUnits, int potentialUnits, long lifeTicks,
+                         ResourceKey<Level> dimension, Vec3 position) {
+        this(flower, effectiveUnits, potentialUnits, lifeTicks, dimension, position, 0);
+    }
 }

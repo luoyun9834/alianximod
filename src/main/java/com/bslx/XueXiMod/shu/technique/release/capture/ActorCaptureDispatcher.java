@@ -10,23 +10,26 @@ import com.bslx.XueXiMod.shu.balance.BalanceSide;
 import com.bslx.XueXiMod.shu.technique.ChainStructureEpoch;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
+import com.bslx.XueXiMod.shu.technique.chain.ChainSegment;
+import com.bslx.XueXiMod.shu.technique.chain.TechniqueChain;
 import com.bslx.XueXiMod.shu.technique.release.clone.CloneBalance;
-import com.bslx.XueXiMod.shu.technique.release.clone.capture.ActorPayloadAdapter;
-import com.bslx.XueXiMod.shu.technique.release.clone.capture.ActorPayloadRegistry;
-import com.bslx.XueXiMod.shu.technique.release.clone.capture.CaptureQuote;
-import com.bslx.XueXiMod.shu.technique.release.clone.capture.CaptureQuoteContext;
-import com.bslx.XueXiMod.shu.technique.release.clone.capture.PayloadQuoteFault;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CapturedAttackSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.ClonePositionPolicy;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneResults;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneService;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.PreparedCapture;
+import com.bslx.XueXiMod.shu.technique.release.clone.water.WaterPhantomPayload;
+import com.bslx.XueXiMod.shu.technique.release.clone.water.WaterPhantomPayloadPolicy;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneSpawnAuthority;
 import com.bslx.XueXiMod.skill.Skill;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -78,30 +81,36 @@ public final class ActorCaptureDispatcher {
             return refused(refusal, playerText);
         }
         int payloadIndex = plan.payloadOriginalIndexes().get(0);
-        Technique host = skill.getTechniques().get(plan.captureOriginalIndex());
+        int hostIndex = plan.captureOriginalIndex();
+        Technique host = skill.getTechniques().get(hostIndex);
         Technique payload = skill.getTechniques().get(payloadIndex);
         ReleaseDefinition hostDefinition = ReleaseRegistry.get(host.getId());
-        ActorPayloadAdapter adapter = ActorPayloadRegistry.find(payload.getId());
-        if (hostDefinition == null || adapter == null || adapter.version() != plan.adapterVersion()) {
+        ReleaseDefinition payloadDefinition = ReleaseRegistry.get(payload.getId());
+        if (hostDefinition == null || payloadDefinition == null || !WaterPhantomPayloadPolicy.accepts(payload)) {
             return refused(CaptureRefusal.CAPTURE_ADAPTER_CHANGED, ActorCaptureTexts.ADAPTER);
         }
         if (!finite(input.feetPosition()) || !finite(input.eyePosition()) || !ClonePositionPolicy.unit(input.lookUnit())) {
             return refused(CaptureRefusal.CAPTURE_GEOMETRY_INVALID, ActorCaptureTexts.GEOMETRY);
         }
-        CaptureQuote quote = adapter.freezeQuote(new CaptureQuoteContext(
-                payload,
-                input.weaponCopy(),
-                input.weaponBonus(),
-                input.attributeDamageBonus(),
-                plan.embryoCopy(),
-                plan.structureEpoch()));
-        if (quote == null || !quote.accepted()) {
-            return refused(mapFault(quote == null ? null : quote.fault()),
-                    quote == null || quote.playerText().isBlank()
-                            ? ActorCaptureTexts.STRUCTURE : quote.playerText());
+        CaptureReactions reactions = CaptureReactions.resolve(skill, plan);
+        ChainSegment payloadSegment = payloadSegment(skill, payloadIndex);
+        if (payloadSegment == null) {
+            return refused(CaptureRefusal.CAPTURE_UNSUPPORTED_PAYLOAD, ActorCaptureTexts.STRUCTURE);
         }
-        if (quote.adapterVersion() != adapter.version() || quote.configuredDamage() == null) {
-            return refused(CaptureRefusal.CAPTURE_ADAPTER_CHANGED, ActorCaptureTexts.ADAPTER);
+        Integer payloadMana = quoteMana(skill, plan);
+        if (payloadMana == null) {
+            return refused(CaptureRefusal.CAPTURE_INVALID_QUOTE, ActorCaptureTexts.QUOTE_OVERFLOW);
+        }
+        int payloadCooldown = quoteCooldown(skill, plan, reactions);
+        if (payloadCooldown < 0) {
+            return refused(CaptureRefusal.CAPTURE_INVALID_QUOTE, ActorCaptureTexts.COOLDOWN_OVERFLOW);
+        }
+        WaterPhantomPayload frozenPayload;
+        try {
+            frozenPayload = WaterPhantomPayload.freeze(
+                    skill, plan.restoredOriginalIndexes(), payloadIndex, payloadMana, payloadCooldown);
+        } catch (RuntimeException unused) {
+            return refused(CaptureRefusal.CAPTURE_UNSUPPORTED_PAYLOAD, ActorCaptureTexts.STRUCTURE);
         }
         int spawnMana;
         int spawnCooldown;
@@ -116,11 +125,11 @@ public final class ActorCaptureDispatcher {
         } catch (BalanceException unused) {
             return refused(CaptureRefusal.CAPTURE_INVALID_QUOTE, ActorCaptureTexts.QUOTE_UNAVAILABLE);
         }
-        Integer totalMana = narrowNonNegative(spawnMana, quote.configuredMana());
+        Integer totalMana = narrowNonNegative(spawnMana, payloadMana);
         if (totalMana == null) {
             return refused(CaptureRefusal.CAPTURE_INVALID_QUOTE, ActorCaptureTexts.QUOTE_OVERFLOW);
         }
-        Integer unscaledCooldown = narrowNonNegative(spawnCooldown, quote.configuredCooldownTicks());
+        Integer unscaledCooldown = narrowNonNegative(reactions.hostCooldown(spawnCooldown), payloadCooldown);
         if (unscaledCooldown == null) {
             return refused(CaptureRefusal.CAPTURE_INVALID_QUOTE, ActorCaptureTexts.COOLDOWN_OVERFLOW);
         }
@@ -148,17 +157,19 @@ public final class ActorCaptureDispatcher {
                     BODY_HEALTH,
                     new CapturedAttackSnapshot(
                             payload.getId(),
-                            adapter.version(),
+                            1,
                             plan.structureEpoch(),
                             owner.getUUID(),
                             UUID.randomUUID(),
-                            quote.configuredDamage(),
-                            quote.depthBlocks(),
-                            quote.heightBlocks(),
-                            quote.widthBlocks(),
-                            quote.lifetimeTicks(),
-                            quote.configuredMana(),
-                            quote.configuredCooldownTicks()),
+                            com.bslx.XueXiMod.shu.balance.ConfiguredDamage.retained(0.0F),
+                            1.0D,
+                            1.0D,
+                            1.0D,
+                            reactions.payloadFlightSpeed(hostDefinition, payloadDefinition),
+                            1,
+                            payloadMana,
+                            payloadCooldown),
+                    frozenPayload,
                     plan.structureEpoch());
         } catch (IllegalArgumentException unused) {
             return refused(CaptureRefusal.CAPTURE_GEOMETRY_INVALID, ActorCaptureTexts.GEOMETRY);
@@ -168,6 +179,7 @@ public final class ActorCaptureDispatcher {
             return mapSpawn(spawned);
         }
         CaptureAcceptanceLedger.record(owner.getUUID(), owner.getServer(), input.serverGameTick());
+        DaojueCastPose.published(owner);
         return new CaptureDispatchResult(true, false, null, "", host, unscaledCooldown, spawned.handle());
     }
 
@@ -180,7 +192,8 @@ public final class ActorCaptureDispatcher {
                 && fresh.adapterKey().equals(offered.adapterKey())
                 && fresh.payloadOriginalIndexes().equals(offered.payloadOriginalIndexes())
                 && fresh.consumedOriginalIndexes().equals(offered.consumedOriginalIndexes())
-                && fresh.chargedOriginalIndexes().equals(offered.chargedOriginalIndexes());
+                && fresh.chargedOriginalIndexes().equals(offered.chargedOriginalIndexes())
+                && fresh.restoredOriginalIndexes().equals(offered.restoredOriginalIndexes());
     }
 
     private static CaptureDispatchResult mapSpawn(CloneResults.SpawnResult spawned) {
@@ -203,19 +216,6 @@ public final class ActorCaptureDispatcher {
         return refused(CaptureRefusal.CAPTURE_OWNER_UNAVAILABLE, ActorCaptureTexts.OWNER);
     }
 
-    private static CaptureRefusal mapFault(PayloadQuoteFault fault) {
-        if (fault == PayloadQuoteFault.GEOMETRY) {
-            return CaptureRefusal.CAPTURE_GEOMETRY_INVALID;
-        }
-        if (fault == PayloadQuoteFault.INVALID_QUOTE) {
-            return CaptureRefusal.CAPTURE_INVALID_QUOTE;
-        }
-        if (fault == PayloadQuoteFault.ADAPTER_MISMATCH) {
-            return CaptureRefusal.CAPTURE_ADAPTER_CHANGED;
-        }
-        return CaptureRefusal.CAPTURE_UNSUPPORTED_PAYLOAD;
-    }
-
     private static Integer narrowNonNegative(int leftAmount, int rightAmount) {
         long combined = (long) leftAmount + (long) rightAmount;
         if (leftAmount < 0 || rightAmount < 0 || combined < 0L || combined > Integer.MAX_VALUE) {
@@ -226,6 +226,55 @@ public final class ActorCaptureDispatcher {
 
     private static boolean finite(Vec3 point) {
         return point != null && Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z);
+    }
+
+    private static ChainSegment payloadSegment(Skill skill, int payloadIndex) {
+        for (ChainSegment segment : TechniqueChain.split(skill)) {
+            if (segment.actionIndex() == payloadIndex) {
+                return segment;
+            }
+        }
+        return null;
+    }
+
+    /** 载荷段和它原本一起恢复的修饰段各报一次，附魔仍随宿主段计入。 */
+    private static Integer quoteMana(Skill skill, CapturedStructurePlan plan) {
+        Set<Integer> restored = new HashSet<>(plan.restoredOriginalIndexes());
+        Integer total = 0;
+        for (ChainSegment segment : TechniqueChain.split(skill)) {
+            if (!restored.contains(segment.actionIndex())) {
+                continue;
+            }
+            Integer part = com.bslx.XueXiMod.network.WaterPhantomPayloadQuote.mana(skill, segment);
+            if (part == null) {
+                return null;
+            }
+            total = narrowNonNegative(total, part);
+            if (total == null) {
+                return null;
+            }
+        }
+        return total;
+    }
+
+    private static int quoteCooldown(Skill skill, CapturedStructurePlan plan, CaptureReactions reactions) {
+        Set<Integer> restored = new HashSet<>(plan.restoredOriginalIndexes());
+        int total = 0;
+        for (ChainSegment segment : TechniqueChain.split(skill)) {
+            if (!restored.contains(segment.actionIndex())) {
+                continue;
+            }
+            int part = com.bslx.XueXiMod.network.WaterPhantomPayloadQuote.cooldown(skill, segment, reactions);
+            if (part < 0) {
+                return -1;
+            }
+            Integer summed = narrowNonNegative(total, part);
+            if (summed == null) {
+                return -1;
+            }
+            total = summed;
+        }
+        return total;
     }
 
     private static CaptureDispatchResult refused(CaptureRefusal refusal, String playerText) {

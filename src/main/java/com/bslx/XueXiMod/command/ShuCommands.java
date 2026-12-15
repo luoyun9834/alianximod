@@ -18,6 +18,7 @@ import com.bslx.XueXiMod.shu.TechniqueManager;
 import com.bslx.XueXiMod.shu.TechniqueType;
 import com.bslx.XueXiMod.skill.Skill;
 import com.bslx.XueXiMod.skill.SkillType;
+import com.bslx.XueXiMod.training.TrainingTestCommands;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -39,7 +40,7 @@ import java.util.List;
  * /shu stone <id> - 用空白原胚刻指定术，给予术式
  * /shu list   - 列出所有已注册的术
  * /shu learn <id> - 学习指定术
- * /shu learn all - 学会全部需要学习的术式，并把剑术、法术熟练升到能解锁它们
+ * /shu learn all - 学会玩家目录里的全部术式；剑术、法术熟练升到正常上限，超上限的补许可
  * /shu reset  - 重置玩家术数据
  * /shu mana <上限> - 设置魔力上限并补满
  * /shu rank - 查看剑术和法术的熟练等级、熟练点
@@ -111,7 +112,7 @@ public class ShuCommands {
                 })
             )
 
-            // /shu learn all - 学会全部需要学习的术式
+            // /shu learn all - 学会玩家目录里的全部术式
             // /shu learn <id> - 学习术
             .then(Commands.literal("learn")
                 .then(Commands.literal("all")
@@ -290,6 +291,7 @@ public class ShuCommands {
                     .executes(commandContext -> setCooldownIgnored(commandContext, false)))
             )
             .then(CloneCommands.branch())
+            .then(TrainingTestCommands.branch())
         );
     }
 
@@ -496,20 +498,20 @@ public class ShuCommands {
         return 0;
     }
 
-    /** 复杂度大于 0 的术式进服不会自动学会。这里全部学会，并把对应熟练升到能解锁的等级。 */
+    /** 学会玩家目录里的全部术式。剑术、法术熟练升到正常上限，更高复杂度只补按编号的许可。 */
     private static int learnAllRequired(CommandContext<CommandSourceStack> commandContext) throws CommandSyntaxException {
         ServerPlayer player = commandContext.getSource().getPlayerOrException();
-        PlayerShuData data = PlayerShuData.get(player);
+        PlayerShuData current = PlayerShuData.get(player);
+        PlayerShuData prepared = PlayerShuData.get(player);
         int newlyLearned = 0;
-        int swordRequirement = data.getSwordLevel();
-        int magicRequirement = data.getMagicLevel();
+        int swordRequirement = prepared.getSwordLevel();
+        int magicRequirement = prepared.getMagicLevel();
         for (Technique technique : TechniqueManager.playerCatalog()) {
-            if (technique.getUnlockLevel() <= 0) {
-                continue;
-            }
-            if (!data.hasLearned(technique.getId())) {
-                data.learnTechnique(technique.getId());
-                newlyLearned++;
+            if (!prepared.hasLearned(technique.getId())) {
+                prepared.learnTechnique(technique.getId());
+                if (prepared.hasLearned(technique.getId())) {
+                    newlyLearned++;
+                }
             }
             if (technique.getType() == TechniqueType.SWORD) {
                 swordRequirement = Math.max(swordRequirement, technique.getComplexity());
@@ -519,19 +521,42 @@ public class ShuCommands {
         }
         int swordLevel = Math.min(PlayerShuData.TYPE_LEVEL_UPPER_BOUND, swordRequirement);
         int magicLevel = Math.min(PlayerShuData.TYPE_LEVEL_UPPER_BOUND, magicRequirement);
-        if (swordLevel != data.getSwordLevel()) {
-            data.setTypeRank(TechniqueType.SWORD, swordLevel, PlayerShuData.pointsAtLevel(swordLevel));
+        if (swordLevel > prepared.getSwordLevel()) {
+            int swordPoints = Math.max(prepared.getSwordUsage(), PlayerShuData.pointsAtLevel(swordLevel));
+            prepared.setTypeRank(TechniqueType.SWORD, swordLevel, swordPoints);
         }
-        if (magicLevel != data.getMagicLevel()) {
-            data.setTypeRank(TechniqueType.MAGIC, magicLevel, PlayerShuData.pointsAtLevel(magicLevel));
+        if (magicLevel > prepared.getMagicLevel()) {
+            int magicPoints = Math.max(prepared.getMagicUsage(), PlayerShuData.pointsAtLevel(magicLevel));
+            prepared.setTypeRank(TechniqueType.MAGIC, magicLevel, magicPoints);
         }
-        PlayerShuData.save(player, data);
+        for (Technique technique : TechniqueManager.playerCatalog()) {
+            if (!prepared.isUnlocked(technique)) {
+                prepared.grantDomainPermit(technique.getId());
+            }
+        }
+        if (!prepared.fitsClientPayload()) {
+            commandContext.getSource().sendFailure(Component.literal(
+                    "§c术式数据超过客户端单包上限，未保存、未同步"));
+            return 0;
+        }
+        boolean changed = newlyLearned > 0
+                || prepared.getSwordLevel() != current.getSwordLevel()
+                || prepared.getMagicLevel() != current.getMagicLevel()
+                || !prepared.getLearnedTechniqueIds().equals(current.getLearnedTechniqueIds())
+                || prepared.getSwordUsage() != current.getSwordUsage()
+                || prepared.getMagicUsage() != current.getMagicUsage()
+                || !prepared.getDomainPermitIds().equals(current.getDomainPermitIds());
+        if (changed) {
+            PlayerShuData.save(player, prepared);
+        }
         PlayerShuData refreshed = PlayerShuData.get(player);
         ModNetwork.sendToPlayer(player, new ShuSyncPacket(refreshed));
         int learnedCount = newlyLearned;
+        int swordShown = refreshed.getSwordLevel();
+        int magicShown = refreshed.getMagicLevel();
         commandContext.getSource().sendSuccess(() -> Component.literal("§a已学会 " + learnedCount
-                + " 条需要学习的术式。剑术熟练 " + refreshed.getSwordLevel()
-                + "，术法熟练 " + refreshed.getMagicLevel()), false);
+                + " 条术式。剑术熟练 " + swordShown
+                + "，术法熟练 " + magicShown), false);
         return learnedCount;
     }
 

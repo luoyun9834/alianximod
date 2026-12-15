@@ -59,6 +59,9 @@ public final class TechniqueChain {
                 || role == ChainRole.TRAJECTORY_TRACKING || role == ChainRole.TRAJECTORY_DROP
                 || role == ChainRole.TRAJECTORY_PARALLEL || role == ChainRole.TRAJECTORY_SCATTER
                 || role == ChainRole.RULE_TRIPLE || role == ChainRole.RULE_DUAL
+                || role == ChainRole.TRAJECTORY_PIERCING
+                || role == ChainRole.RULE_SEQUENTIAL_AMPLIFY
+                || role == ChainRole.RULE_GUIDED_RELEASE
                 || role == ChainRole.RULE_COOPERATIVE) {
             return true;
         }

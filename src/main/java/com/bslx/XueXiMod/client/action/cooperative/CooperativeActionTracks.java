@@ -72,6 +72,14 @@ public final class CooperativeActionTracks {
         return clipFor(actionId) != null;
     }
 
+    /** 资源重载后丢掉缓存。下一次采样重新读原文件，读不到就不再画。 */
+    public static void invalidate() {
+        slashClip = null;
+        spinClip = null;
+        slashMissing = false;
+        spinMissing = false;
+    }
+
     private static float authoredSeconds(Clip clip, int windupTicks, int recoveryTicks, float elapsedTicks) {
         float elapsed = elapsedTicks < 0.0F ? 0.0F : elapsedTicks;
         float recoverySpan = recoveryTicks < 1 ? 1.0F : recoveryTicks;

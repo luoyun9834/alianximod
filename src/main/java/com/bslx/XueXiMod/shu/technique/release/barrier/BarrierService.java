@@ -1,8 +1,10 @@
 package com.bslx.XueXiMod.shu.technique.release.barrier;
 
 import com.bslx.XueXiMod.player.MagicPool;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangEntity;
 import com.bslx.XueXiMod.shu.balance.BalanceKeys;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.enchant.EnchantmentSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
@@ -18,6 +20,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /** 同一波次先预检再一起放墙。任何一面放不下，这一波不移动、不扣生成费。 */
 public final class BarrierService {
@@ -73,9 +76,10 @@ public final class BarrierService {
         }
         ReleaseInput frozen = input == null ? ReleaseInput.BASE : input;
         BarrierDefinition derived = definition.withInput(frozen);
-        AxisAlignedWall wall = feet == null || look == null
-                ? placeBox(player.position(), player.getLookAngle(), player.getYRot(), derived)
-                : placeBox(feet, look, player.getYRot(), derived);
+        Vec3 feetAt = feet == null ? player.position() : feet;
+        Vec3 aim = look == null ? player.getLookAngle() : look;
+        double[] facing = horizontalFacing(aim, player.getYRot());
+        AxisAlignedWall wall = placeBox(feetAt, aim, player.getYRot(), derived);
         List<Shift> shifts = new ArrayList<>();
         if (!planShifts(level, wall, player, shifts)) {
             player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§c水墙里没有安全的让出位置，这次没有释放"));
@@ -112,6 +116,9 @@ public final class BarrierService {
                 }
                 body.configure(player.getUUID(), wall, lifeEnd,
                         now + definition.upkeepPeriod(), definition.upkeepCost(), snapshot, derived.deflectsProjectiles());
+                if (BarrierDefinition.CURTAIN_ID.equals(definition.balanceId())) {
+                    body.armAdvance(facing[0], facing[1], now);
+                }
                 if (!level.addFreshEntity(body)) {
                     rollback(spawned);
                     if (!reserved) {
@@ -119,6 +126,7 @@ public final class BarrierService {
                     }
                     return false;
                 }
+                DaojueCastPose.published(player);
                 spawned.add(body);
                 ACTIVE.add(body);
                 body.openDeflection();
@@ -182,6 +190,21 @@ public final class BarrierService {
         return ACTIVE;
     }
 
+    /** 道长水墙使用与玩家墙相同的安全让出预检。敌对者无法让出则返回假。 */
+    public static boolean planForNpc(ServerLevel level, AxisAlignedWall wall, DaozhangEntity caster) {
+        if (level == null || wall == null || caster == null) {
+            return false;
+        }
+        return planShifts(level, wall, caster.getUUID(), new ArrayList<>());
+    }
+
+    /** 水墙进世界后加入现有活动表。 */
+    public static void track(BarrierBody body) {
+        if (body != null && !ACTIVE.contains(body)) {
+            ACTIVE.add(body);
+        }
+    }
+
     /** 按玩家当前位置和视线算出基准墙盒。只计算，不放实体、不收费。 */
     public static AxisAlignedWall place(ServerPlayer player, BarrierDefinition definition) {
         return place(player, definition, ReleaseInput.BASE);
@@ -203,25 +226,10 @@ public final class BarrierService {
     }
 
     private static AxisAlignedWall placeBox(Vec3 feet, Vec3 look, float bodyYaw, BarrierDefinition definition) {
-        double flatReach = Math.sqrt(look.x * look.x + look.z * look.z);
-        double faceX;
-        double faceZ;
-        if (flatReach < 0.2) {
-            double radians = Math.toRadians(bodyYaw);
-            faceX = -Math.sin(radians);
-            faceZ = Math.cos(radians);
-        } else {
-            faceX = look.x / flatReach;
-            faceZ = look.z / flatReach;
-        }
-        boolean thinX = Math.abs(faceX) >= Math.abs(faceZ);
-        if (thinX) {
-            faceX = Math.signum(faceX == 0.0 ? 1.0 : faceX);
-            faceZ = 0.0;
-        } else {
-            faceZ = Math.signum(faceZ == 0.0 ? 1.0 : faceZ);
-            faceX = 0.0;
-        }
+        double[] facing = horizontalFacing(look, bodyYaw);
+        double faceX = facing[0];
+        double faceZ = facing[1];
+        boolean thinX = faceX != 0.0D;
         double centerX = feet.x + faceX * definition.forward();
         double centerZ = feet.z + faceZ * definition.forward();
         double bottom = feet.y;
@@ -235,14 +243,42 @@ public final class BarrierService {
         return new AxisAlignedWall(box);
     }
 
+    /** 墙面朝向。水平分量先归一，再吸到 X 或 Z 轴，保证薄墙仍然轴对齐。 */
+    private static double[] horizontalFacing(Vec3 look, float bodyYaw) {
+        Vec3 aim = look == null ? Vec3.ZERO : look;
+        double flatReach = Math.sqrt(aim.x * aim.x + aim.z * aim.z);
+        double faceX;
+        double faceZ;
+        if (flatReach < 0.2D) {
+            double radians = Math.toRadians(bodyYaw);
+            faceX = -Math.sin(radians);
+            faceZ = Math.cos(radians);
+        } else {
+            faceX = aim.x / flatReach;
+            faceZ = aim.z / flatReach;
+        }
+        if (Math.abs(faceX) >= Math.abs(faceZ)) {
+            faceX = Math.signum(faceX == 0.0D ? 1.0D : faceX);
+            faceZ = 0.0D;
+        } else {
+            faceZ = Math.signum(faceZ == 0.0D ? 1.0D : faceZ);
+            faceX = 0.0D;
+        }
+        return new double[] {faceX, faceZ};
+    }
+
     private static boolean planShifts(ServerLevel level, AxisAlignedWall wall, ServerPlayer caster, List<Shift> shifts) {
+        return caster != null && planShifts(level, wall, caster.getUUID(), shifts);
+    }
+
+    private static boolean planShifts(ServerLevel level, AxisAlignedWall wall, UUID ownerId, List<Shift> shifts) {
         AABB area = wall.box().inflate(1.0);
         for (LivingEntity living : level.getEntitiesOfClass(LivingEntity.class, area, Entity::isAlive)) {
             Entity root = living.getRootVehicle();
             if (!root.getBoundingBox().intersects(wall.box())) {
                 continue;
             }
-            if (ContactPolicy.mayBodyPass(caster.getUUID(), root)) {
+            if (ContactPolicy.mayBodyPass(ownerId, root)) {
                 continue;
             }
             if (alreadyShifted(shifts, root)) {

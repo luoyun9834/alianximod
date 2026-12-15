@@ -2,6 +2,7 @@
   "replace": false,
   "values": [
     "xueximod:water_prison_pressure",
-    "xueximod:rose_bleed"
+    "xueximod:rose_bleed",
+    "xueximod:wetness_suffocation"
   ]
 }

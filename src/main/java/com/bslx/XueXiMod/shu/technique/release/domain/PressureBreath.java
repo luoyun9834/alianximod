@@ -3,6 +3,7 @@ package com.bslx.XueXiMod.shu.technique.release.domain;
 import com.bslx.XueXiMod.XueXiMod;
 import com.bslx.XueXiMod.shu.technique.release.momentum.MomentumCreditPolicy;
 import com.bslx.XueXiMod.shu.technique.release.prison.PrisonService;
+import com.bslx.XueXiMod.status.WetnessL4Runtime;
 import com.bslx.XueXiMod.status.WetnessTiers;
 import net.minecraft.world.effect.MobEffectUtil;
 import net.minecraft.world.entity.LivingEntity;
@@ -85,21 +86,32 @@ public final class PressureBreath {
         return new BreathMath(true, consumeAmount);
     }
 
+    /**
+     * 深压在氧气降到 0 之前按倍率消耗，Forge 1.20.1 满氧 300 点因此 100 刻归零。
+     * 归零后恢复事件里的原版消耗，氧气到 -20 才首次扣血，之后仍隔 20 刻。
+     */
     @SubscribeEvent
-    /** 放大一次原版呼吸消耗。没有深压或潮湿加成时不改事件；牢笼抑制时直接返回。 */
     public static void onBreathe(LivingBreatheEvent event) {
         LivingEntity entity = event.getEntity();
         if (entity == null || entity.level().isClientSide()) {
             return;
         }
-        if (entity == null || resists(entity)) {
+        if (resists(entity)) {
+            return;
+        }
+        if (WetnessL4Runtime.levelFour(entity)) {
+            event.setCanBreathe(false);
+            event.setCanRefillAir(false);
+            event.setConsumeAirAmount(0);
             return;
         }
         if (PrisonService.suppressesEnhancedSuffocation(entity)) {
             return;
         }
-        float domainRate = 1f;
-        boolean covered = false;
+        boolean pressure = false;
+        float pressureRate = 1f;
+        float otherRate = 1f;
+        boolean otherCovered = false;
         for (DomainInstance domain : DomainService.active()) {
             DomainNativePolicy policy = domain.definition().nativePolicy();
             if (policy == null || policy.breathMultiplier() <= 1f) {
@@ -108,19 +120,38 @@ public final class PressureBreath {
             if (!DomainNative.hostileInside(domain, entity)) {
                 continue;
             }
-            covered = true;
-            if (policy.breathMultiplier() > domainRate) {
-                domainRate = policy.breathMultiplier();
+            if (DomainDefinition.PRESSURE_ID.equals(domain.definition().balanceId())) {
+                pressure = true;
+                if (policy.breathMultiplier() > pressureRate) {
+                    pressureRate = policy.breathMultiplier();
+                }
+                continue;
+            }
+            otherCovered = true;
+            if (policy.breathMultiplier() > otherRate) {
+                otherRate = policy.breathMultiplier();
             }
         }
-        int wetnessRate = WetnessTiers.of(entity).breathMultiplier();
-        BreathMath breathMath = combineBreath(event.getConsumeAirAmount(), covered ? domainRate : 1f, wetnessRate);
-        if (!breathMath.denyBreath()) {
+        int consume = event.getConsumeAirAmount();
+        boolean denyBreath;
+        if (pressure) {
+            denyBreath = true;
+            if (entity.getAirSupply() > 0 && consume > 0) {
+                int speed = Math.max(1, Math.round(pressureRate));
+                consume = consume * speed;
+            }
+        } else {
+            int wetnessRate = WetnessTiers.of(entity).breathMultiplier();
+            BreathMath breathMath = combineBreath(consume, otherCovered ? otherRate : 1f, wetnessRate);
+            denyBreath = breathMath.denyBreath();
+            consume = breathMath.consumeAmount();
+        }
+        if (!denyBreath) {
             return;
         }
         event.setCanBreathe(false);
         event.setCanRefillAir(false);
-        event.setConsumeAirAmount(breathMath.consumeAmount());
+        event.setConsumeAirAmount(consume);
     }
 
     /** 为深压窒息打开溺水水势抑制。未标记时不入栈。 */

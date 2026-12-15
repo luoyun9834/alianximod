@@ -16,6 +16,7 @@ import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceEnchantSlice;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceHitCommit;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
+import com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit;
 import com.bslx.XueXiMod.shu.technique.release.contact.ContactPolicy;
 import com.bslx.XueXiMod.shu.technique.release.fire.ResourceEffectKeys;
 import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
@@ -74,7 +75,9 @@ public final class DomainEnchantPulse {
                 if (receipt != null) {
                     receipt.retainShare(price);
                 }
+                ConsumableHit.finish(owner);
             } catch (RuntimeException failure) {
+                ConsumableHit.finish(owner);
                 if (receipt != null) {
                     receipt.refund(owner);
                 }
@@ -119,12 +122,16 @@ public final class DomainEnchantPulse {
                 ^ domain.instanceId().getLeastSignificantBits();
         return new UUID(domain.instanceId().getMostSignificantBits(), mixed);
     }
+
     private static int quoted(String typeId) {
         EnchantmentDefinition definition = EnchantmentRegistry.get(typeId);
         if (definition == null) {
             return 0;
         }
         int explicit = ResourceEnchantCatalog.explicitManaPrice(typeId);
+        if (explicit < 0) {
+            explicit = definition.explicitManaCost();
+        }
         int raw = explicit >= 0 ? explicit : Math.max(0, definition.magicDamage(
                 ElementReaction.of(ShuAttribute.NONE, definition.element())));
         if (!BalanceRegistry.isSealed() || !BalanceRegistry.isDeclared(typeId, BalanceKeys.MANA_COST)) {
@@ -167,8 +174,10 @@ public final class DomainEnchantPulse {
                 continue;
             }
             seen = targetId;
-            HitVerdict verdict = TechniqueHits.classifyConfirmed(target, owner, snapshot.contactDamage,
-                    TechniqueHits.Landing.RESPECT_INVULNERABILITY, snapshot.tideSuccess());
+            HitVerdict verdict = ConsumableHit.classify(target, owner, snapshot.contactDamage, snapshot.tideSuccess(), snapshot,
+                    delivered -> TechniqueHits.classifyConfirmed(target, owner, delivered,
+                            TechniqueHits.Landing.RESPECT_INVULNERABILITY, snapshot.tideSuccess()));
+            ConsumableHit.afterQualified(owner, target, verdict != null && verdict.continues(), snapshot);
             if (verdict == null || !verdict.continues()) {
                 continue;
             }

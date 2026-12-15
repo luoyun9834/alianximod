@@ -21,7 +21,16 @@ public record GroundFragmentView(
         String dimensionId,
         double coordX,
         double coordY,
-        double coordZ) {
+        double coordZ,
+        int petalPieces) {
+    public GroundFragmentView(UUID fragmentId, int revision, UUID rootId, int rootSerial, UUID batchId,
+                              long batchSerial, UUID ownerId, ResourceOrigin origin, FlowerKind flower,
+                              int lowInclusive, int highExclusive, int effectiveUnits, int potentialUnits,
+                              long expireGameTime, String dimensionId, double coordX, double coordY, double coordZ) {
+        this(fragmentId, revision, rootId, rootSerial, batchId, batchSerial, ownerId, origin, flower,
+                lowInclusive, highExclusive, effectiveUnits, potentialUnits, expireGameTime, dimensionId,
+                coordX, coordY, coordZ, 0);
+    }
 
     public int length() {
         return highExclusive - lowInclusive;

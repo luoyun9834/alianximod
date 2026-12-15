@@ -175,6 +175,14 @@ public final class ActionVisualCatalog {
                 SlashAlignmentScope.UPPER_BODY_SLASH,
                 "原创水平。三拍各自有蓄力、击中、收势，采样在 30%、45%、60%。轴是重定向后的右臂方向。前向与模型 -Z 同半球。");
         registerBlade(OriginalHumanoid.SPACE_CUT_ID, true, false, SlashAlignmentScope.UPPER_BODY_SLASH);
+        registerBlade(com.bslx.XueXiMod.shu.technique.effects.TideSeverEffect.REVERSE_UPCUT_ID,
+                true, false, SlashAlignmentScope.UPPER_BODY_SLASH);
+        registerBlade(com.bslx.XueXiMod.shu.technique.effects.FirePickLampEffect.RISE_ACTION_ID,
+                true, false, SlashAlignmentScope.UPPER_BODY_SLASH);
+        registerBlade(com.bslx.XueXiMod.shu.technique.effects.SwordGuardEffect.CROSS_GUARD_ID,
+                true, false, SlashAlignmentScope.UPPER_BODY_SLASH);
+        registerBlade(com.bslx.XueXiMod.shu.technique.effects.SwordLightEffect.HAND_ID,
+                true, false, SlashAlignmentScope.UPPER_BODY_SLASH);
         registerBlade(CooperativeActionIds.OBLIQUE_SLASH, true, false, SlashAlignmentScope.UPPER_BODY_SLASH);
         registerBlade(CooperativeActionIds.SPIN, true, false, SlashAlignmentScope.UPPER_BODY_SLASH);
         registerBlade(ResourceLocation.fromNamespaceAndPath("epicfight", "biped/combat/sword_auto1"), true, false,

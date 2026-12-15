@@ -23,6 +23,7 @@ public final class HostGroupContext {
     private final int spawnCount;
     private final HostGroupListener listener;
     private final List<TechniqueHitEntity> published = new ArrayList<>();
+    private int visualPublications;
     private Vec3 frozenLook;
     private boolean failed;
     private boolean casterNoted;
@@ -154,6 +155,13 @@ public final class HostGroupContext {
         }
     }
 
+    /** 没有攻击体积的视觉动作也记一份，避免宿主组因份数不齐丢弃姿态。 */
+    public void stagePublished(VisualPublication publication) {
+        if (publication != null) {
+            visualPublications++;
+        }
+    }
+
     /** 把施法者治疗请求记一次。 */
     public void noteCaster(ServerPlayer player, CastFrame frame) {
         if (casterNoted || player == null || frame == null) {
@@ -178,7 +186,8 @@ public final class HostGroupContext {
             return receipt;
         }
         boolean parentClosed = hostCast != null && hostCast.closed();
-        boolean accepted = !ownerLeft && !parentClosed && !failed && published.size() == requiredSpawns && requiredSpawns > 0;
+        int completed = published.size() + visualPublications;
+        boolean accepted = !ownerLeft && !parentClosed && !failed && completed == requiredSpawns && requiredSpawns > 0;
         if (!accepted) {
             discardPublished();
             finishHeavy(player, false);
@@ -235,5 +244,9 @@ public final class HostGroupContext {
             }
         }
         published.clear();
+    }
+
+    /** 只计份数的视觉发布。它不是攻击实体，也不参与命中。 */
+    public static final class VisualPublication {
     }
 }

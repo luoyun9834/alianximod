@@ -3,6 +3,7 @@ package com.bslx.XueXiMod.mixin;
 import com.bslx.XueXiMod.shu.technique.release.prison.PrisonMotion;
 import com.bslx.XueXiMod.shu.technique.release.prison.PrisonRandomGate;
 import com.bslx.XueXiMod.shu.technique.release.prison.PrisonRuntime;
+import com.bslx.XueXiMod.status.WetnessL4Runtime;
 import com.bslx.XueXiMod.registry.ModMobEffects;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.damagesource.DamageSource;
@@ -24,6 +25,11 @@ public abstract class PrisonLivingMixin {
     @Inject(method = "jumpFromGround()V", at = @At("HEAD"), cancellable = true)
     private void xuexiPrisonJump(CallbackInfo callback) {
         LivingEntity self = (LivingEntity) (Object) this;
+        if (WetnessL4Runtime.pinsUndead(self)) {
+            self.setDeltaMovement(0.0D, Math.min(self.getDeltaMovement().y, WetnessL4Runtime.SINK_SPEED), 0.0D);
+            callback.cancel();
+            return;
+        }
         if (self.hasEffect(ModMobEffects.ROSE_BIND.get())) {
             callback.cancel();
             return;
@@ -46,6 +52,12 @@ public abstract class PrisonLivingMixin {
 
     @Inject(method = "jumpInLiquid(Lnet/minecraft/tags/TagKey;)V", at = @At("HEAD"), cancellable = true)
     private void xuexiPrisonJumpLiquid(TagKey<Fluid> fluidTag, CallbackInfo callback) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (WetnessL4Runtime.pinsUndead(self)) {
+            self.setDeltaMovement(0.0D, Math.min(self.getDeltaMovement().y, WetnessL4Runtime.SINK_SPEED), 0.0D);
+            callback.cancel();
+            return;
+        }
         if (!PrisonMotion.locks((Entity) (Object) this)) {
             return;
         }
@@ -76,6 +88,9 @@ public abstract class PrisonLivingMixin {
     @Inject(method = "onEffectRemoved(Lnet/minecraft/world/effect/MobEffectInstance;)V", at = @At("HEAD"))
     private void xuexiPrisonEffectRemoved(MobEffectInstance instance, CallbackInfo callback) {
         PrisonRuntime.onWetRemoved((LivingEntity) (Object) this, instance);
+        if (instance != null && instance.getEffect() == ModMobEffects.ROSE_BIND.get()) {
+            com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime.onBindRemoved((LivingEntity) (Object) this);
+        }
     }
 
     @Redirect(method = "die(Lnet/minecraft/world/damagesource/DamageSource;)V",

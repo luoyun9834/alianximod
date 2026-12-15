@@ -1,0 +1,19 @@
+{
+  "vertex": "xueximod:world_fx_fullscreen",
+  "fragment": "xueximod:world_fx_depths",
+  "attributes": [
+    "Position"
+  ],
+  "samplers": [
+    {
+      "name": "Opaque"
+    },
+    {
+      "name": "Items"
+    },
+    {
+      "name": "Weather"
+    }
+  ],
+  "uniforms": []
+}

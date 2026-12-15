@@ -4,9 +4,8 @@ package com.bslx.XueXiMod.shu.technique.release.capture;
  * 捕获拒绝和草稿的玩家文字。装配与释放共用这些句子。
  */
 public final class ActorCaptureTexts {
-    public static final String STRUCTURE = "水幻形后仅支持一段已适配水系攻击；本版支持薄水切";
-    public static final String MISSING_NEXT = "缺少支持的下一攻击";
-    public static final String EMBRYO = "原胚会改变这一发，本版不执行";
+    public static final String STRUCTURE = "水幻形后面要接一个已开放的伤害术式";
+    public static final String MISSING_NEXT = "水幻形后面还没有伤害术式";
     public static final String STAFF_ONLY = "该捕获术式只能装配在伞上并由此释放";
     public static final String CARRIER_SLOT = "这个剑术没有被完整捕获计划收走，不能从伞释放";
     public static final String TICK_LIMIT = "这一刻已经部署过水幻形";

@@ -3,6 +3,7 @@ package com.bslx.XueXiMod.shu.technique.release.payload;
 import com.bslx.XueXiMod.shu.technique.release.entity.ReleaseEntities;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -62,6 +63,7 @@ public final class ObstacleBodies {
         entity.setPos(anchor.x, anchor.y, anchor.z);
         level.addFreshEntity(entity);
         track(entity, across, across, tall);
+        DaojueCastPose.published(caster);
     }
 
     public static void tick(MinecraftServer server) {

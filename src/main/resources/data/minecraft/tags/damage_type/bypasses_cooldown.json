@@ -3,6 +3,10 @@
   "values": [
     "xueximod:fire_resource",
     "xueximod:rose_pierce",
-    "xueximod:rose_bleed"
+    "xueximod:rose_bleed",
+    "xueximod:peach_bloom",
+    "xueximod:wetness_steam_scald",
+    "xueximod:wetness_conduct",
+    "xueximod:wetness_suffocation"
   ]
 }

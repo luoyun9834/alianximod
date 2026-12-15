@@ -4,12 +4,12 @@ import com.bslx.XueXiMod.shu.technique.enchant.TideMarkSuccess;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceEnchantLoad;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceHitCommit;
 import com.bslx.XueXiMod.shu.technique.release.CastFrame;
-import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
 import com.bslx.XueXiMod.shu.technique.release.batch.ImpactPartition;
 import com.bslx.XueXiMod.shu.technique.release.batch.ResolvedHit;
 import com.bslx.XueXiMod.shu.technique.release.batch.RootCastBindings;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
 import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
@@ -187,7 +187,7 @@ public final class BatchFlightBook {
         }
         if (BatchCarrierIds.SPARK.equals(record.techniqueKey)
                 && hit.target().getRemainingFireTicks() < BatchCarrierIds.SPARK_BURN_TICKS) {
-            hit.target().setRemainingFireTicks(BatchCarrierIds.SPARK_BURN_TICKS);
+            hit.target().setSecondsOnFire(com.bslx.XueXiMod.shu.technique.release.fire.PeriodicBurn.burnSeconds());
         }
         if (!BatchCarrierIds.METEORITE.equals(record.techniqueKey)) {
             return;
@@ -286,7 +286,11 @@ public final class BatchFlightBook {
             if (record.hitClock != null && record.hitClock.alreadySeen(target.getUUID())) {
                 continue;
             }
-            HitVerdict verdict = TechniqueHits.classifyRespecting(target, owner, record.damage, record.tide);
+            UUID hostId = record.body == null ? owner.getUUID() : record.body.getUUID();
+            long roundIndex = record.hitClock == null ? 0L : record.hitClock.clockId().getLeastSignificantBits();
+            HitVerdict verdict = CarrierDamageAccount.classify(
+                    target, owner, record.trainingCastId, hostId, record.trainingTechniqueId,
+                    record.trainingElement, record.trainingDirectDamage, record.damage, record.tide, roundIndex);
             if (verdict == null || verdict == HitVerdict.INVALID_OR_CANCELLED || verdict == HitVerdict.PENDING
                     || !verdict.continues()) {
                 continue;
@@ -321,7 +325,7 @@ public final class BatchFlightBook {
         }
         ResourceEnchantLoad load = record.resourceLoad == null ? ResourceEnchantLoad.EMPTY : record.resourceLoad;
         ResourceHitCommit.commit(target, cast, owner, load, Math.max(0, record.bodyScaledBase),
-                Math.max(0, legacyPoints), true);
+                Math.max(0, legacyPoints), true, null, record.trainingCastId);
     }
 
     private static void bind(BatchFlightRecord record, TechniqueHitEntity body) {
@@ -334,7 +338,12 @@ public final class BatchFlightBook {
                 ? BatchCarrierIds.METEOR_DAMAGE : BatchCarrierIds.SPARK_DAMAGE;
         record.damage = frame != null && frame.damage > 0.0F ? frame.damage : fallback;
         record.tide = frame == null || frame.tideSuccess == null ? TideMarkSuccess.NONE : frame.tideSuccess;
+        record.trainingCastId = TrainingDamage.castId();
+        record.trainingTechniqueId = record.techniqueKey;
+        record.trainingElement = BatchCarrierIds.SPARK.equals(record.techniqueKey) ? "fire" : "physical";
+        record.trainingDirectDamage = TrainingDamage.directAmount(record.damage);
         record.legacyFixedPoints = frame == null ? 0 : Math.max(0, frame.seedPoints);
+        record.breakVolumeScale = frame == null ? 1.0F : frame.volumeScale();
         record.facing = body.forward() == null ? new Vec3(0.0D, 0.0D, 1.0D) : body.forward();
         BirthLayout.Slot slot = BirthLayout.current();
         if (slot == null) {

@@ -25,13 +25,22 @@ public final class BurnTrackState {
     private final long layerIdentity;
     private final int pricing;
     private final double furnaceSnapshot;
+    private final UUID trainingRootId;
 
     public BurnTrackState(String effectKey, boolean targetExclusive, UUID castId, UUID casterId, UUID targetId,
                           int amount, int tiers, int remainder, double furnaceBonus, int intervalTicks,
                           int ticksUntilNext, int segmentCursor, List<Double> damages) {
         this(effectKey, targetExclusive, castId, casterId, targetId, amount, tiers, remainder, furnaceBonus,
                 intervalTicks, ticksUntilNext, segmentCursor, damages, FuelMode.PREPAID, 0, 0.0d,
-                damages == null ? 0 : damages.size(), 0L, SharedSpec.FIXED_FULL, furnaceBonus);
+                damages == null ? 0 : damages.size(), 0L, SharedSpec.FIXED_FULL, furnaceBonus, null);
+    }
+
+    public BurnTrackState(String effectKey, boolean targetExclusive, UUID castId, UUID casterId, UUID targetId,
+                          int amount, int tiers, int remainder, double furnaceBonus, int intervalTicks,
+                          int ticksUntilNext, int segmentCursor, List<Double> damages, UUID trainingRootId) {
+        this(effectKey, targetExclusive, castId, casterId, targetId, amount, tiers, remainder, furnaceBonus,
+                intervalTicks, ticksUntilNext, segmentCursor, damages, FuelMode.PREPAID, 0, 0.0d,
+                damages == null ? 0 : damages.size(), 0L, SharedSpec.FIXED_FULL, furnaceBonus, trainingRootId);
     }
 
     public BurnTrackState(String effectKey, boolean targetExclusive, UUID castId, UUID casterId, UUID targetId,
@@ -39,6 +48,16 @@ public final class BurnTrackState {
                           int ticksUntilNext, int segmentCursor, List<Double> damages, String fuelMode,
                           int segmentDemand, double fullSegmentDamage, int segmentLimit, long layerIdentity,
                           int pricing, double furnaceSnapshot) {
+        this(effectKey, targetExclusive, castId, casterId, targetId, amount, tiers, remainder, furnaceBonus,
+                intervalTicks, ticksUntilNext, segmentCursor, damages, fuelMode, segmentDemand, fullSegmentDamage,
+                segmentLimit, layerIdentity, pricing, furnaceSnapshot, null);
+    }
+
+    public BurnTrackState(String effectKey, boolean targetExclusive, UUID castId, UUID casterId, UUID targetId,
+                          int amount, int tiers, int remainder, double furnaceBonus, int intervalTicks,
+                          int ticksUntilNext, int segmentCursor, List<Double> damages, String fuelMode,
+                          int segmentDemand, double fullSegmentDamage, int segmentLimit, long layerIdentity,
+                          int pricing, double furnaceSnapshot, UUID trainingRootId) {
         this.effectKey = effectKey;
         this.targetExclusive = targetExclusive;
         this.castId = castId;
@@ -59,6 +78,7 @@ public final class BurnTrackState {
         this.layerIdentity = layerIdentity;
         this.pricing = pricing;
         this.furnaceSnapshot = furnaceSnapshot;
+        this.trainingRootId = trainingRootId;
     }
 
     public BurnTrackState(String effectKey, boolean targetExclusive, UUID castId, UUID casterId, UUID targetId,
@@ -67,7 +87,7 @@ public final class BurnTrackState {
                           int segmentDemand, double fullSegmentDamage, int segmentLimit, long layerIdentity) {
         this(effectKey, targetExclusive, castId, casterId, targetId, amount, tiers, remainder, furnaceBonus,
                 intervalTicks, ticksUntilNext, segmentCursor, damages, fuelMode, segmentDemand, fullSegmentDamage,
-                segmentLimit, layerIdentity, SharedSpec.FIXED_FULL, furnaceBonus);
+                segmentLimit, layerIdentity, SharedSpec.FIXED_FULL, furnaceBonus, null);
     }
 
     public String effectKey() {
@@ -156,5 +176,10 @@ public final class BurnTrackState {
 
     public double furnaceSnapshot() {
         return this.furnaceSnapshot;
+    }
+
+    /** 主动烧种的施放根。旧存档没有时保持空，不补造。 */
+    public UUID trainingRootId() {
+        return this.trainingRootId;
     }
 }

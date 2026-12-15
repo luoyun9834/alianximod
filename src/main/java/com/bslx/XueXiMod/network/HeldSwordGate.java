@@ -41,11 +41,23 @@ public final class HeldSwordGate {
 
     /** 整链里任一术式要求持剑、而主手不是剑时返回提示。没有要求则返回 null。 */
     public static String refusal(ItemStack weapon, List<Technique> techniques) {
+        return refusal(weapon, techniques, List.of());
+    }
+
+    /**
+     * 整链持剑校验。
+     * 例外下标只能是载体门已经核过的捕获载荷，普通剑术不跳过。
+     */
+    public static String refusal(ItemStack weapon, List<Technique> techniques, List<Integer> exemptIndexes) {
         if (techniques == null || weapon == null) {
             return null;
         }
         boolean needsSword = false;
-        for (Technique technique : techniques) {
+        for (int techniqueIndex = 0; techniqueIndex < techniques.size(); techniqueIndex++) {
+            if (exemptIndexes != null && exemptIndexes.contains(techniqueIndex)) {
+                continue;
+            }
+            Technique technique = techniques.get(techniqueIndex);
             if (technique == null) {
                 continue;
             }

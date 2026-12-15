@@ -35,18 +35,21 @@ final class FieldZone {
     final float unloadRatio;
     final int slowTicks;
     final float endBurstDamage;
+    final String techniqueId;
+    final UUID rootCastId;
     boolean closed;
     ContactEnchantState contact;
     int bornTick;
     ServerLevel serverLevel;
     final UUID hostId = UUID.randomUUID();
+    long pulseOrdinal;
 
     /** 冻结场地参数并按半径计算收招距离。不扣维护费，也不立即生效。 */
     FieldZone(UUID ownerId, ResourceKey<Level> dimension, Vec3 anchor, double radius,
               int expireTick, int nextUpkeepTick, int upkeepCost, int upkeepPeriod,
               Trajectory attachedPath, boolean attachedLock, boolean attachedTracking, float healAmount, float pullStrength,
               int wetnessGrant, boolean purify, float pressurePulse, float erosionPulse,
-              float unloadRatio, int slowTicks, float endBurstDamage) {
+              float unloadRatio, int slowTicks, float endBurstDamage, String techniqueId, UUID rootCastId) {
         this.ownerId = ownerId;
         this.dimension = dimension;
         this.anchor = anchor;
@@ -68,5 +71,7 @@ final class FieldZone {
         this.unloadRatio = unloadRatio;
         this.slowTicks = slowTicks;
         this.endBurstDamage = endBurstDamage;
+        this.techniqueId = techniqueId;
+        this.rootCastId = rootCastId;
     }
 }

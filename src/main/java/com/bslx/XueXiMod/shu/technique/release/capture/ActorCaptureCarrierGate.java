@@ -1,15 +1,12 @@
 package com.bslx.XueXiMod.shu.technique.release.capture;
 
-import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.TechniqueAccess;
-import com.bslx.XueXiMod.shu.TechniqueManager;
 import com.bslx.XueXiMod.shu.TechniqueType;
 import com.bslx.XueXiMod.shu.technique.release.ChainRole;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
-import com.bslx.XueXiMod.shu.technique.release.clone.capture.ActorPayloadAdapter;
-import com.bslx.XueXiMod.shu.technique.release.clone.capture.ActorPayloadRegistry;
+import com.bslx.XueXiMod.shu.technique.release.clone.water.WaterPhantomPayloadPolicy;
 import com.bslx.XueXiMod.skill.Skill;
 import org.jetbrains.annotations.Nullable;
 
@@ -63,35 +60,29 @@ public final class ActorCaptureCarrierGate {
         if (!technique.getId().equals(plan.payloadTechniqueId())) {
             return false;
         }
-        ActorPayloadAdapter adapter = ActorPayloadRegistry.find(technique.getId());
-        if (adapter == null || adapter.version() != plan.adapterVersion()
-                || adapter.techniqueId() == null || !adapter.techniqueId().equals(plan.adapterKey())
-                || technique.getAttribute() != adapter.attribute()) {
-            return false;
-        }
         ReleaseDefinition payloadDefinition = ReleaseRegistry.get(technique.getId());
-        if (payloadDefinition == null || payloadDefinition.role() != ChainRole.ATTACK) {
+        if (payloadDefinition == null || payloadDefinition.role() != ChainRole.ATTACK
+                || !WaterPhantomPayloadPolicy.accepts(technique)) {
             return false;
         }
         if (!TechniqueAccess.allowsPlayerUse(technique)) {
             return false;
         }
-        ActorCaptureContract hostContract = soleCaptureContract(adapter.attribute());
-        return hostContract != null && hostContract.carrierMode() == CaptureCarrierMode.STAFF_ONLY
-                && hostContract.capturedTypeExceptions().contains(technique.getType());
+        return technique.getType() == TechniqueType.SWORD;
     }
 
     private static CaptureCarrierCheck readyOrRefuse(Skill candidate, CapturedStructurePlan plan, boolean staffCarrier) {
         List<Technique> techniques = candidate.getTechniques();
-        if (plan.captureOriginalIndex() != 0 || plan.payloadOriginalIndexes().size() != 1
-                || techniques.size() != 2) {
+        if (plan.payloadOriginalIndexes().size() != 1) {
             return refused(CaptureRefusal.CAPTURE_COMPLEX_CHAIN, ActorCaptureTexts.STRUCTURE);
         }
-        Technique host = techniques.get(0);
         int payloadIndex = plan.payloadOriginalIndexes().get(0);
-        if (payloadIndex < 0 || payloadIndex >= techniques.size()) {
+        int hostIndex = plan.captureOriginalIndex();
+        if (hostIndex < 0 || hostIndex >= techniques.size()
+                || payloadIndex < 0 || payloadIndex >= techniques.size()) {
             return refused(CaptureRefusal.CAPTURE_UNSUPPORTED_PAYLOAD, ActorCaptureTexts.STRUCTURE);
         }
+        Technique host = techniques.get(hostIndex);
         Technique payload = techniques.get(payloadIndex);
         ReleaseDefinition hostDefinition = host == null ? null : ReleaseRegistry.get(host.getId());
         if (host == null || payload == null || hostDefinition == null || hostDefinition.actorCapture() == null) {
@@ -107,12 +98,10 @@ public final class ActorCaptureCarrierGate {
         if (!TechniqueAccess.allowsPlayerUse(host) || !TechniqueAccess.allowsPlayerUse(payload)) {
             return refused(CaptureRefusal.CAPTURE_UNSUPPORTED_PAYLOAD, TechniqueAccess.DENIAL_TEXT);
         }
-        if (candidate.getEmbryo(0) != ShuAttribute.NONE || candidate.getEmbryo(payloadIndex) != ShuAttribute.NONE) {
-            return refused(CaptureRefusal.CAPTURE_UNSUPPORTED_EMBRYO, ActorCaptureTexts.EMBRYO);
+        if (!WaterPhantomPayloadPolicy.accepts(payload)) {
+            return refused(CaptureRefusal.CAPTURE_UNSUPPORTED_PAYLOAD, ActorCaptureTexts.STRUCTURE);
         }
-        ActorCaptureContract sole = soleCaptureContract(declared.requiredAttribute());
-        if (sole == null || sole.capturedTypeExceptions() == null
-                || !sole.capturedTypeExceptions().equals(declared.capturedTypeExceptions())) {
+        if (payload.getType() == TechniqueType.SWORD && !staffCarrier) {
             return refused(CaptureRefusal.CAPTURE_INVALID_CARRIER_SLOT, ActorCaptureTexts.CARRIER_SLOT);
         }
         if (payload.getType() == TechniqueType.SWORD
@@ -132,12 +121,11 @@ public final class ActorCaptureCarrierGate {
             return false;
         }
         Technique host = techniques.get(0);
-        if (host == null || host.isEnchantment() || skill.getEmbryo(0) != ShuAttribute.NONE) {
+        if (host == null || host.isEnchantment() || !TechniqueAccess.allowsPlayerUse(host)) {
             return false;
         }
         ActorCaptureContract contract = contractOf(host);
         return contract.mode() == ActorCaptureMode.NEXT_SINGLE_ATTACK
-                && contract.carrierMode() == CaptureCarrierMode.STAFF_ONLY
                 && contract.maximumEntries() == 1
                 && contract.requiredAttribute() != null;
     }
@@ -157,33 +145,6 @@ public final class ActorCaptureCarrierGate {
             return ActorCaptureContract.NONE;
         }
         return definition.actorCapture();
-    }
-
-    private static @Nullable ActorCaptureContract soleCaptureContract(ShuAttribute requiredAttribute) {
-        if (requiredAttribute == null) {
-            return null;
-        }
-        ActorCaptureContract found = null;
-        for (Technique candidate : TechniqueManager.getAll()) {
-            if (candidate == null) {
-                continue;
-            }
-            ReleaseDefinition definition = ReleaseRegistry.get(candidate.getId());
-            if (definition == null || definition.actorCapture() == null) {
-                continue;
-            }
-            ActorCaptureContract contract = definition.actorCapture();
-            if (contract.mode() != ActorCaptureMode.NEXT_SINGLE_ATTACK
-                    || contract.carrierMode() != CaptureCarrierMode.STAFF_ONLY
-                    || contract.requiredAttribute() != requiredAttribute) {
-                continue;
-            }
-            if (found != null) {
-                return null;
-            }
-            found = contract;
-        }
-        return found;
     }
 
     private static CaptureCarrierCheck notApplicable() {

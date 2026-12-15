@@ -108,6 +108,7 @@ final class CapturedCasts {
             publishedState = state;
             state.deploymentLease = lease;
             state.capturedSnapshot = prepared.snapshot();
+            state.capturedPayload = prepared.payload();
             state.cosmeticOnly = prepared.immediate();
             state.frozenLook = prepared.lookUnit();
             state.occupiedToken = actionToken;
@@ -182,7 +183,8 @@ final class CapturedCasts {
         }
         CloneEntity actor = state.actor;
         CapturedAttackSnapshot snapshot = state.capturedSnapshot;
-        if (actor == null || actor.isRemoved() || snapshot == null || state.occupiedToken <= 0L
+        if (actor == null || actor.isRemoved() || snapshot == null || state.capturedPayload == null
+                || state.occupiedToken <= 0L
                 || actor.level() != runtime.server().getLevel(state.dimension)) {
             return false;
         }
@@ -194,8 +196,8 @@ final class CapturedCasts {
                 runtime.server().getTickCount());
         long executeTick = runtime.tick() + 1L;
         CapturedResponseTicket ticket = new CapturedResponseTicket(runtime.sessionToken(), state.ownerId,
-                snapshot.rootEventId(), lease.deploymentId(), state.occupiedToken, actorFrame, snapshot, executeTick,
-                executeTick + 1L, kind == CaptureTriggerKind.IMMEDIATE);
+                snapshot.rootEventId(), lease.deploymentId(), state.occupiedToken, actorFrame, snapshot,
+                state.capturedPayload, executeTick, executeTick + 1L, kind == CaptureTriggerKind.IMMEDIATE);
         if (!lease.transferToTicket()) {
             return false;
         }

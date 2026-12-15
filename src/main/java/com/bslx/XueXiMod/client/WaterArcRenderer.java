@@ -18,7 +18,7 @@ import org.joml.Matrix4f;
 public final class WaterArcRenderer extends RenderStateShard {
     private static final ResourceLocation SHEET = ResourceLocation.fromNamespaceAndPath(
             "xueximod", "textures/entity/xueximod/water_arc_slash.png");
-    private static final RenderType SHEET_MESH = RenderType.create(
+    private static final RenderType SHEET_MESH = WorldFxMaterial.wrap(RenderType.create(
             "xueximod_water_arc_sheet",
             DefaultVertexFormat.POSITION_COLOR_TEX,
             VertexFormat.Mode.QUADS,
@@ -32,7 +32,7 @@ public final class WaterArcRenderer extends RenderStateShard {
                     .setCullState(NO_CULL)
                     .setDepthTestState(LEQUAL_DEPTH_TEST)
                     .setWriteMaskState(COLOR_WRITE)
-                    .createCompositeState(false));
+                    .createCompositeState(false)), WorldFxMaterial.Kind.UNLIT);
 
     private WaterArcRenderer() {
         super("xueximod_water_arc_state", () -> {

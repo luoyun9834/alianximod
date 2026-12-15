@@ -5,6 +5,7 @@ import com.bslx.XueXiMod.shu.technique.enchant.EnchantmentSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.contact.ContactCarrier;
 import com.bslx.XueXiMod.shu.technique.release.contact.ContactEnchantState;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.status.WetnessState;
 import com.mojang.logging.LogUtils;
 import net.minecraft.server.MinecraftServer;
@@ -70,6 +71,7 @@ public final class PrisonRuntime {
             return rejected(operationId, caster, target, "occupied", frozenInput);
         }
         PrisonReservation reservation = new PrisonReservation(operationId, caster, target, true, "", frozenInput);
+        reservation.rememberRootCast(TrainingDamage.castId());
         PREPARED_TARGETS.put(target.getUUID(), operationId);
         SESSIONS.put(operationId, reservation);
         return reservation;
@@ -115,7 +117,8 @@ public final class PrisonRuntime {
                 bounds,
                 tier,
                 birthTick,
-                endTick);
+                endTick,
+                reservation.rootCastId());
         PrisonRecord prison = new PrisonRecord(view, PrisonShell.innerFor(bodyBox, shellScale), target, tier);
         reservation.markCommitted();
         PREPARED_TARGETS.remove(target.getUUID());
@@ -129,7 +132,7 @@ public final class PrisonRuntime {
             }
             PrisonEvents.created(view);
             if (prison.phase == Phase.COMMITTED && tier >= 4 && target.isAlive()) {
-                PrisonPressure.pulse(target);
+                prison.pulsePressure(target);
             }
         } catch (RuntimeException failure) {
             LOGGER.error("water prison commit follow-up failed for {}", view.prisonId(), failure);
@@ -526,6 +529,7 @@ public final class PrisonRuntime {
         private boolean settled;
         private boolean expiredWhileAway;
         private long nextPulse;
+        private long pressureOrdinal;
 
         private PrisonRecord(PrisonView view, AABB inner, LivingEntity prisoner, int tier) {
             this.view = view;
@@ -564,8 +568,15 @@ public final class PrisonRuntime {
             }
             if (this.tier >= 4 && gameTime >= this.nextPulse) {
                 this.nextPulse = gameTime + PrisonPressure.intervalTicks();
-                PrisonPressure.pulse(live);
+                pulsePressure(live);
             }
+        }
+
+        private void pulsePressure(LivingEntity target) {
+            long roundIndex = this.pressureOrdinal;
+            this.pressureOrdinal += 1L;
+            PrisonPressure.pulse(target, this.view.casterId(), this.view.rootCastId(),
+                    this.view.prisonId(), roundIndex);
         }
 
         private LivingEntity resolve(ServerLevel level) {

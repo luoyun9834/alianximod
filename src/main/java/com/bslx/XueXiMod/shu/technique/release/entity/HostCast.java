@@ -58,6 +58,19 @@ public final class HostCast {
         }
     }
 
+    /** 这位玩家是否还有未结束的父释放。只读，不改变持有次数。 */
+    public static HostCast currentOwned(UUID ownerId) {
+        if (ownerId == null) {
+            return null;
+        }
+        for (HostCast cast : OPEN.values()) {
+            if (ownerId.equals(cast.ownerId) && !cast.closed()) {
+                return cast;
+            }
+        }
+        return null;
+    }
+
     /** 关掉全部未结束的父释放。 */
     public static void closeAll() {
         List<HostCast> living = new ArrayList<>(OPEN.values());

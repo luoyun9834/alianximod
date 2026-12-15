@@ -23,13 +23,25 @@ public final class FireConsumption {
 
     public static Optional<SharedSpec> schedule(LivingEntity target, FireCastContext cast, String effectKey,
                                                 SpecSource source) {
-        return mountShared(target, cast, effectKey, source, false, false);
+        return mountShared(target, cast, effectKey, source, false, false, null);
+    }
+
+    /** 主动烧种。根在施放时捕获，缺根时仍挂原轨道，但不补训练身份。 */
+    public static Optional<SharedSpec> schedule(LivingEntity target, FireCastContext cast, String effectKey,
+                                                SpecSource source, UUID trainingRootId) {
+        return mountShared(target, cast, effectKey, source, false, false, trainingRootId);
     }
 
     /** 挂上等待为 0 的共享层，本方法不结算。调用方应在同拍所有挂载之后集中 settleOpening。 */
     public static Optional<SharedSpec> scheduleOpening(LivingEntity target, FireCastContext cast, String effectKey,
                                                        SpecSource source) {
-        return mountShared(target, cast, effectKey, source, true, false);
+        return mountShared(target, cast, effectKey, source, true, false, null);
+    }
+
+    /** 主动燎原烧种。首段仍由调用方集中结算，根随轨道保存。 */
+    public static Optional<SharedSpec> scheduleOpening(LivingEntity target, FireCastContext cast, String effectKey,
+                                                       SpecSource source, UUID trainingRootId) {
+        return mountShared(target, cast, effectKey, source, true, false, trainingRootId);
     }
 
     /**
@@ -37,6 +49,12 @@ public final class FireConsumption {
      * 同一施法、目标和效果键成功挂上之后不再挂第二次。满 8 层或不足 1 档时不占燃料、也不占这次声明。
      */
     public static Optional<SharedSpec> scheduleKindle(LivingEntity target, FireCastContext cast) {
+        return scheduleKindle(target, cast, null);
+    }
+
+    /** 主动引燃。根在挂载时捕获，之后各段仍用本体基数，不含炉心。 */
+    public static Optional<SharedSpec> scheduleKindle(LivingEntity target, FireCastContext cast,
+                                                     UUID trainingRootId) {
         if (!hostReady(target, cast)) {
             return Optional.empty();
         }
@@ -56,7 +74,7 @@ public final class FireConsumption {
             return Optional.empty();
         }
         Optional<SharedSpec> mounted = mountShared(target, cast, ResourceEffectKeys.KINDLE, KindlePlan::specify,
-                false, true);
+                false, true, trainingRootId);
         if (mounted.isPresent()) {
             cast.claimEffect(targetId, ResourceEffectKeys.KINDLE);
         }
@@ -68,7 +86,8 @@ public final class FireConsumption {
     }
 
     private static Optional<SharedSpec> mountShared(LivingEntity target, FireCastContext cast, String effectKey,
-                                                    SpecSource source, boolean openingDue, boolean rotateRemainder) {
+                                                    SpecSource source, boolean openingDue, boolean rotateRemainder,
+                                                    UUID trainingRootId) {
         if (!hostReady(target, cast) || source == null || !BurnSchedule.validKey(effectKey)) {
             return Optional.empty();
         }
@@ -92,13 +111,13 @@ public final class FireConsumption {
         boolean mounted;
         if (openingDue) {
             mounted = ledger.admitSharedOpening(effectKey, spec, cast.castId(), cast.casterId(), target.getUUID(),
-                    balance, remainder, furnaceBonus, 0L);
+                    balance, remainder, furnaceBonus, 0L, trainingRootId);
         } else if (rotateRemainder) {
             mounted = ledger.admitSharedRotating(effectKey, spec, cast.castId(), cast.casterId(), target.getUUID(),
-                    balance, remainder, furnaceBonus, 0L);
+                    balance, remainder, furnaceBonus, 0L, trainingRootId);
         } else {
             mounted = ledger.admitShared(effectKey, spec, cast.castId(), cast.casterId(), target.getUUID(),
-                    balance, remainder, furnaceBonus, 0L);
+                    balance, remainder, furnaceBonus, 0L, trainingRootId);
         }
         if (!mounted) {
             return Optional.empty();
@@ -110,6 +129,13 @@ public final class FireConsumption {
 
     public static Optional<FireSeedSnapshot> detonate(LivingEntity target, FireCastContext cast, int requested,
                                                       StrikePlanner planner) {
+        return detonate(target, cast, requested, planner, null, null);
+    }
+
+    /** 主动引爆。缺根、术式或正数本体份时仍打原火伤，不补记账。 */
+    public static Optional<FireSeedSnapshot> detonate(LivingEntity target, FireCastContext cast, int requested,
+                                                      StrikePlanner planner, UUID trainingRootId,
+                                                      String techniqueId) {
         if (!hostReady(target, cast) || planner == null || requested < 0) {
             return Optional.empty();
         }
@@ -121,7 +147,8 @@ public final class FireConsumption {
             return Optional.empty();
         }
         BurnComponent struck = chosen.component;
-        FireDamage.strikeOnce(target, taken.get().casterId(), chosen.settledDamage, struck.base(), true);
+        FireDamage.strikeDirect(target, taken.get().casterId(), chosen.settledDamage, struck.base(), true,
+                trainingRootId, techniqueId, chosen.directAmount);
         return taken;
     }
 
@@ -142,17 +169,34 @@ public final class FireConsumption {
         if (component == null) {
             return false;
         }
-        double rawDamage = FireLayer.combine(component.base(), component.resourceAboveOne(), snapshot.furnaceBonus());
-        if (!Double.isFinite(rawDamage) || rawDamage <= 0.0d) {
+        double furnaceBonus = snapshot.furnaceBonus();
+        double rawDamage = FireLayer.combine(component.base(), component.resourceAboveOne(), furnaceBonus);
+        double rawBase = FireLayer.combine(component.base(), component.resourceAboveOne(), 0.0d);
+        if (!Double.isFinite(rawDamage) || rawDamage <= 0.0d || !Double.isFinite(rawBase) || rawBase < 0.0d) {
             return false;
         }
         Optional<Double> settled = SpecialBalance.settleConfigured(SpecialBalance.LIAOLI, rawDamage);
+        Optional<Double> settledBase = SpecialBalance.settleConfigured(SpecialBalance.LIAOLI, rawBase);
         if (settled.isEmpty() || !FireLayer.acceptableSettled(settled.get())) {
             return false;
         }
         chosen.component = component;
         chosen.settledDamage = settled.get();
+        chosen.directAmount = directBase(settled.get(), settledBase.orElse(0.0d));
         return true;
+    }
+
+    /** 不含炉心的术式基数。合法 0 保留，并且不超过实际打出的金额。 */
+    private static float directBase(double settledDamage, double settledBase) {
+        if (!Double.isFinite(settledDamage) || settledDamage <= 0.0d || settledDamage > Float.MAX_VALUE
+                || !Double.isFinite(settledBase) || settledBase <= 0.0d) {
+            return 0.0F;
+        }
+        double bounded = Math.min(settledBase, settledDamage);
+        if (bounded > Float.MAX_VALUE) {
+            return 0.0F;
+        }
+        return (float) bounded;
     }
 
     private static boolean hostReady(LivingEntity target, FireCastContext cast) {
@@ -195,5 +239,6 @@ public final class FireConsumption {
     private static final class ChosenStrike {
         private BurnComponent component;
         private double settledDamage;
+        private float directAmount;
     }
 }

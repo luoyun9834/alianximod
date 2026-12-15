@@ -22,6 +22,8 @@ import net.minecraft.world.phys.Vec3;
 /** 身前先铺水面，再由中间一道斩击把水向两边推开。水本身不命中。 */
 public final class WaterYieldingEffect implements TechniqueEffect {
     public static final int SURFACE_TICKS = 10;
+    /** 柔带锚点离地抬升。确认版水面渲染读同一高度，不改铺水和斩击。 */
+    public static final double ANCHOR_LIFT = 1.15D;
     static final int LIFETIME = 32;
     static final double REACH = 7.0D;
     static final double SPAN = 0.7D;
@@ -42,7 +44,7 @@ public final class WaterYieldingEffect implements TechniqueEffect {
             return;
         }
         Vec3 ahead = flatAhead(cast.getLook());
-        Vec3 anchor = player.position().add(ahead.scale(1.15)).add(0.0, 1.15, 0.0);
+        Vec3 anchor = player.position().add(ahead.scale(1.15)).add(0.0, ANCHOR_LIFT, 0.0);
         TechniqueHitSpec spec = new TechniqueHitSpec();
         spec.techniqueId = technique.getId();
         spec.path = TechniqueHitSpec.Path.STILL_AIM;

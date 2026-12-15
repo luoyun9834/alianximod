@@ -17,6 +17,8 @@ import com.bslx.XueXiMod.client.action.mesh.SkinPalette;
 import com.bslx.XueXiMod.client.action.mesh.SkinWorkspacePool;
 import com.bslx.XueXiMod.client.action.skinned.attachments.AttachmentSupport;
 import com.bslx.XueXiMod.client.action.skinned.attachments.SkinAttachmentBridge;
+import com.bslx.XueXiMod.client.peach.PeachZhuozhuoStroke;
+import com.bslx.XueXiMod.client.peach.PeachZhuozhuoRig;
 
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -212,7 +214,10 @@ public final class SkinSession implements SkinBinding {
 
     private void chooseThird(Player player, PlayerRenderer renderer, float partialTick) {
         SkinAssets.recheckRegistry();
-        this.sample = ActionRenderQueries.inspectLive(player, partialTick);
+        boolean peachStroke = PeachZhuozhuoStroke.wantsSkinnedBody(player, partialTick);
+        this.sample = peachStroke
+                ? peachSample(player)
+                : ActionRenderQueries.inspectLive(player, partialTick);
         this.assets = SkinAssets.current();
         this.kind = kindOf(player);
         long generation = this.assets.resourceGeneration();
@@ -220,7 +225,7 @@ public final class SkinSession implements SkinBinding {
             this.plan = this.fallback(player, RenderPlan.Mode.VANILLA, "没有活动动作");
             return;
         }
-        if (!this.assets.usable(this.kind) || !this.assets.matches(this.sample.armature())) {
+        if (!this.assets.usable(this.kind) || (!peachStroke && !this.assets.matches(this.sample.armature()))) {
             String reason = this.assets.usable(this.kind)
                     ? "动作骨架和已发布皮肤骨架不一致，改为刚性回退"
                     : this.assets.diagnostic();
@@ -247,11 +252,14 @@ public final class SkinSession implements SkinBinding {
         }
         try {
             Pose pose = this.sample.pose();
-            if (pose == null || this.sample.armature() == null) {
+            if (pose == null || (!peachStroke && this.sample.armature() == null)) {
                 throw new IllegalArgumentException("pose missing");
             }
+            if (player != null) {
+                PeachZhuozhuoStroke.poseSkinned(player, pose, partialTick);
+            }
             this.mesh = this.assets.mesh(this.kind);
-            this.palette = SkinPalette.prepare(this.sample.armature(), pose);
+            this.palette = SkinPalette.prepare(peachStroke ? PeachZhuozhuoRig.armature() : this.sample.armature(), pose);
             String reason = SkinAttachmentBridge.armorPaletteReason(this.support, this.palette);
             if (reason != null) {
                 this.plan = this.fallback(player, RenderPlan.Mode.RIGID, "护甲调色板不兼容：" + reason);
@@ -393,5 +401,29 @@ public final class SkinSession implements SkinBinding {
         if (opened != null) {
             opened.close();
         }
+    }
+
+    private static ActionSampleContext peachSample(Player player) {
+        return ActionSampleContext.capture(
+                true,
+                player == null ? new java.util.UUID(0L, 0L) : player.getUUID(),
+                player == null ? -1 : player.getId(),
+                0L,
+                0L,
+                null,
+                null,
+                null,
+                "",
+                false,
+                0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F,
+                0.0F,
+                new Pose(),
+                0L,
+                PeachZhuozhuoStroke.strokeLength(),
+                0.0F,
+                -1,
+                0,
+                false,
+                0.0F);
     }
 }

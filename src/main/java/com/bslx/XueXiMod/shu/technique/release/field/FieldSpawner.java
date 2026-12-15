@@ -7,11 +7,14 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.Trajectory;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 球形场地生成服务。场地生成在身体中点，链上的索敌和弹道只附加，不改这个点。
@@ -74,15 +77,20 @@ public final class FieldSpawner {
         Vec3 anchor = anchorAt(player.position(), player.getBbHeight());
         boolean storedZone = anchor != null && player.level() instanceof ServerLevel;
         int made = 0;
+        UUID rootCastId = TrainingDamage.castId();
         while (made < copies) {
             FieldZones.add(player, anchor, definition.fieldRadius(), definition.fieldLifetimeTicks(),
                     definition.fieldUpkeepCost(), definition.fieldUpkeepPeriod(), attachedPath, attachedLock, attachedTracking,
                     definition.healAmount(), definition.pullStrength(), definition.wetnessGrant(),
                     definition.purifyOnHit(), definition.pressurePulse(), definition.erosionPulse(),
-                    definition.unloadRatio(), definition.slowTicks(), definition.endBurstDamage(), frozen);
+                    definition.unloadRatio(), definition.slowTicks(), definition.endBurstDamage(), frozen,
+                    definition.id(), rootCastId);
             made += 1;
             if (storedZone && attempt != null) {
                 attempt.reportAccepted();
+            }
+            if (storedZone) {
+                DaojueCastPose.published(player);
             }
         }
     }

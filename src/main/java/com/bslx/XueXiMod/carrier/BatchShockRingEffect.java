@@ -11,7 +11,6 @@ import com.bslx.XueXiMod.shu.technique.release.CastFrame;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
-import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.batch.BatchFollow;
 import com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitClock;
@@ -21,6 +20,7 @@ import com.bslx.XueXiMod.shu.technique.release.batch.OcclusionSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.batch.RootCastBindings;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
 import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -58,13 +58,16 @@ public final class BatchShockRingEffect implements TechniqueEffect {
         int legacyPoints = frame == null ? 0 : Math.max(0, frame.seedPoints);
         TideMarkSuccess tide = frame == null || frame.tideSuccess == null ? TideMarkSuccess.NONE : frame.tideSuccess;
         float damage = cast.getDamage() > 0.0F ? cast.getDamage() : BatchCarrierIds.RING_DAMAGE;
+        UUID trainingCastId = TrainingDamage.castId();
+        float directDamage = TrainingDamage.directAmount(damage);
         ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
         double outerRadius = definition != null ? definition.thickness() : BatchCarrierIds.RING_OUTER_RADIUS;
         double innerRadius = definition != null ? definition.birthVerticalHalf() : BatchCarrierIds.RING_INNER_RADIUS;
         double ringHeight = SpecialBalance.number(BatchCarrierIds.SHOCK_RING, BalanceKeys.BOX_HEIGHT, BatchCarrierIds.RING_HEIGHT);
         int ringLife = definition != null ? definition.lifetimeTicks() : BatchCarrierIds.RING_LIFE_TICKS;
         HitVerdict best = strike(serverLevel, player, point, damage, tide, innerRadius, outerRadius, ringHeight,
-                partition, occlusion, hitClock, resourceCommit, load, bodyScaledBase, rootCastId, legacyPoints);
+                partition, occlusion, hitClock, resourceCommit, load, bodyScaledBase, rootCastId, legacyPoints,
+                trainingCastId, directDamage);
         BatchCarrierVisual.spawn(serverLevel, point, BatchVisualShape.RING, BatchVisualTexture.SHOCK,
                 ringLife, (float) outerRadius, -1);
         spawnSilentBody(serverLevel, player, technique, cast, ringLife);
@@ -81,7 +84,17 @@ public final class BatchShockRingEffect implements TechniqueEffect {
                                      TideMarkSuccess tide, double innerRadius, double outerRadius, double ringHeight,
                                      ImpactPartition partition, OcclusionSnapshot occlusion,
                                      HitClock hitClock, boolean resourceCommit, ResourceEnchantLoad load,
-                                     int bodyScaledBase, UUID rootCastId, int legacyPoints) {
+                                     int bodyScaledBase, UUID rootCastId, int legacyPoints, UUID trainingCastId) {
+        return strike(level, player, point, damage, tide, innerRadius, outerRadius, ringHeight, partition, occlusion,
+                hitClock, resourceCommit, load, bodyScaledBase, rootCastId, legacyPoints, trainingCastId, damage);
+    }
+
+    private static HitVerdict strike(ServerLevel level, ServerPlayer player, Vec3 point, float damage,
+                                     TideMarkSuccess tide, double innerRadius, double outerRadius, double ringHeight,
+                                     ImpactPartition partition, OcclusionSnapshot occlusion,
+                                     HitClock hitClock, boolean resourceCommit, ResourceEnchantLoad load,
+                                     int bodyScaledBase, UUID rootCastId, int legacyPoints, UUID trainingCastId,
+                                     float directDamage) {
         List<LivingEntity> targets = BatchVolumeQuery.collect(level, point, innerRadius,
                 outerRadius, ringHeight, partition, occlusion, player.getUUID());
         HitVerdict best = null;
@@ -98,7 +111,9 @@ public final class BatchShockRingEffect implements TechniqueEffect {
             double keepX = beforeKnock.x;
             double keepY = beforeKnock.y;
             double keepZ = beforeKnock.z;
-            HitVerdict verdict = TechniqueHits.classifyRespecting(target, player, damage, tide);
+            HitVerdict verdict = CarrierDamageAccount.classify(
+                    target, player, trainingCastId, null, BatchCarrierIds.SHOCK_RING,
+                    "fire", directDamage, damage, tide, 0L, false);
             target.setDeltaMovement(keepX, keepY, keepZ);
             if (verdict == HitVerdict.DAMAGE_ACCEPTED) {
                 best = HitVerdict.DAMAGE_ACCEPTED;
@@ -108,7 +123,7 @@ public final class BatchShockRingEffect implements TechniqueEffect {
             if (verdict != null && verdict.grantsSeeds()) {
                 if (castContext != null) {
                     ResourceHitCommit.commit(target, castContext, player, load, Math.max(0, bodyScaledBase),
-                            Math.max(0, legacyPoints), true);
+                            Math.max(0, legacyPoints), true, null, trainingCastId);
                 }
                 BatchTriggerVisuals.onAccepted(level, target.position(), target.getUUID(), load, bodyScaledBase,
                         legacyPoints);

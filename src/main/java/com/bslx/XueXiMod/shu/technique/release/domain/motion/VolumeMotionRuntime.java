@@ -8,6 +8,7 @@ import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.release.deflection.projectile.ProjectileStandardCost;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainInstance;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainService;
+import com.bslx.XueXiMod.shu.technique.release.domain.DomainDefinition;
 import com.bslx.XueXiMod.shu.technique.release.domain.AxisBoxGeometry;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
 import com.bslx.XueXiMod.status.WetnessTiers;
@@ -78,12 +79,7 @@ public final class VolumeMotionRuntime {
                 processHost(server, host);
             }
         }
-        for (DomainInstance domain : DomainService.active()) {
-            if (domain.active() && domain.definition().motionKind() == VolumeMotionKind.UPDRAFT
-                    && domain.mountedHost() == null && !domain.mountRetired()) {
-                liftBubble(domain);
-            }
-        }
+        VortexWaterRuntime.tick(server);
     }
 
     /** 关闭时释放旋流或气泡的运动关系。不退已收水势；挂载另一端仍活动时按种类清理。 */
@@ -92,6 +88,7 @@ public final class VolumeMotionRuntime {
             return;
         }
         if (domain.definition().motionKind() == VolumeMotionKind.VORTEX_HOST) {
+            VortexWaterRuntime.onClose(domain);
             FlowMotionIntents.retireInstance(domain);
             UUID providerId = domain.mountedProvider();
             domain.clearMount();
@@ -168,51 +165,20 @@ public final class VolumeMotionRuntime {
             orbit = SpecialBalance.number(balanceId, BalanceKeys.ORBIT_ANGULAR_SPEED, 0.10D);
             travel = SpecialBalance.number(balanceId, BalanceKeys.MOTION_SPEED, 0.45D);
             if (domain.liftedColumn()) {
-                DomainInstance provider = DomainService.find(domain.mountedProvider());
-                if (provider != null) {
-                    rise = riseSpeed(provider);
-                }
+                rise = riseSpeed(domain);
             }
         }
         return new MotionFrame(kind.ordinal(), domain.liftedColumn(), attraction, pull, orbit, rise, travel,
                 kind == VolumeMotionKind.VORTEX_HOST ? cylinderRadius(domain) : 0.0D);
     }
 
-    private static void matchMounts(List<DomainInstance> snapshot) {
+private static void matchMounts(List<DomainInstance> snapshot) {
         for (DomainInstance provider : snapshot) {
-            if (!provider.active() || provider.mountRetired() || provider.mountedHost() != null
-                    || provider.definition().motionKind() != VolumeMotionKind.UPDRAFT) {
-                continue;
-            }
-            DomainInstance chosen = null;
-            double chosenDistance = Double.MAX_VALUE;
-            for (DomainInstance host : snapshot) {
-                if (!host.active() || host.mountedProvider() != null
-                        || host.definition().motionKind() != VolumeMotionKind.VORTEX_HOST) {
-                    continue;
-                }
-                if (host.ownerId() == null || !host.ownerId().equals(provider.ownerId())) {
-                    continue;
-                }
-                if (!canMount(host, provider)) {
-                    continue;
-                }
-                double distance = center(host).distanceTo(center(provider));
-                if (chosen == null || distance < chosenDistance
-                        || (distance == chosenDistance && host.instanceId().compareTo(chosen.instanceId()) < 0)) {
-                    chosen = host;
-                    chosenDistance = distance;
-                }
-            }
-            if (chosen != null) {
-                chosen.setMountedProvider(provider.instanceId());
-                provider.setMountedHost(chosen.instanceId());
-                DomainSyncPacket.broadcast(provider, false);
-                DomainSyncPacket.broadcast(chosen, false);
+            if (provider.active() && provider.definition().motionKind() == VolumeMotionKind.UPDRAFT) {
+                DomainService.closeInstance(provider);
             }
         }
     }
-
     private static void refreshColumn(DomainInstance host) {
         String balanceId = host.definition().balanceId();
         double dry = SpecialBalance.number(balanceId, BalanceKeys.BOX_HEIGHT, 3.0D);
@@ -220,17 +186,24 @@ public final class VolumeMotionRuntime {
         AABB bounds = host.geometry().bounds();
         double current = bounds.maxY - bounds.minY;
         double scale = host.captureColumnScale(dry, current);
-        boolean lift = combination(host);
+        boolean lift = VortexWaterRuntime.formsTornado(host);
+        boolean shortened = false;
+        if (lift && host.hostLevel() != null && host.hostLevel().getServer() != null) {
+            shortened = host.capRemainingLife(host.hostLevel().getServer().getTickCount(),
+                    host.hostLevel().getGameTime(), DomainDefinition.vortexLifetime(true));
+        }
         double target = (lift ? liftedHeight : dry) * scale;
         if (target < 0.5D) {
             target = 0.5D;
         }
         boolean changed = Math.abs(current - target) > 0.02D || lift != host.liftedColumn();
-        if (!changed) {
+        if (!changed && !shortened) {
             return;
         }
-        host.adoptGeometry(new AxisBoxGeometry(new AABB(
-                bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.minY + target, bounds.maxZ)));
+        if (changed) {
+            host.adoptGeometry(new AxisBoxGeometry(new AABB(
+                    bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.minY + target, bounds.maxZ)));
+        }
         host.setLiftedColumn(lift);
         DomainSyncPacket.broadcast(host, false);
     }
@@ -239,11 +212,6 @@ public final class VolumeMotionRuntime {
         ReleaseMotionLedger ledger = ReleaseMotionLedger.find(host);
         ServerPlayer owner = server.getPlayerList().getPlayer(host.ownerId());
         if (ledger == null || owner == null || host.hostLevel() == null) {
-            return;
-        }
-        if (!(PlayerShuData.get(owner).getWaterMomentum() > 0F)) {
-            noteCollapse(host, "水势库存耗尽", owner, null, "候选尚未入卷");
-            DomainService.closeInstance(host);
             return;
         }
         releaseMissing(host, ledger);
@@ -272,6 +240,9 @@ public final class VolumeMotionRuntime {
                 return;
             }
         }
+        if (host.active() && !VortexWaterRuntime.formsTornado(host)) {
+            VortexWaterRuntime.pulsePlain(host, owner, found, server.getTickCount());
+        }
         publishMembers(host, ledger);
     }
 
@@ -286,7 +257,7 @@ public final class VolumeMotionRuntime {
 
     private static boolean deflectProjectile(DomainInstance host, ReleaseMotionLedger ledger, ServerPlayer owner,
                                              Projectile projectile, double axisX, double axisZ, double bodyRadius) {
-        if (projectile.noPhysics || ledger.deflected(projectile.getUUID())) {
+        if (projectile.noPhysics || ledger.deflected(projectile.getUUID()) || !VortexWaterRuntime.formsTornado(host)) {
             return false;
         }
         AABB column = host.geometry().bounds();
@@ -296,35 +267,7 @@ public final class VolumeMotionRuntime {
         if (!clearLine(projectile, axisX, axisZ)) {
             return false;
         }
-        if (!ProjectileStandardCost.canTurn(projectile)) {
-            return false;
-        }
-        float fallback = (float) SpecialBalance.number(host.definition().balanceId(),
-                BalanceKeys.FALLBACK_PROJECTILE_STANDARD_COST, 5.0D);
-        float price = ProjectileStandardCost.deflectPrice(projectile, fallback);
-        if (!(price > 0F)) {
-            return false;
-        }
-        float storedMomentum = PlayerShuData.get(owner).getWaterMomentum();
-        float availableMomentum = WaterMomentum.available(owner);
-        WaterMomentum.Settlement settlement = WaterMomentum.settle(owner, price, 0F);
-        if (!settlement.paid()) {
-            noteCollapse(host, "弹体支付失败", owner, projectile,
-                    paymentText(storedMomentum, availableMomentum, price, 0F, settlement.after()));
-            DomainService.closeInstance(host);
-            return true;
-        }
-        if (!ProjectileStandardCost.deflect(projectile)) {
-            WaterMomentum.settle(owner, 0F, price);
-            return false;
-        }
-        ledger.markDeflected(projectile.getUUID());
-        if (!(settlement.after() > 0F)) {
-            noteCollapse(host, "弹体结算耗尽", owner, projectile,
-                    paymentText(storedMomentum, availableMomentum, price, 0F, settlement.after()));
-            DomainService.closeInstance(host);
-            return true;
-        }
+        VortexWaterRuntime.deflect(host, owner, projectile);
         return false;
     }
 
@@ -358,48 +301,63 @@ public final class VolumeMotionRuntime {
                 && union.maxY >= column.maxY - 0.2D && union.minY < column.maxY;
         boolean held = groupHeld(ledger, host, members);
         if (!inside && !touching && !near && !atCeiling) {
-            FlowMotionIntents.retireRoot(host.instanceId(), root.getUUID());
-            for (Entity member : members) {
-                ledger.releaseControl(member.getUUID());
+            if (held) {
+                releaseOne(host, ledger, root, members, serverTick(host), false);
+            } else {
+                FlowMotionIntents.retireRoot(host.instanceId(), root.getUUID());
             }
             return false;
         }
         if (!clearLine(root, axisX, axisZ)) {
             if (held && inside && !blocksClear(root, union)) {
-                noteCollapse(host, "已控身体受阻", owner, root,
-                        groupText(bodyRadius, column, union, members) + " " + occupancyText(ledger, host));
-                DomainService.closeInstance(host);
-                return true;
+                releaseOne(host, ledger, root, members, serverTick(host), true);
             }
             return false;
         }
         if (touching && !fits(union, bodyRadius, column)) {
-            noteCollapse(host, "接触但身体放不下", owner, root,
-                    groupText(bodyRadius, column, union, members) + " " + occupancyText(ledger, host));
-            DomainService.closeInstance(host);
-            return true;
+            if (held) {
+                releaseOne(host, ledger, root, members, serverTick(host), true);
+            }
+            return false;
         }
         boolean exitOpen = atCeiling && blocksClear(root, union.move(0.0D, 0.6D, 0.0D));
         if (inside) {
+            boolean tornado = VortexWaterRuntime.formsTornado(host);
+            int now = serverTick(host);
+            if (tornado && (VortexWaterRuntime.staysGrounded(root, union, bodyRadius, column)
+                    || VortexWaterRuntime.immune(root, now) || (!held && VortexWaterRuntime.liftFull(host)))) {
+                if (held) {
+                    releaseOne(host, ledger, root, members, now, false);
+                }
+                if (root instanceof LivingEntity living) {
+                    VortexWaterRuntime.slowGrounded(living, host);
+                }
+                VortexWaterRuntime.touchGrounded(host, root);
+                return false;
+            }
             if (!acquire(host, ledger, owner, members, union, bodyRadius)) {
-                DomainService.closeInstance(host);
-                return true;
+                return false;
+            }
+            if (tornado) {
+                VortexWaterRuntime.beginLift(host, root, now);
             }
             if (exitOpen) {
                 ejectGroup(host, ledger, root, members, union, axisX, axisZ);
+                VortexWaterRuntime.releaseBlocked(host, root, now);
                 return false;
             }
-            orbit(host, root, axisX, axisZ, bodyRadius, union, host.liftedColumn());
+            orbit(host, root, axisX, axisZ, bodyRadius, union, tornado);
             return false;
         }
         if (atCeiling && held && exitOpen) {
             ejectGroup(host, ledger, root, members, union, axisX, axisZ);
+            VortexWaterRuntime.releaseBlocked(host, root, serverTick(host));
             return false;
         }
         if (atCeiling) {
             return false;
         }
-        if (near) {
+        if (near && !VortexWaterRuntime.immune(root, serverTick(host))) {
             pull(host, root, axisX, axisZ, attraction);
         }
         return false;
@@ -414,65 +372,26 @@ public final class VolumeMotionRuntime {
             return false;
         }
         double incoming = 0.0D;
-        float charge = 0F;
-        float refund = 0F;
         ArrayList<Entity> newcomers = new ArrayList<>();
         for (Entity member : members) {
             if (ledger.controls(host.instanceId(), member.getUUID())) {
                 continue;
             }
             incoming += volumeOf(member.getBoundingBox());
-            if (ledger.settled(member.getUUID())) {
-                continue;
+            if (!ledger.settled(member.getUUID())) {
+                newcomers.add(member);
             }
-            newcomers.add(member);
-            if (member instanceof ItemEntity || member instanceof Projectile) {
-                continue;
-            }
-            float[] priced = priceOf(host, member, combination(host));
-            charge += priced[0];
-            refund += priced[1];
         }
         double limit = occupiedVolumeLimit(host);
         double occupied = heldVolume(ledger, host, host.hostLevel());
         if (occupied + incoming > limit) {
-            noteCollapse(host, "占用超限", owner, rootOf(members),
-                    "已占=" + occupied + " 新增=" + incoming + " 上限=" + limit
-                            + " 收费=" + charge + " 返还=" + refund + " 成员=" + membersText(members));
             return false;
         }
         double axisX = (column.minX + column.maxX) * 0.5D;
         double axisZ = (column.minZ + column.maxZ) * 0.5D;
         Seat seat = findSeat(host, rootOf(members), union, axisX, axisZ, bodyRadius, host.liftedColumn());
         if (seat == null) {
-            noteCollapse(host, "没有合法座位", owner, rootOf(members),
-                    occupancyText(ledger, host) + " 并集=" + boxText(union) + " 成员=" + membersText(members));
             return false;
-        }
-        if (!newcomers.isEmpty() && (charge > 0F || refund > 0F)) {
-            if (!Float.isFinite(charge) || !Float.isFinite(refund) || charge < 0F) {
-                noteCollapse(host, "费用无效", owner, rootOf(members),
-                        "收费=" + charge + " 返还=" + refund + " 成员=" + membersText(members));
-                return false;
-            }
-            float storedMomentum = PlayerShuData.get(owner).getWaterMomentum();
-            float availableMomentum = WaterMomentum.available(owner);
-            WaterMomentum.Settlement settlement = WaterMomentum.settle(owner, charge, refund);
-            if (!settlement.paid()) {
-                noteCollapse(host, "入卷支付失败", owner, rootOf(members),
-                        paymentText(storedMomentum, availableMomentum, charge, refund, settlement.after())
-                                + " " + occupancyText(ledger, host) + " 成员=" + membersText(members));
-                return false;
-            }
-            if (!(settlement.after() > 0F)) {
-                for (Entity member : newcomers) {
-                    ledger.markSettled(member.getUUID());
-                }
-                noteCollapse(host, "入卷结算耗尽", owner, rootOf(members),
-                        paymentText(storedMomentum, availableMomentum, charge, refund, settlement.after())
-                                + " " + occupancyText(ledger, host) + " 成员=" + membersText(members));
-                return false;
-            }
         }
         for (Entity member : newcomers) {
             ledger.markSettled(member.getUUID());
@@ -539,13 +458,8 @@ public final class VolumeMotionRuntime {
             horizontalX = horizontalX / horizontalLength * motionCap;
             horizontalZ = horizontalZ / horizontalLength * motionCap;
         }
-        boolean specialBody = root instanceof Vex || root instanceof EnderDragon;
-        boolean wroteVertical = lifted && !specialBody;
-        double rise = 0.0D;
-        if (wroteVertical) {
-            DomainInstance provider = DomainService.find(host.mountedProvider());
-            rise = provider == null ? 0.12D : riseSpeed(provider);
-        }
+        boolean wroteVertical = lifted;
+        double rise = wroteVertical ? riseSpeed(host) : 0.0D;
         double nextY = wroteVertical ? rise : 0.0D;
         if (ledger != null) {
             FlowMotionIntents.offer(host, root, FlowRole.ORBIT, horizontalX, horizontalZ, wroteVertical, nextY);
@@ -638,7 +552,7 @@ public final class VolumeMotionRuntime {
 
     private static double occupiedVolumeLimit(DomainInstance host) {
         String balanceId = host.definition().balanceId();
-        if (combination(host)) {
+        if (VortexWaterRuntime.formsTornado(host)) {
             return SpecialBalance.number(balanceId, BalanceKeys.LIFTED_OCCUPIED_VOLUME_LIMIT, 48.0D);
         }
         return SpecialBalance.number(balanceId, BalanceKeys.OCCUPIED_VOLUME_LIMIT, 12.0D);
@@ -709,7 +623,8 @@ public final class VolumeMotionRuntime {
     }
 
     private static double riseSpeed(DomainInstance domain) {
-        return SpecialBalance.number(domain.definition().balanceId(), BalanceKeys.RISE_SPEED, 0.12D);
+        double height = Math.max(0.5D, domain.geometry().bounds().maxY - domain.geometry().bounds().minY);
+        return height / Math.max(1, domain.definition().lifetimeTicks());
     }
 
     private static double volumeOf(AABB box) {
@@ -1146,10 +1061,7 @@ public final class VolumeMotionRuntime {
         if (owner == null || !owner.isAlive() || owner.level() != domain.hostLevel()) {
             return false;
         }
-        if (domain.definition().motionKind() == VolumeMotionKind.VORTEX_HOST
-                && !(PlayerShuData.get(owner).getWaterMomentum() > 0F)) {
-            return false;
-        }
+
         if (role == FlowRole.BUBBLE) {
             return bubbleStillHolds(domain, root);
         }
@@ -1244,6 +1156,26 @@ public final class VolumeMotionRuntime {
         double gapX = center.x - axisX;
         double gapZ = center.z - axisZ;
         return Math.sqrt(gapX * gapX + gapZ * gapZ);
+    }
+
+    private static void releaseOne(DomainInstance host, ReleaseMotionLedger ledger, Entity root, List<Entity> members,
+                                   int now, boolean blocked) {
+        FlowMotionIntents.retireRoot(host.instanceId(), root.getUUID());
+        for (Entity member : members) {
+            ledger.releaseControl(member.getUUID());
+        }
+        if (blocked) {
+            VortexWaterRuntime.releaseBlocked(host, root, now);
+        } else {
+            VortexWaterRuntime.releaseNaturally(host, root, now);
+        }
+    }
+
+    private static int serverTick(DomainInstance host) {
+        if (host == null || host.hostLevel() == null || host.hostLevel().getServer() == null) {
+            return 0;
+        }
+        return host.hostLevel().getServer().getTickCount();
     }
 
     private static boolean carriesCaster(Entity root, ServerPlayer owner) {

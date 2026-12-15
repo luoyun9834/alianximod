@@ -14,6 +14,7 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.Trajectory;
+import com.bslx.XueXiMod.shu.technique.release.chain.PiercingQuota;
 import com.bslx.XueXiMod.shu.technique.release.aim.LaunchAim;
 import com.bslx.XueXiMod.shu.technique.release.batch.BatchFollow;
 import com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout;
@@ -21,6 +22,7 @@ import com.bslx.XueXiMod.shu.technique.release.batch.HitClock;
 import com.bslx.XueXiMod.shu.technique.release.batch.ImpactPartition;
 import com.bslx.XueXiMod.shu.technique.release.batch.OcclusionSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.release.momentum.HeavyWater;
 import com.bslx.XueXiMod.shu.technique.release.payload.HitPayloads;
 import com.bslx.XueXiMod.shu.technique.release.payload.WetPressure;
@@ -35,6 +37,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 
 /**
  * 一次生成用的规格和生成入口。它把释放帧抄成实体初始状态，并选择随后要用的运动与命中盒。
@@ -73,6 +76,12 @@ public final class TechniqueHitSpec {
         void onHit(LivingEntity target);
 
         void onExpire(Vec3 position);
+
+    }
+
+    /** 只有声明这个接口的监听器才接收真实碰撞面。 */
+    public interface BlockHitListener extends HitListener {
+        void onBlock(Vec3 point, Vec3 normal);
     }
 
     /** 多份生成时每份单独建一个监听器，避免份与份共用可变状态。 */
@@ -92,7 +101,7 @@ public final class TechniqueHitSpec {
     /** 显式垂落这一发的固定地面锚点。为空表示仍走原来的竖直路径。 */
     public Vec3 dropLanding;
     public boolean upwellThisCast;
-    /** 这一发改走施放朝向的水平直线。优先于垂落、喷涌、跟随和追踪。 */
+    /** 这一发沿施放朝向水平前进。可改轨迹的载体换成直线；只接受方向覆盖的函数载体保留原运动。 */
     public boolean parallelThisCast;
     /** 施放时冻结的水平朝向。为空时才从本次瞄准投影。 */
     public Vec3 parallelHeading;
@@ -124,10 +133,28 @@ public final class TechniqueHitSpec {
     public HitListener listener;
     public HitListenerFactory listenerFactory;
     public float settleDamage = Float.NaN;
+    /** 生成时冻结的本体份。NaN 表示当时没有训练归属。 */
+    public float trainingDirectAmount = Float.NaN;
+    /** 生成时冻结的未截断本体份。NaN 表示没有单独保存。 */
+    public float trainingBaseAmount = Float.NaN;
+    /** 生成时冻结的实际属性。空值保持 auto。 */
+    public String trainingElement;
+    /** 旧链实体自己携带的施术者。空值命中时仍用实体施法者。 */
+    public UUID trainingCasterId;
+    /** 旧链实体自己携带的术式。空值命中时仍用实体术式。 */
+    public String trainingTechniqueId;
+    /** 出生时冻结的训练根。资源布局的根不能覆盖它。 */
+    public UUID trainingCastId;
     public EnchantmentResolution settleEnchantments;
     /** 非空时命中只记入共享账本，不在实体上当场打出伤害。 */
     public ReleaseBatch.Tally settleTally;
     public int settleCopyIndex;
+    /** 批量父复制号。普通发布为 0，不参与结算编码。 */
+    public int parentCopyOrdinal;
+    /** 批量子复制号。父段为 0。 */
+    public int childCopyOrdinal;
+    /** 本次生成循环里的实体序号。 */
+    public int entityCopyOrdinal;
     /** 无共享账本的剑术也保留生成时的动作和冻结花谱。 */
     public UUID vineActionId;
     public boolean vineSpectrumEligible;
@@ -137,6 +164,14 @@ public final class TechniqueHitSpec {
     public boolean respectLanding;
     /** 为真时沿上一位置到当前位置找最早接触，不再用普通命中盒扫描。 */
     public boolean earliestSweep;
+    /** 为真时，扫掠体使用本规格的宽和高，不再用固定容差中心线。 */
+    public boolean sizedSweep;
+    /** 完整扫掠次数。0 表示不额外限制。 */
+    public int sweepPasses;
+    /** 贯穿额度。空表示碰到首个有效实体即停。 */
+    public PiercingQuota pierceQuota;
+    /** 按真实复制号取贯穿额度。测试倍率生成的每一份都走这里。 */
+    public IntFunction<PiercingQuota> pierceQuotaFactory;
     public double childRadius;
     public boolean childInstance;
     public int branchOrdinal;
@@ -187,6 +222,9 @@ public final class TechniqueHitSpec {
     public boolean suppressRootSettle;
     /** 为真时强制跟随施法者，落点指定不能把它钉成静止斩。 */
     public boolean keepFollowing;
+    /** 为真时陷阱改查共享事件窗口，不走通用爆炸。 */
+    public boolean sharedResponseWindow;
+    public java.util.UUID responseWindowId;
     /** 为真时实例寿命不吃释放倍率。 */
     public boolean fixedLifetime;
     /** 为真时走廊被实心方块挡住。 */
@@ -227,6 +265,11 @@ public final class TechniqueHitSpec {
 
     private static final ThreadLocal<Boolean> PLANNED_SINGLE = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
+    /** 生成时保留当前释放帧，供条件宿主读取冻结落点和倍率。 */
+    public static SpawnReport spawnFramed(ServerLevel level, ServerPlayer caster, TechniqueHitSpec spec) {
+        return spawnReported(level, caster, spec);
+    }
+
     /** 只生成一份，不读取当前释放帧或宿主组。结束后恢复原来的单份标记。 */
     public static SpawnReport spawnPlanned(ServerLevel level, ServerPlayer caster, TechniqueHitSpec spec) {
         boolean previous = PLANNED_SINGLE.get();
@@ -253,6 +296,11 @@ public final class TechniqueHitSpec {
         boolean arcBand = spec.arcDraft != null;
         ReleaseDefinition definition = ReleaseRegistry.get(spec.techniqueId);
         spec.settleSeedPoints = Math.max(0, spec.seedPoints);
+        double templateLength = spec.length;
+        double templateWidth = spec.width;
+        double templateHeight = spec.height;
+        float templateModelScale = spec.modelScale;
+        boolean sizedBody = spec.sizedSweep;
         if (frame != null) {
             spec.tracking = frame.tracking && (frame.trajectoryMutable || functionKeepsTracking(spec));
             if (!spec.suppressRootSettle) {
@@ -260,25 +308,25 @@ public final class TechniqueHitSpec {
                 spec.settleEnchantments = frame.enchantments;
                 spec.settleTally = frame.tally;
                 spec.settleCopyIndex = frame.copyIndex;
+                spec.trainingDirectAmount = com.bslx.XueXiMod.training.TrainingDamage.directAmount(frame.damage);
+                com.bslx.XueXiMod.shu.technique.release.TechniqueHits.HitAttribution attribution =
+                        com.bslx.XueXiMod.shu.technique.release.TechniqueHits.attribution();
+                spec.trainingElement = attribution == null ? "auto" : attribution.element();
+                spec.trainingBaseAmount = attribution == null ? Float.NaN : attribution.directAmount();
+                spec.trainingCasterId = attribution == null ? null : attribution.casterId();
+                spec.trainingTechniqueId = attribution == null ? null : attribution.techniqueId();
+                if (spec.trainingCastId == null) {
+                    UUID currentCast = attribution == null ? null : attribution.castId();
+                    spec.trainingCastId = currentCast;
+                }
             }
             float volumeScale = frame.volumeScale();
             boolean scaleLength = definition == null || definition.energyScalesLength();
             boolean scaleWidth = definition == null || definition.energyScalesWidth();
             boolean scaleHeight = definition == null || definition.energyScalesHeight();
             boolean scaleModel = definition == null || definition.energyScalesModel();
-            if (!arcBand && Math.abs(volumeScale - 1f) > 0.001F) {
-                if (scaleLength) {
-                    spec.length *= volumeScale;
-                }
-                if (scaleWidth) {
-                    spec.width *= volumeScale;
-                }
-                if (scaleHeight) {
-                    spec.height *= volumeScale;
-                }
-                if (scaleModel) {
-                    spec.modelScale *= volumeScale;
-                }
+            if (!arcBand) {
+                scaleOpenVolume(spec, volumeScale, scaleLength, scaleWidth, scaleHeight, scaleModel);
             }
             if (!spec.suppressRootSettle) {
                 spec.settleSeedPoints += Math.max(0, frame.seedPoints);
@@ -308,7 +356,7 @@ public final class TechniqueHitSpec {
             }
             if (!arcBand && frame.overrideGeometry) {
                 Path path = spec.path;
-                boolean still = path == Path.STILL_AIM || spec.centered || !frame.trajectoryMutable;
+                boolean stillHit = path == Path.STILL_AIM || spec.centered;
                 if (frame.trajectoryMutable && frame.pathOverride != null && frame.pathOverride != Trajectory.STRAIGHT) {
                     spec.dropThisCast = frame.pathOverride == Trajectory.DROP;
                     spec.upwellThisCast = frame.pathOverride == Trajectory.UPWELL;
@@ -332,7 +380,7 @@ public final class TechniqueHitSpec {
                     if (spec.aim == null && frame.look != null) {
                         spec.aim = frame.look;
                     }
-                } else if (still) {
+                } else if (stillHit) {
                     spec.centered = true;
                     spec.anchor = frame.origin != null ? frame.origin : frame.anchor;
                     spec.aim = frame.planeNormal != null ? frame.planeNormal : frame.look;
@@ -342,6 +390,7 @@ public final class TechniqueHitSpec {
                             || (normal != null && Math.abs(normal.y) > 0.2)
                             || Math.abs(frame.roll) > 1.0;
                 } else if (path == Path.STRAIGHT || path == Path.DROP || path == Path.FOLLOW) {
+                    // 移动剑光即使弹道不可替换，也保留覆写出生点和冻结朝向，不进入静止居中。
                     boolean parallelKeepsOwnStart = frame.parallel && frame.trajectoryMutable && frame.origin == null;
                     if (!parallelKeepsOwnStart) {
                         spec.start = automaticOrigin(frame, caster);
@@ -403,13 +452,21 @@ public final class TechniqueHitSpec {
         int instanceLifetime = instanceLifetime(spec.lifetime, releaseInput, arcBand || spec.fixedLifetime);
         int constructed = 0;
         int accepted = 0;
+        double frozenLength = spec.length;
+        double frozenWidth = spec.width;
+        double frozenHeight = spec.height;
+        float frozenModelScale = spec.modelScale;
         for (int spawnIndex = 0; spawnIndex < entityCount; spawnIndex++) {
+            if (sizedBody) {
+                restoreSizedVolume(spec, frozenLength, frozenWidth, frozenHeight, frozenModelScale);
+            }
             if (spec.listenerFactory != null) {
                 spec.listener = spec.listenerFactory.create();
             }
             spec.dropLanding = null;
             spec.start = bakedStart;
             spec.aim = bakedAim;
+            spec.entityCopyOrdinal = spawnIndex;
             spec.settleCopyIndex = CohortVisual.settleEncoding(baseCopy, spawnIndex);
             assignCohort(spec, placedFrame, spawnIndex, entityCount, swordVisual, planeSpread);
             adoptBirthOrdinal(placedFrame);
@@ -449,6 +506,16 @@ public final class TechniqueHitSpec {
                 spec.keepFollowing = false;
                 spec.path = Path.STRAIGHT;
                 spec.aim = horizontalHeading(placedFrame.look);
+                heldFacing = spec.aim;
+            } else if (placedFrame != null && placedFrame.parallel && keepsOwnParallelMotion(spec)) {
+                spec.parallelThisCast = true;
+                spec.dropThisCast = false;
+                spec.upwellThisCast = false;
+                spec.tracking = false;
+                spec.keepFollowing = false;
+                spec.lockThisCast = false;
+                spec.aim = horizontalHeading(spec.aim != null ? spec.aim : placedFrame.look);
+                spec.parallelHeading = spec.aim;
                 heldFacing = spec.aim;
             }
             if (spec.keepFollowing) {
@@ -511,11 +578,15 @@ public final class TechniqueHitSpec {
             } else {
                 entity.stampStillBirth();
                 HeavyWater.commitFirst(caster);
+                DaojueCastPose.published(caster);
             }
         }
         spec.settleCopyIndex = baseCopy;
         spec.start = bakedStart;
         spec.aim = bakedAim;
+        if (sizedBody) {
+            restoreSizedVolume(spec, templateLength, templateWidth, templateHeight, templateModelScale);
+        }
         spec.frozenArc = null;
         spec.launchAim = null;
         spec.sourceOrigin = null;
@@ -538,6 +609,41 @@ public final class TechniqueHitSpec {
         } finally {
             PerformanceRecorder.end(PerfMetric.HIT_SPAWN, spawnStart);
         }
+    }
+
+    /**
+     * 几何倍率只乘这一次。接近 1 或这一维被关掉时保持原值，避免多发再乘。
+     */
+    static void scaleOpenVolume(TechniqueHitSpec spec, float volumeScale,
+                                boolean scaleLength, boolean scaleWidth,
+                                boolean scaleHeight, boolean scaleModel) {
+        if (spec == null || !Float.isFinite(volumeScale) || Math.abs(volumeScale - 1.0F) <= 0.001F) {
+            return;
+        }
+        if (scaleLength) {
+            spec.length *= volumeScale;
+        }
+        if (scaleWidth) {
+            spec.width *= volumeScale;
+        }
+        if (scaleHeight) {
+            spec.height *= volumeScale;
+        }
+        if (scaleModel) {
+            spec.modelScale *= volumeScale;
+        }
+    }
+
+    /** 每份生成前和全部结束后，把尺寸放回这一轮冻结值，不再次乘倍率。 */
+    static void restoreSizedVolume(TechniqueHitSpec spec, double length, double width,
+                                   double height, float modelScale) {
+        if (spec == null) {
+            return;
+        }
+        spec.length = length;
+        spec.width = width;
+        spec.height = height;
+        spec.modelScale = modelScale;
     }
 
     /**
@@ -707,18 +813,36 @@ public final class TechniqueHitSpec {
         if (spec == null || !spec.parallelThisCast) {
             return;
         }
+        boolean ownParallelMotion = keepsOwnParallelMotion(spec);
         Vec3 heading = spec.parallelHeading;
         if (heading == null || heading.lengthSqr() <= 1.0E-8) {
             heading = spec.aim;
         }
         spec.aim = horizontalHeading(heading);
         spec.parallelHeading = spec.aim;
-        spec.path = Path.STRAIGHT;
+        if (!ownParallelMotion) {
+            spec.path = Path.STRAIGHT;
+        }
         spec.dropThisCast = false;
         spec.dropLanding = null;
         spec.upwellThisCast = false;
         spec.tracking = false;
         spec.keepFollowing = false;
+        if (ownParallelMotion) {
+            spec.lockThisCast = false;
+        }
+    }
+
+    /**
+     * 轨迹不可整段替换、但接受路径覆盖的函数载体，平行只接收水平方向。
+     * 不按术式编号判断，也不把帘身改成通用直线。
+     */
+    static boolean keepsOwnParallelMotion(TechniqueHitSpec spec) {
+        if (spec == null || spec.path != Path.FUNCTION) {
+            return false;
+        }
+        ReleaseDefinition definition = ReleaseRegistry.get(spec.techniqueId);
+        return definition != null && definition.acceptsPathOverride() && !definition.trajectoryMutable();
     }
 
     private static Vec3 horizontalHeading(Vec3 direction) {

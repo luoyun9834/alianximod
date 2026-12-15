@@ -29,6 +29,9 @@ public final class ManaPaymentReceipt {
     private int dynamicPlayer;
     private State state;
     private boolean roseCommitted;
+    private int drawRetained;
+    private int retainedStaff;
+    private int retainedPlayer;
     private final UUID receiptId;
 
     private ManaPaymentReceipt(UUID playerId, UUID staffIdentity, int fromStaff, int fromPlayer) {
@@ -93,6 +96,29 @@ public final class ManaPaymentReceipt {
         com.bslx.XueXiMod.status.wood.vine.VineMarkSpectrum.clearPending(player, receiptId);
     }
 
+    private void restoreReturned(ServerPlayer player, int staffPart, int playerPart) {
+        if (playerPart > 0) {
+            PlayerShuData data = PlayerShuData.get(player);
+            int restored = Math.min(data.getMagicMax(), data.getMagic() + playerPart);
+            if (restored != data.getMagic()) {
+                data.setMagic(restored);
+                PlayerShuData.save(player, data);
+                ModNetwork.sendToPlayer(player, new ShuSyncPacket(data));
+            }
+        }
+        if (staffPart > 0 && staffIdentity != null) {
+            ItemStack staff = findStaff(player, staffIdentity);
+            if (staff != null) {
+                int cap = ((StaffItem) staff.getItem()).data().maxManaBonus();
+                int stored = StaffItem.storedMana(staff);
+                StaffItem.setStoredMana(staff, Math.min(cap, stored + staffPart));
+            }
+        }
+        if (staffPart + playerPart > 0) {
+            MagicPool.showBalance(player);
+        }
+    }
+
     /**
      * 把已经生效的份额从可退余额划走。
      * 先划目标口袋，再划预扣余额。不退回玩家或法杖，也不把收据标成已退回。
@@ -105,7 +131,30 @@ public final class ManaPaymentReceipt {
         if (available <= 0) {
             return;
         }
-        drainShare(Math.min(share, available));
+        ShareSplit retained = drainShare(Math.min(share, available));
+        retainedStaff += retained.staffPart;
+        retainedPlayer += retained.playerPart;
+    }
+
+    /** 把已经划走、来源仍能对上的份额退回原法杖和玩家池。重复调用不会再退一次。 */
+    public void returnRetained(ServerPlayer player, int share) {
+        if (player == null || share <= 0 || !player.getUUID().equals(playerId)) {
+            return;
+        }
+        int available = retainedStaff + retainedPlayer;
+        if (available <= 0) {
+            return;
+        }
+        int returning = Math.min(share, available);
+        int staffPart = (int) (((long) returning * retainedStaff) / available);
+        int playerPart = returning - staffPart;
+        if (playerPart > retainedPlayer) {
+            staffPart += playerPart - retainedPlayer;
+            playerPart = retainedPlayer;
+        }
+        retainedStaff -= staffPart;
+        retainedPlayer -= playerPart;
+        restoreReturned(player, staffPart, playerPart);
     }
 
     public UUID ownerId() {
@@ -164,6 +213,25 @@ public final class ManaPaymentReceipt {
         }
         this.roseCommitted = true;
         return true;
+    }
+
+    /** 留下曳棘这一段已经扣下的法力。同一段重复调用不会再划一次。 */
+    public boolean retainDrawShare(int share) {
+        if (this.drawRetained > 0 || share <= 0) {
+            return false;
+        }
+        this.drawRetained = share;
+        retainShare(share);
+        return true;
+    }
+
+    public void releaseDrawShare(ServerPlayer player, int share) {
+        if (this.drawRetained <= 0 || share <= 0) {
+            return;
+        }
+        int returning = Math.min(this.drawRetained, share);
+        this.drawRetained -= returning;
+        returnRetained(player, returning);
     }
 
     /** 用已经扣下的玩家池和法杖份额做一张已提交收据。 */

@@ -6,6 +6,7 @@ import com.bslx.XueXiMod.shu.balance.BalanceUnit;
 import com.bslx.XueXiMod.shu.balance.RawDefault;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
+import com.bslx.XueXiMod.shu.technique.release.deflection.RingTurbulence;
 
 /**
  * 随身护体的参数。没有声明护体的术式保持原样。
@@ -75,7 +76,7 @@ public final class GuardDefinition {
 
     /** 登记水环的尺寸、寿命、周期和两份法力参数。只发布声明，不生成护体。 */
     public static void declareSpecialBalances() {
-        SpecialBalance.publish(SpecialBalance.manaFee(
+        com.bslx.XueXiMod.shu.balance.TechniqueBalanceSpec.Builder declared = SpecialBalance.manaFee(
                 SpecialBalance.manaFee(
                         SpecialBalance.ticks(
                                 SpecialBalance.life(
@@ -90,7 +91,8 @@ public final class GuardDefinition {
                         BalanceKeys.SPAWN_MANA_COST, RING_SPAWN, "水环生成费"),
                 BalanceKeys.UPKEEP_MANA_COST, RING_UPKEEP, "水环维护费")
                 .numberParameter(BalanceKeys.DAMAGE_REDUCTION, RawDefault.literal(RING_UNLOAD),
-                        BalanceBound.damageReduction(), BalanceUnit.RATIO, "水环卸伤比例"));
+                        BalanceBound.damageReduction(), BalanceUnit.RATIO, "水环卸伤比例");
+        SpecialBalance.publish(RingTurbulence.declare(declared));
     }
 
     public String typeKey() {

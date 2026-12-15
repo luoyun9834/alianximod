@@ -5,6 +5,7 @@ import com.bslx.XueXiMod.shu.TechniqueAvailability;
 import com.bslx.XueXiMod.shu.TechniqueIds;
 import com.bslx.XueXiMod.shu.TechniqueManager;
 import com.bslx.XueXiMod.shu.TechniqueType;
+import com.bslx.XueXiMod.network.ShuSyncPacket;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -86,6 +87,11 @@ public class PlayerShuData {
         }
     }
 
+    /** 已记下的领域许可编号。 */
+    public Set<String> getDomainPermitIds() {
+        return Collections.unmodifiableSet(domainPermits);
+    }
+
     /** 领域许可迁移到了哪一版。 */
     public int domainMigrateVersion() {
         return domainMigrateVersion;
@@ -136,6 +142,12 @@ public class PlayerShuData {
     /** 这一门术的使用次数加一。 */
     public void incrementUsage(String techniqueId) {
         usageCounts.merge(TechniqueIds.canonicalId(techniqueId), 1, Integer::sum);
+    }
+
+    /** 管理命令要同步的完整数据会不会超过客户端负载上限。不会就不改数据。 */
+    public boolean fitsClientPayload() {
+        return ShuSyncPacket.payloadBytes(this)
+                <= ShuSyncPacket.CLIENT_PAYLOAD_LIMIT - ShuSyncPacket.CHANNEL_INDEX_BYTES;
     }
 
     /** 各术式自己的使用次数。 */

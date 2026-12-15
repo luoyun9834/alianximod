@@ -2,6 +2,7 @@ package com.bslx.XueXiMod.shu;
 
 import com.bslx.XueXiMod.shu.technique.EnchantmentDefinitions;
 import com.bslx.XueXiMod.shu.technique.TechniqueEffectRegistry;
+import com.bslx.XueXiMod.status.wood.peach.PeachCastBalance;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinitions;
 import com.bslx.XueXiMod.shu.technique.release.clone.CloneBalance;
 import com.bslx.XueXiMod.shu.technique.release.clone.CloneTechniqueRegistry;
@@ -26,6 +27,7 @@ import com.bslx.XueXiMod.shu.technique.effects.MagicIgniteEffect;
 import com.bslx.XueXiMod.shu.technique.effects.MovementDashEffect;
 import com.bslx.XueXiMod.shu.technique.effects.MovementLeapEffect;
 import com.bslx.XueXiMod.shu.technique.effects.SwordHorizontalSlashEffect;
+import com.bslx.XueXiMod.shu.technique.effects.SwordLightEffect;
 import com.bslx.XueXiMod.shu.technique.effects.SwordThrustEffect;
 import com.bslx.XueXiMod.shu.technique.effects.SwordVerticalSlashEffect;
 import com.bslx.XueXiMod.shu.technique.effects.TestSustainedEffect;
@@ -33,6 +35,8 @@ import com.bslx.XueXiMod.shu.technique.effects.MetalNeedleEffect;
 import com.bslx.XueXiMod.shu.technique.effects.PhantomSwordEffect;
 import com.bslx.XueXiMod.shu.technique.effects.PhantomSwordSurgeEffect;
 import com.bslx.XueXiMod.shu.technique.effects.ParasiteSeedEffect;
+import com.bslx.XueXiMod.shu.technique.effects.RoseThornDrawEffect;
+import com.bslx.XueXiMod.shu.technique.effects.RoseThornWhipEffect;
 import com.bslx.XueXiMod.shu.technique.effects.SwordComeEffect;
 import com.bslx.XueXiMod.shu.technique.effects.SwordArrayEffect;
 import com.bslx.XueXiMod.shu.technique.effects.SwordFlightEffect;
@@ -47,6 +51,8 @@ import com.bslx.XueXiMod.shu.technique.effects.FirePickLampEffect;
 import com.bslx.XueXiMod.shu.technique.effects.WaterDisperseEffect;
 import com.bslx.XueXiMod.shu.technique.effects.WaterWaveEffect;
 import com.bslx.XueXiMod.shu.technique.release.WaterCurveFunctions;
+import com.bslx.XueXiMod.shu.technique.release.chain.ChainModifierBalance;
+import com.bslx.XueXiMod.shu.technique.release.sword.SwordLightProfile;
 
 /**
  * 内置术注册
@@ -174,8 +180,8 @@ public class ModTechniques {
             0f, 40, 20, "命中后短暂缠住目标", 0, ShuAttribute.WOOD, 1.0f, true
     );
     public static final Technique PARASITE_SEED = new Technique(
-            "parasite_seed", "寄生种子", TechniqueType.MAGIC,
-            4f, 20, 20, "撒出三颗种子，落地成陷阱，踩中爆炸并持续吸取生命", 0, ShuAttribute.WOOD, 1.0f
+            "parasite_seed", "蔷薇伏棘", TechniqueType.MAGIC,
+            2f, 20, 20, "在眼前布三处蔷薇枝，踩中刺伤并付一级蔷薇流血", 0, ShuAttribute.WOOD, 1.0f
     );
     public static final Technique TIDE_MARK = new Technique(
             "tide_mark", "潮印", TechniqueType.UNIVERSAL,
@@ -188,7 +194,7 @@ public class ModTechniques {
     public static final Technique WATER_PHANTOM = new Technique(
             WaterPhantomDefinition.TECHNIQUE_ID, "水幻形", TechniqueType.MAGIC,
             0f, WaterPhantomBalance.COOLDOWN_TICKS, 1,
-            "伞槽 0先装水幻形，再装薄水切。普通释放留下水形，潜行立刻散开。默认一次收取部署法力10和薄水切法力12，冷却20加20。未适配的下一攻击在收费前拒绝。",
+            "可放在合法链的任意位置。后续凡胎伤害术式不限属性，通玄只接受涟漪。普通释放驻留，潜行立刻释放载荷。",
             1, ShuAttribute.WATER, 0f, false, TechniqueAvailability.PLAYER
     );
     public static final Technique SINKING_EDGE = new Technique(
@@ -266,7 +272,7 @@ public class ModTechniques {
     );
     public static final Technique WATER_YIELDING_RIBBON = new Technique(
             "water_yielding_ribbon", "断潮", TechniqueType.SWORD,
-            40f, 600, 20, "先铺开水面，再从中间劈开。水分开没有伤害，只有中间那一刀", 0, ShuAttribute.WATER, 0f
+            30f, 600, 20, "先铺开水面，再从中间劈开。水分开没有伤害，只有中间那一刀。命中后清空目标潮湿，按一至四档额外造成10/25/45/75点伤害；消耗50水势时额外伤害提高至1.6倍", 0, ShuAttribute.WATER, 0f
     );
     public static final Technique WATER_WEEPING_ARC = new Technique(
             "water_weeping_arc", "垂丝", TechniqueType.MAGIC,
@@ -353,6 +359,88 @@ public class ModTechniques {
             0f, 100, 20, "取出背包真剑承载飞行。悬停和飞行按周期另扣法力，结束时进入冷却", 3, ShuAttribute.NONE, 0f
     );
 
+    public static final Technique SWORD_FLYING_EDGE = new Technique(
+            SwordLightProfile.FLYING_EDGE_ID, "飞锋", TechniqueType.SWORD,
+            2.0f, SwordLightProfile.COOLDOWN_TICKS, 20,
+            "持剑时沿准星飞出一道细剑光，碰到实心方块或穿过三个目标后停下",
+            0, ShuAttribute.NONE, (float) SwordLightProfile.SPEED_BLOCKS_PER_TICK
+    );
+    public static final Technique SWORD_CONDENSED_EDGE = new Technique(
+            SwordLightProfile.CONDENSED_EDGE_ID, "凝锋", TechniqueType.SWORD,
+            4.5f, SwordLightProfile.COOLDOWN_TICKS, 20,
+            "持剑时沿准星飞出一道更重的剑光，碰到实心方块或穿过三个目标后停下",
+            0, ShuAttribute.NONE, (float) SwordLightProfile.SPEED_BLOCKS_PER_TICK
+    );
+    public static final Technique TRAJECTORY_PIERCING = new Technique(
+            "trajectory_piercing", "贯穿", TechniqueType.UNIVERSAL,
+            0f, 0, 20, "让物理相邻的直线剑光最多打中三个不同目标"
+    );
+    public static final Technique RULE_SEQUENTIAL_AMPLIFY = new Technique(
+            "rule_sequential_amplify", "递势", TechniqueType.UNIVERSAL,
+            0f, 0, 20, "同一多重组里，每一次实际发布的逻辑攻击逐次加到原始基础伤害"
+    );
+    public static final Technique RULE_GUIDED_RELEASE = new Technique(
+            "rule_guided_release", "引导", TechniqueType.UNIVERSAL,
+            0f, 0, 20, "同一按键周期按节拍提交多重组，松手或失去资格后停止未出手的份"
+    );
+    public static final Technique ROSE_THORN_WHIP = new Technique(
+            RoseThornWhipEffect.TECHNIQUE_ID, "蔷薇·棘鞭", TechniqueType.MAGIC,
+            0f, 20, 20, "花谱有效时沿出手准星抽出最远 6 格，命中第一个有效敌人并插入一枝",
+            0, ShuAttribute.WOOD, 1.0f
+    );
+    public static final Technique ROSE_THORN_DRAW = new Technique(
+            RoseThornDrawEffect.TECHNIQUE_ID, "蔷薇·曳棘", TechniqueType.MAGIC,
+            0f, 12, 20, "花谱有效时逐段消费自己的落英：首段拉进锚圈，后续束缚并补流血",
+            0, ShuAttribute.WOOD, 0f
+    );
+    public static final Technique PEACH_ZHUOZHUO = new Technique(
+            "peach_zhuozhuo", "灼灼桃花", TechniqueType.UNIVERSAL,
+            0f, 60, 20, "只对主手原版木剑开启的持续桃花附魔。生效期间右键改放 16 槽混合链。",
+            0, ShuAttribute.WOOD, 1.0f, true
+    );
+
+    // 条件宿主保留结构值 0。折芳的木伤独立结算，不把剑的面板伤害并入这笔贡献。
+    public static final Technique PEACH_SNAP_BLOSSOM = new Technique(
+            PeachCastBalance.SNAP, "桃花·折芳", TechniqueType.SWORD,
+            0f, PeachCastBalance.DEFAULT_SNAP_COOLDOWN, 20, "向前轻踏横斩。敌人中剑后若很快死去，未成苞的桃枝会震落花瓣。",
+            0, ShuAttribute.WOOD, 0f
+    );
+    public static final Technique PEACH_STARTLED_PETALS = new Technique(
+            PeachCastBalance.STARTLED, "桃花·惊红", TechniqueType.MAGIC,
+            0f, PeachCastBalance.DEFAULT_STARTLED_COOLDOWN, 20, "贴地顺势轻滑，静止时向后退。原地留下的散瓣可取用，不积岁华。",
+            0, ShuAttribute.WOOD, 0f
+    );
+    public static final Technique PEACH_FLYING_PETALS = new Technique(
+            "peach_flying_petals", "桃花·飞花", TechniqueType.MAGIC,
+            0f, 20, 20, "从身周取一份自己的桃花落英，沿准星点射。没有落英时不扣费、不进冷却。",
+            0, ShuAttribute.WOOD, 1.2f
+    );
+    public static final Technique PEACH_GATHERED_PETALS = new Technique(
+            "peach_gathered_petals", "桃花·聚瓣", TechniqueType.MAGIC,
+            0f, 100, 20, "收取爆心周围的桃花落英，短暂旋聚后造成范围木伤。",
+            0, ShuAttribute.WOOD, 0f
+    );
+    public static final Technique PEACH_CRIMSON_WAVE = new Technique(
+            "peach_crimson_wave", "桃花·满庭", TechniqueType.SWORD,
+            0f, 240, 20, "沿出剑方向取落英，贴地推进花浪。不足份数时不扣费、不进冷却。",
+            0, ShuAttribute.WOOD, 0.8f
+    );
+    public static final Technique PEACH_RETURNING_WIND = new Technique(
+            "peach_returning_wind", "桃花·散春", TechniqueType.SWORD,
+            0f, 240, 20, "沿窄剑路取落英，花流回旋擦过目标。不足份数时不扣费、不进冷却。",
+            0, ShuAttribute.WOOD, 0f
+    );
+    public static final Technique PEACH_WULING_SPRING = new Technique(
+            "peach_wuling_spring", "武陵春", TechniqueType.MAGIC,
+            0f, 900, 20, "指地开出一棵有碰撞的满花桃树，并在盛放期间落下可取的桃花落英。",
+            0, ShuAttribute.WOOD, 0f
+    );
+    public static final Technique SUISUI_KURONG = new Technique(
+            "suisui_kurong", "岁岁枯荣", TechniqueType.MAGIC,
+            0f, 600, 20, "满三度岁华后手动施放。桃花份额造成范围木伤，并铺下强化落英。",
+            0, ShuAttribute.WOOD, 0f
+    );
+
     public static final Technique PHANTOM_SWORD_SURGE = new Technique(
             "phantom_sword_surge", "幻剑纵横", TechniqueType.SWORD,
             2f, 60, 20, "拾起附近已有的自有剑，各自朝最近敌人喷涌。不生成新剑", 3, ShuAttribute.NONE, 1.5f
@@ -436,6 +524,22 @@ public class ModTechniques {
         TechniqueManager.register(SWORD_GUARD);
         TechniqueManager.register(SWORD_ARRAY);
         TechniqueManager.register(SWORD_FLIGHT);
+        TechniqueManager.register(SWORD_FLYING_EDGE);
+        TechniqueManager.register(SWORD_CONDENSED_EDGE);
+        TechniqueManager.register(TRAJECTORY_PIERCING);
+        TechniqueManager.register(RULE_SEQUENTIAL_AMPLIFY);
+        TechniqueManager.register(RULE_GUIDED_RELEASE);
+        TechniqueManager.register(ROSE_THORN_WHIP);
+        TechniqueManager.register(ROSE_THORN_DRAW);
+        TechniqueManager.register(PEACH_ZHUOZHUO);
+        TechniqueManager.register(PEACH_SNAP_BLOSSOM);
+        TechniqueManager.register(PEACH_STARTLED_PETALS);
+        TechniqueManager.register(PEACH_FLYING_PETALS);
+        TechniqueManager.register(PEACH_GATHERED_PETALS);
+        TechniqueManager.register(PEACH_CRIMSON_WAVE);
+        TechniqueManager.register(PEACH_RETURNING_WIND);
+        TechniqueManager.register(PEACH_WULING_SPRING);
+        TechniqueManager.register(SUISUI_KURONG);
 
         TechniqueEffectRegistry.register("sword_thrust", new SwordThrustEffect());
         TechniqueEffectRegistry.register("sword_horizontal_slash", new SwordHorizontalSlashEffect());
@@ -493,12 +597,33 @@ public class ModTechniques {
         TechniqueEffectRegistry.register("sword_guard", new SwordGuardEffect());
         TechniqueEffectRegistry.register("sword_array", new SwordArrayEffect());
         TechniqueEffectRegistry.register("sword_flight", new SwordFlightEffect());
+        TechniqueEffectRegistry.register(SwordLightProfile.FLYING_EDGE_ID, new SwordLightEffect());
+        TechniqueEffectRegistry.register(SwordLightProfile.CONDENSED_EDGE_ID, new SwordLightEffect());
+        TechniqueEffectRegistry.register("trajectory_piercing", (player, technique, weapon, cast) -> {});
+        TechniqueEffectRegistry.register("rule_sequential_amplify", (player, technique, weapon, cast) -> {});
+        TechniqueEffectRegistry.register("rule_guided_release", (player, technique, weapon, cast) -> {});
+        TechniqueEffectRegistry.register(RoseThornWhipEffect.TECHNIQUE_ID, new RoseThornWhipEffect());
+        TechniqueEffectRegistry.register(RoseThornDrawEffect.TECHNIQUE_ID, new RoseThornDrawEffect());
+        TechniqueEffectRegistry.register("peach_zhuozhuo", new com.bslx.XueXiMod.shu.technique.effects.PeachZhuozhuoEffect());
+        TechniqueEffectRegistry.register(PeachCastBalance.SNAP, new com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect(PeachCastBalance.SNAP));
+        TechniqueEffectRegistry.register(PeachCastBalance.STARTLED, new com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect(PeachCastBalance.STARTLED));
+        TechniqueEffectRegistry.register("peach_flying_petals", com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect.flying());
+        TechniqueEffectRegistry.register("peach_gathered_petals", com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect.gathered());
+        TechniqueEffectRegistry.register("peach_crimson_wave", com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect.crimson());
+        TechniqueEffectRegistry.register("peach_returning_wind", com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect.returning());
+        TechniqueEffectRegistry.register("peach_wuling_spring", com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect.wuling());
+        TechniqueEffectRegistry.register("suisui_kurong", com.bslx.XueXiMod.shu.technique.effects.PeachHostEffect.kurong());
 
         EnchantmentDefinitions.registerAll();
         CloneTechniqueRegistry.registerAll();
         ReleaseDefinitions.registerAll();
         com.bslx.XueXiMod.shu.technique.release.cooperative.CooperativeContent.register();
         WaterTechniques.register();
+        com.bslx.XueXiMod.shu.technique.release.water.WaterArrowRelease.register();
+        com.bslx.XueXiMod.shu.technique.release.water.WaterRippleEffect.register();
+        com.bslx.XueXiMod.shu.technique.release.water.gentle.WaterGentleRelease.register();
+        com.bslx.XueXiMod.shu.technique.release.water.soak.SoakMarkRelease.register();
+        com.bslx.XueXiMod.shu.technique.release.water.rapids.RapidsRelease.register();
     }
 
     /**
@@ -510,5 +635,16 @@ public class ModTechniques {
         CloneBalance.declareSpecials();
         WaterPhantomBalance.declareSpecials();
         com.bslx.XueXiMod.shu.technique.release.cooperative.CooperativeContent.declareSpecials();
+        SwordLightEffect.declareBalance();
+        ChainModifierBalance.declareSpecials();
+        com.bslx.XueXiMod.shu.technique.effects.RoseThornBalance.declare(
+                com.bslx.XueXiMod.shu.balance.BalanceRegistry.current());
+        com.bslx.XueXiMod.status.wood.peach.PeachCastBalance.declare(
+                com.bslx.XueXiMod.shu.balance.BalanceRegistry.current());
+        com.bslx.XueXiMod.shu.technique.release.water.WaterArrowRelease.declareBalance();
+        com.bslx.XueXiMod.shu.technique.release.water.gentle.WaterGentleRelease.declareBalance();
+        com.bslx.XueXiMod.shu.technique.release.water.soak.SoakMarkRelease.declareBalance();
+        com.bslx.XueXiMod.shu.technique.release.water.rapids.RapidsRelease.declareBalance();
+        com.bslx.XueXiMod.shu.technique.release.water.WaterRippleEffect.declareBalance();
     }
 }

@@ -30,7 +30,7 @@ public class ModMenuTypes {
             registerMenuType("spell_storage", (containerId, inventory, buffer) -> new SpellStorageMenu(containerId, inventory));
 
     public static final RegistryObject<MenuType<SpellAssemblyMenu>> SPELL_ASSEMBLY =
-            registerMenuType("spell_assembly", (containerId, inventory, buffer) -> new SpellAssemblyMenu(containerId, inventory));
+            registerMenuType("spell_assembly", SpellAssemblyMenu::new);
 
     public static final RegistryObject<MenuType<DaozhangMenu>> DAOZHANG =
             registerMenuType("daozhang", DaozhangMenu::new);

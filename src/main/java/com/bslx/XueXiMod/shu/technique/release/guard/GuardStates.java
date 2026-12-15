@@ -5,6 +5,7 @@ import com.bslx.XueXiMod.network.ModNetwork;
 import com.bslx.XueXiMod.player.MagicPool;
 import com.bslx.XueXiMod.shu.balance.BalanceKeys;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionHosts;
 import com.bslx.XueXiMod.shu.technique.release.deflection.hosts.RingBandGeometry;
 import com.bslx.XueXiMod.shu.technique.release.deflection.hosts.RingDeflectionHost;
@@ -137,6 +138,7 @@ public final class GuardStates {
             }
             attachDeflection(existing);
             broadcastFull(player, existing);
+            DaojueCastPose.published(player);
             return true;
         }
         GuardDefinition derived = guard.withInput(frozen);
@@ -159,6 +161,7 @@ public final class GuardStates {
         }
         attachDeflection(created);
         broadcastFull(player, created);
+        DaojueCastPose.published(player);
         return true;
     }
 
@@ -201,6 +204,22 @@ public final class GuardStates {
     public static float unloadRatio(ServerPlayer player) {
         BodyGuard guard = living(player);
         if (guard == null) {
+            return 0f;
+        }
+        return unloadRatio(guard);
+    }
+
+    /** 当前护体类型。没有护体时为空。 */
+    public static String typeKey(ServerPlayer player) {
+        BodyGuard guard = living(player);
+        if (guard == null || guard.guard == null) {
+            return "";
+        }
+        return guard.guard.typeKey();
+    }
+
+    private static float unloadRatio(BodyGuard guard) {
+        if (guard == null || guard.guard == null) {
             return 0f;
         }
         float ratio = guard.guard.unloadRatio();

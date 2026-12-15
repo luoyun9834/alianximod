@@ -6,7 +6,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -49,19 +48,19 @@ public final class DomainPressureRenderer {
         pose.pushPose();
         pose.translate(box.minX - camera.x, box.minY - camera.y, box.minZ - camera.z);
         Matrix4f matrix = pose.last().pose();
-        VertexConsumer bands = buffers.getBuffer(RenderType.entityTranslucent(BANDS));
-        VertexConsumer arcs = buffers.getBuffer(RenderType.entityTranslucent(ARCS));
+        VertexConsumer bands = buffers.getBuffer(WorldFxMaterial.lit(BANDS));
         drawBands(bands, matrix, spanX, spanY, spanZ, inset, simple, alpha, textureV0, textureV1);
-        drawArcs(arcs, matrix, spanX, spanY, spanZ, inset, alpha, textureV0, textureV1);
         if (!simple) {
             drawCorners(bands, matrix, spanX, spanZ, alpha, textureV0, textureV1);
         }
+        VertexConsumer arcs = buffers.getBuffer(WorldFxMaterial.lit(ARCS));
+        drawArcs(arcs, matrix, spanX, spanY, spanZ, inset, alpha, textureV0, textureV1);
         pose.popPose();
     }
 
     public static void end(MultiBufferSource.BufferSource buffers) {
-        buffers.endBatch(RenderType.entityTranslucent(BANDS));
-        buffers.endBatch(RenderType.entityTranslucent(ARCS));
+        buffers.endBatch(WorldFxMaterial.lit(BANDS));
+        buffers.endBatch(WorldFxMaterial.lit(ARCS));
     }
 
     private static boolean cameraInside(Vec3 camera, AABB box) {

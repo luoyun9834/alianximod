@@ -76,6 +76,10 @@ public class BatchCarrierVisual extends Entity {
     private final List<Long> sampleBirths = new ArrayList<>();
     private UUID rootCastId;
     private UUID ownerIdentifier;
+    private UUID trainingCastId;
+    private String trainingTechniqueId = "";
+    private String trainingElement = "auto";
+    private float trainingDirectDamage;
     private HitClock sharedClock;
     private TideMarkSuccess trailTide = TideMarkSuccess.NONE;
     private int nextTrailSampleOrder;
@@ -231,6 +235,13 @@ public class BatchCarrierVisual extends Entity {
         this.entityData.set(DATA_TEXTURE, BatchVisualTexture.NONE.ordinal());
     }
 
+    void rememberTraining(UUID castId, String techniqueId, String element, float directDamage) {
+        this.trainingCastId = castId;
+        this.trainingTechniqueId = techniqueId == null ? "" : techniqueId;
+        this.trainingElement = element == null || element.isBlank() ? "auto" : element;
+        this.trainingDirectDamage = directDamage;
+    }
+
     public void assignHost(int hostId) {
         this.entityData.set(DATA_HOST, hostId);
     }
@@ -356,6 +367,26 @@ public class BatchCarrierVisual extends Entity {
 
     UUID ownerIdentifier() {
         return this.ownerIdentifier;
+    }
+
+    UUID rootCastId() {
+        return this.rootCastId;
+    }
+
+    UUID trainingCastId() {
+        return this.trainingCastId;
+    }
+
+    String trainingTechniqueId() {
+        return this.trainingTechniqueId;
+    }
+
+    String trainingElement() {
+        return this.trainingElement;
+    }
+
+    float trainingDirectDamage() {
+        return this.trainingDirectDamage;
     }
 
     int activeSamples(long gameTime) {
@@ -586,6 +617,18 @@ public class BatchCarrierVisual extends Entity {
         if (tag.hasUUID("RootCast")) {
             this.rootCastId = tag.getUUID("RootCast");
         }
+        if (tag.hasUUID("TrainingCast")) {
+            this.trainingCastId = tag.getUUID("TrainingCast");
+        }
+        if (tag.contains("TrainingTechnique")) {
+            this.trainingTechniqueId = tag.getString("TrainingTechnique");
+        }
+        if (tag.contains("TrainingElement")) {
+            this.trainingElement = tag.getString("TrainingElement");
+        }
+        if (tag.contains("TrainingDirect")) {
+            this.trainingDirectDamage = tag.getFloat("TrainingDirect");
+        }
         if (this.trackerArmed) {
             this.releaseOnLoad = true;
         }
@@ -612,6 +655,18 @@ public class BatchCarrierVisual extends Entity {
         tag.putBoolean("RetainedRoot", this.retainedRoot);
         if (this.rootCastId != null) {
             tag.putUUID("RootCast", this.rootCastId);
+        }
+        if (this.trainingCastId != null) {
+            tag.putUUID("TrainingCast", this.trainingCastId);
+        }
+        if (this.trainingTechniqueId != null && !this.trainingTechniqueId.isBlank()) {
+            tag.putString("TrainingTechnique", this.trainingTechniqueId);
+        }
+        if (this.trainingElement != null && !this.trainingElement.isBlank()) {
+            tag.putString("TrainingElement", this.trainingElement);
+        }
+        if (Float.isFinite(this.trainingDirectDamage) && this.trainingDirectDamage > 0.0F) {
+            tag.putFloat("TrainingDirect", this.trainingDirectDamage);
         }
     }
 }

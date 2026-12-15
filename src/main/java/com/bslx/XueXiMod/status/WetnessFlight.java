@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.status;
 
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.VolumeMotionRuntime;
+import com.bslx.XueXiMod.shu.technique.release.domain.PressureGrounding;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ambient.Bat;
@@ -173,7 +174,7 @@ public final class WetnessFlight {
             return head.getBoundingBox();
         }
         Double stored = DRAGON_EXTRA.remove(dragon);
-        if (isDescentExempt(dragon)) {
+        if (!allowsPinnedDescent(dragon)) {
             return unchanged;
         }
         if (stored == null || stored >= 0.0D) {
@@ -206,6 +207,10 @@ public final class WetnessFlight {
         if (entity.level().isClientSide() || entity instanceof Vex || entity instanceof EnderDragon) {
             return;
         }
+        if (PressureGrounding.qualified(entity)) {
+            PressureGrounding.press(entity);
+            return;
+        }
         if (VolumeMotionRuntime.hasEffectiveUpdraft(entity)) {
             return;
         }
@@ -213,6 +218,14 @@ public final class WetnessFlight {
             return;
         }
         if (!entity.isAlive() || isDescentExempt(entity)) {
+            return;
+        }
+        if (WetnessL4Runtime.pinsBossFlight(entity)) {
+            Vec3 pinned = entity.getDeltaMovement();
+            double pinnedVertical = limitedVertical(4, pinned.y);
+            if (pinnedVertical != pinned.y) {
+                entity.setDeltaMovement(pinned.x, pinnedVertical, pinned.z);
+            }
             return;
         }
         if (!descentEligible(
@@ -240,9 +253,17 @@ public final class WetnessFlight {
     private static boolean canAddExtra(LivingEntity entity) {
         return entity != null
                 && !entity.level().isClientSide()
-                && !isDescentExempt(entity)
+                && allowsPinnedDescent(entity)
                 && !entity.isPassenger()
                 && !actualFluid(entity);
+    }
+
+    /** 四级 Boss 即使在潮湿下降黑名单里，也必须继续下压。 */
+    private static boolean allowsPinnedDescent(LivingEntity entity) {
+        if (WetnessL4Runtime.pinsBossFlight(entity)) {
+            return true;
+        }
+        return !isDescentExempt(entity);
     }
 
     private static double clipDragonPart(EnderDragon dragon, EnderDragonPart part, double extra) {

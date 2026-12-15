@@ -4,6 +4,7 @@ import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.technique.TechniqueCastContext;
 import com.bslx.XueXiMod.shu.technique.TechniqueEffect;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -24,6 +25,9 @@ public class MagicCreateWaterEffect implements TechniqueEffect {
                     net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(), 3);
             if (placedWater && attempt != null) {
                 attempt.reportAccepted();
+            }
+            if (placedWater) {
+                DaojueCastPose.published(player);
             }
         }
     }

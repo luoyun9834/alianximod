@@ -12,6 +12,7 @@ import com.bslx.XueXiMod.shu.technique.release.water.WaterBeatBridge;
 import com.bslx.XueXiMod.shu.technique.release.barrier.BarrierDefinition;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainDefinition;
 import com.bslx.XueXiMod.shu.technique.release.guard.GuardDefinition;
+import com.bslx.XueXiMod.shu.technique.release.water.stillness.WaterStillnessClaim;
 
 /** 留下的水系成品：缺月、水幕、水雾、水环、深海重压、旋流、气泡、水牢。 */
 public final class WaterTechniques {
@@ -30,7 +31,7 @@ public final class WaterTechniques {
         TechniqueManager.register(bladeTechnique);
         ReleaseRegistry.register(blade);
         TechniqueEffectRegistry.register("water_blade", FORM);
-        barrier("water_curtain", "水幕", 40, 0, "身前立起一道固定的薄水墙，穿过它的箭伤害减半",
+        barrier("water_curtain", "水幕", 40, 0, "身前立起一道向前推进的薄水墙，穿过它的箭伤害减半",
                 BarrierDefinition.curtain());
         domain("water_mist", "雾雨", 80, 10, "固定的雨雾领域。完整进入的敌人出不去，并会变潮湿",
                 DomainDefinition.mistRain());
@@ -38,10 +39,14 @@ public final class WaterTechniques {
                 GuardDefinition.personalRing());
         domain("water_deep_pressure", "深海重压", 80, 10, "低矮的重压领域。范围内暂时积起不流动的水，里面的人变慢、变潮湿，氧气消耗加快",
                 DomainDefinition.deepPressure());
-        domain("water_vortex", "水流旋涡", 80, 10, "干地水平牵引。入卷收取水势；与上升气泡和真实水组成龙卷后才按湿度扣返",
+        domain("water_vortex", "水流旋涡", 80, 10, "干地水平牵引。雾雨或水源中直接成水龙卷；深海重压中贴地碾磨",
                 DomainDefinition.vortex());
-        domain("water_bubble_column", "气泡水柱", 60, 10, "真实水里的上升水柱。底部与旋流重合时挂上去，父旋流关闭后不再独立续挂",
+        domain("water_bubble_column", "气泡水柱", 60, 10, "已并入水龙卷。旧编号保留，施放不再升起水柱",
                 DomainDefinition.bubble());
+        domain("water_stillness", "止水·息澜", 400, 10,
+                "在脚下展开止水。站定后化解近战和单体弹射物，移动时把防御交还水环",
+                DomainDefinition.stillness());
+        WaterStillnessClaim.register();
         prison();
     }
 

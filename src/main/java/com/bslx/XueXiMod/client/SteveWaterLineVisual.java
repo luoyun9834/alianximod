@@ -77,7 +77,7 @@ public final class SteveWaterLineVisual extends RenderStateShard {
     }
 
     private static RenderType waterMesh(String meshName, ResourceLocation texture) {
-        return RenderType.create(
+        return WorldFxMaterial.wrap(RenderType.create(
                 meshName,
                 DefaultVertexFormat.POSITION_COLOR_TEX,
                 VertexFormat.Mode.QUADS,
@@ -91,6 +91,6 @@ public final class SteveWaterLineVisual extends RenderStateShard {
                         .setCullState(NO_CULL)
                         .setDepthTestState(LEQUAL_DEPTH_TEST)
                         .setWriteMaskState(COLOR_WRITE)
-                        .createCompositeState(false));
+                        .createCompositeState(false)), WorldFxMaterial.Kind.UNLIT);
     }
 }

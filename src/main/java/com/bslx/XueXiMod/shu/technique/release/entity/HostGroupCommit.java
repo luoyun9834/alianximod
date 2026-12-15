@@ -3,6 +3,9 @@ package com.bslx.XueXiMod.shu.technique.release.entity;
 import com.bslx.XueXiMod.animation.runtime.ActionCommit;
 import com.bslx.XueXiMod.animation.runtime.ActionRuntime;
 import com.bslx.XueXiMod.animation.runtime.CommitPermit;
+import com.bslx.XueXiMod.animation.runtime.SkeletalActionCatalog;
+import com.bslx.XueXiMod.playeranim.TideSeverPlayerAnim;
+import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -82,6 +85,12 @@ public final class HostGroupCommit {
                 stored.notifyCommit(receipt -> {
                     ResourceLocation candidate = context.actionCandidate();
                     if (candidate != null) {
+                        if (TideSeverPlayerAnim.owns(candidate)) {
+                            TideSeverPlayerAnim.play(player);
+                        }
+                        if (SkeletalActionCatalog.registered(candidate)) {
+                            DaojueCastPose.keepSpecial();
+                        }
                         CommitPermit permit = stored.commitPermit(player.getUUID());
                         if (permit != null) {
                             try {
@@ -95,6 +104,7 @@ public final class HostGroupCommit {
                         userListener.onCommitted(receipt);
                     }
                     HostBeatHooks.onCommitted(player, context, receipt);
+                    DaojueCastPose.published(player);
                 });
             } else {
                 HostBeatHooks.onAbandoned(context);

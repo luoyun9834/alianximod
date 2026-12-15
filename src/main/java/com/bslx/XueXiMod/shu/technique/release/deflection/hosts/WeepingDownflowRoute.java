@@ -139,12 +139,18 @@ public final class WeepingDownflowRoute implements CaptureRoute {
         return point != null && Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z);
     }
 
-    interface SegmentSupply {
+    public interface SegmentSupply {
         WaterSegment current();
     }
 
-    interface FlowWindow {
+    public interface FlowWindow {
         boolean open(long gameTick);
+    }
+
+    /** 跨包构造入口。包内垂丝宿主仍直接构造。 */
+    public static CaptureRoute open(Vec3 contact, Vec3 frozenAhead, long captureTick,
+                                    SegmentSupply supply, FlowWindow flowWindow) {
+        return new WeepingDownflowRoute(contact, frozenAhead, captureTick, supply, flowWindow);
     }
 
     private record FlowView(Vec3 position, Vec3 unitDirection, boolean finished, boolean lost) {

@@ -44,7 +44,7 @@ public final class CooperativeFirstPerson {
         if (pose == null || model == null) {
             return;
         }
-        CooperativePoseApplier.apply(model, player, partialTick);
+        CooperativePoseApplier.applyVanillaHands(model, player, partialTick);
         poseStack.pushPose();
         try {
             poseStack.translate(0.0F, -VIEWMODEL_DROP, -VIEWMODEL_FORWARD);

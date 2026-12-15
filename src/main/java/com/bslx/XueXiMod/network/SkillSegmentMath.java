@@ -17,10 +17,15 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseKind;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseTag;
+import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureCompiler;
+import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureInspection;
+import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureStatus;
+import com.bslx.XueXiMod.shu.technique.release.capture.CapturedStructurePlan;
 import com.bslx.XueXiMod.shu.technique.release.conditional.ConditionalEffect;
 import com.bslx.XueXiMod.shu.technique.effects.SwordFlightEffect;
 import com.bslx.XueXiMod.shu.technique.sword.SwordEntity;
 import com.bslx.XueXiMod.skill.Skill;
+import com.bslx.XueXiMod.skill.SkillType;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -79,6 +84,9 @@ final class SkillSegmentMath {
         if (techniques == null) {
             return false;
         }
+        if (legalCapturedSpellWindow(techniques)) {
+            return false;
+        }
         ChainCompatibility required = null;
         for (Technique technique : techniques) {
             if (technique == null || isRemovedRule(technique.getId())) continue;
@@ -99,7 +107,72 @@ final class SkillSegmentMath {
                 return true;
             }
         }
+        if (required == ChainCompatibility.SPELL_WINDOW && countedExclusive(techniques) != 1) {
+            return true;
+        }
         return false;
+    }
+
+    /**
+     * 水幻形已经吃掉的术法窗口载荷。
+     * 只放过这一组已消费下标，普通窗口和其他排他仍按原规则拒绝。
+     */
+    private static boolean legalCapturedSpellWindow(List<Technique> techniques) {
+        boolean window = false;
+        for (Technique technique : techniques) {
+            if (technique == null || isRemovedRule(technique.getId())) {
+                continue;
+            }
+            ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
+            if (definition != null && definition.chainCompatibility() == ChainCompatibility.SPELL_WINDOW) {
+                window = true;
+                break;
+            }
+        }
+        if (!window) {
+            return false;
+        }
+        ActorCaptureInspection inspection = ActorCaptureCompiler.inspect(
+                new Skill("", SkillType.MAGIC, techniques));
+        CapturedStructurePlan plan = inspection.status() == ActorCaptureStatus.PLAN ? inspection.plan() : null;
+        if (plan == null || plan.payloadOriginalIndexes().isEmpty()) {
+            return false;
+        }
+        for (int techniqueIndex = 0; techniqueIndex < techniques.size(); techniqueIndex++) {
+            Technique technique = techniques.get(techniqueIndex);
+            if (technique == null || isRemovedRule(technique.getId())) {
+                continue;
+            }
+            if (!plan.consumedOriginalIndexes().contains(techniqueIndex)) {
+                return false;
+            }
+        }
+        int payloadIndex = plan.payloadOriginalIndexes().get(0);
+        if (payloadIndex < 0 || payloadIndex >= techniques.size()) {
+            return false;
+        }
+        ReleaseDefinition payload = ReleaseRegistry.get(techniques.get(payloadIndex).getId());
+        return payload != null && payload.chainCompatibility() == ChainCompatibility.SPELL_WINDOW
+                && payload.role() == ChainRole.EVENT_RESPONSE;
+    }
+
+    /** 过滤空项和已移除规则后，显式术法窗口的有效项数量。没有窗口时返回 0。 */
+    private static int countedExclusive(List<Technique> techniques) {
+        int counted = 0;
+        boolean windowPresent = false;
+        for (Technique technique : techniques) {
+            if (technique == null || isRemovedRule(technique.getId())) {
+                continue;
+            }
+            ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
+            ChainCompatibility compatibility = definition == null
+                    ? ChainCompatibility.ORDINARY : definition.chainCompatibility();
+            if (compatibility == ChainCompatibility.SPELL_WINDOW) {
+                windowPresent = true;
+            }
+            counted++;
+        }
+        return windowPresent ? counted : 0;
     }
 
     /** 这条原始链里第一个显式排他类型。没有时返回空。 */
@@ -159,6 +232,9 @@ final class SkillSegmentMath {
                 || role == ChainRole.RULE_DUAL
                 || role == ChainRole.RULE_STAGGER
                 || role == ChainRole.RULE_HIT_CONTINUE
+                || role == ChainRole.TRAJECTORY_PIERCING
+                || role == ChainRole.RULE_SEQUENTIAL_AMPLIFY
+                || role == ChainRole.RULE_GUIDED_RELEASE
                 || role == ChainRole.RULE_COOPERATIVE;
     }
 
@@ -206,6 +282,27 @@ final class SkillSegmentMath {
     /** 判断已经从可装配列表移除、只为旧链识别而保留的两条规则编号。 */
     static boolean isRemovedRule(String techniqueId) {
         return "rule_interleave".equals(techniqueId) || "rule_damage_tally".equals(techniqueId);
+    }
+
+    /**
+     * 整条待施放链去掉空位和已移除规则后，只剩灼灼桃花。
+     * 混装任何其他术式都不算，避免普通附魔或攻击加桃花冒充单独开关。
+     */
+    static boolean peachToggleOnly(List<Technique> techniques) {
+        boolean found = false;
+        if (techniques == null) {
+            return false;
+        }
+        for (Technique technique : techniques) {
+            if (technique == null || isRemovedRule(technique.getId())) {
+                continue;
+            }
+            if (!"peach_zhuozhuo".equals(technique.getId())) {
+                return false;
+            }
+            found = true;
+        }
+        return found;
     }
 
     /** 合计每个分段宿主配置后的基础冷却，不再做法杖或反应缩放。 */
@@ -390,6 +487,9 @@ final class SkillSegmentMath {
         if (technique == null) {
             return 0;
         }
+        if ("peach_zhuozhuo".equals(technique.getId())) {
+            return 0;
+        }
         int rawQuote = manaCostOf(technique);
         if (rawQuote <= 0 && separateBodyQuote(technique)) {
             return 0;
@@ -435,11 +535,22 @@ final class SkillSegmentMath {
      */
     static float configuredSegmentDamage(Technique action, ChainSegment segment, float weaponBonus,
                                           int magicDamage, Double attributeDamageBonus, EnchantBonus bonus) {
+        return configuredSegmentDamage(action, segment, weaponBonus, magicDamage, attributeDamageBonus, bonus, 0f);
+    }
+
+    /**
+     * 递势等已冻结的原始贡献先加进宿主基础伤害，再走宿主原来的一次缩放。
+     * 没有贡献时与旧入口相同。
+     */
+    static float configuredSegmentDamage(Technique action, ChainSegment segment, float weaponBonus,
+                                          int magicDamage, Double attributeDamageBonus, EnchantBonus bonus,
+                                          float rawContribution) {
+        Technique scaledHost = contributedHost(action, rawContribution);
         if (action == null || segment == null || segment.enchantIndexes().isEmpty() || bonus == null) {
-            float rawAmount = segmentDamage(action, segment, weaponBonus, magicDamage, attributeDamageBonus);
+            float rawAmount = segmentDamage(scaledHost, segment, weaponBonus, magicDamage, attributeDamageBonus);
             return BalanceDisplay.damage(action == null ? "" : action.getId(), rawAmount);
         }
-        float total = BalanceDisplay.damage(action.getId(), bonus.rawHostAttack() + weaponBonus);
+        float total = BalanceDisplay.damage(action.getId(), bonus.rawHostAttack() + Math.max(0f, rawContribution) + weaponBonus);
         float addedRaw = bonus.rawAddedDamage();
         String addedSource = bonus.addedSourceId();
         if (addedSource != null && !addedSource.isEmpty() && addedRaw != 0f) {
@@ -452,6 +563,42 @@ final class SkillSegmentMath {
         return total;
     }
 
+    private static Technique contributedHost(Technique action, float rawContribution) {
+        if (action == null || !Float.isFinite(rawContribution) || rawContribution == 0f) {
+            return action;
+        }
+        return new Technique(action.getId(), action.getName(), action.getType(),
+                action.getBaseDamage() + rawContribution, action.getBaseCooldown(), action.getMaxLevel(),
+                action.getDescription(), action.getComplexity(), action.getAttribute(), action.getProjectileSpeed(),
+                action.isEnchantment(), action.availability());
+    }
+
+    /**
+     * 缩放后的本体份额。宿主和武器先缩放，共享附加与潮印各自缩放后扣除。
+     * 合法的 0 保留，不回填完整金额。
+     */
+    static float configuredDirectDamage(Technique action, float configuredTotal, EnchantBonus bonus) {
+        if (!Float.isFinite(configuredTotal)) {
+            return 0.0F;
+        }
+        if (action == null || bonus == null || (bonus.rawAddedDamage() == 0.0F && bonus.rawTideDamage() == 0.0F)) {
+            return Math.max(0.0F, configuredTotal);
+        }
+        float added = 0.0F;
+        String addedSource = bonus.addedSourceId();
+        if (addedSource != null && !addedSource.isEmpty() && bonus.rawAddedDamage() != 0.0F) {
+            added += BalanceDisplay.damage(addedSource, bonus.rawAddedDamage());
+        }
+        if (bonus.rawTideDamage() != 0.0F) {
+            added += BalanceDisplay.damage("tide_mark", bonus.rawTideDamage());
+        }
+        float direct = configuredTotal - added;
+        if (!Float.isFinite(direct)) {
+            return 0.0F;
+        }
+        return Math.max(0.0F, Math.min(direct, configuredTotal));
+    }
+
     /** 读取未缩放的原始魔力报价，依次尝试显式资源价、显式释放价和术式默认价。 */
     static int manaCostOf(Technique technique) {
         if (technique == null) {
@@ -461,6 +608,11 @@ final class SkillSegmentMath {
                 .explicitManaPrice(technique.getId());
         if (explicitPrice >= 0) {
             return explicitPrice;
+        }
+        com.bslx.XueXiMod.shu.technique.EnchantmentDefinition enchantment =
+                com.bslx.XueXiMod.shu.technique.EnchantmentRegistry.get(technique.getId());
+        if (enchantment != null && enchantment.explicitManaCost() >= 0) {
+            return enchantment.explicitManaCost();
         }
         ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
         if (definition != null && definition.explicitManaCost() >= 0) {

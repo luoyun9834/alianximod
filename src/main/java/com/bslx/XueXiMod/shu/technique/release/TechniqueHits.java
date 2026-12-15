@@ -8,6 +8,7 @@ import com.bslx.XueXiMod.shu.technique.enchant.TideMarkSuccess;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
 import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -16,6 +17,7 @@ import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
+import java.util.UUID;
 
 /**
  * 术式伤害。同一段释放里的多段命中都全额落下，不把目标对其他伤害的无敌时间清掉。
@@ -24,8 +26,68 @@ public final class TechniqueHits {
     private static final Field LAST_HURT = ObfuscationReflectionHelper.findField(LivingEntity.class, "f_20898_");
     private static final ThreadLocal<ArrayDeque<AppliedWatch>> APPLIED_WATCHES = new ThreadLocal<>();
     private static final ThreadLocal<ArrayDeque<HurtFrame>> HURT_FRAMES = new ThreadLocal<>();
+    private static final ThreadLocal<HitAttribution> ATTRIBUTION = new ThreadLocal<>();
 
     private TechniqueHits() {
+    }
+
+    /** 这一下通用结算的施术者、术式和直接金额。空值表示没有训练归属；合法 0 保留。 */
+    public static void bindAttribution(UUID casterId, String techniqueId, String element, float directAmount) {
+        if (casterId == null || techniqueId == null || techniqueId.isBlank()
+                || !Float.isFinite(directAmount) || directAmount < 0.0F) {
+            ATTRIBUTION.remove();
+            return;
+        }
+        ATTRIBUTION.set(new HitAttribution(casterId, techniqueId, element, directAmount));
+    }
+
+    /** 同一次结算里的多份直接来源。空列表退回单份归属。 */
+    public static void bindAttribution(UUID casterId, String techniqueId, String element, float directAmount,
+                                       java.util.List<TrainingDamage.Part> parts, UUID castId) {
+        if (parts == null || parts.isEmpty()) {
+            bindAttribution(casterId, techniqueId, element, directAmount);
+            return;
+        }
+        if (casterId == null || !Float.isFinite(directAmount) || directAmount < 0.0F) {
+            ATTRIBUTION.remove();
+            return;
+        }
+        ATTRIBUTION.set(new HitAttribution(casterId, techniqueId, element, directAmount, java.util.List.copyOf(parts), castId));
+    }
+
+    /** 延迟命中使用施放时捕获的根。合法 0 保留，不在未来 tick 新造释放身份。 */
+    public static void bindAttribution(UUID casterId, String techniqueId, String element, float directAmount,
+                                       UUID castId) {
+        if (casterId == null || techniqueId == null || techniqueId.isBlank()
+                || !Float.isFinite(directAmount) || directAmount < 0.0F) {
+            ATTRIBUTION.remove();
+            return;
+        }
+        ATTRIBUTION.set(new HitAttribution(casterId, techniqueId, element, directAmount, java.util.List.of(), castId));
+    }
+
+    /** 结算结束清掉，避免下一份读到。 */
+    public static void clearAttribution() {
+        ATTRIBUTION.remove();
+    }
+
+    /** 当前线程的直接归属。没有时返回空，不新造释放根。 */
+    public static HitAttribution attribution() {
+        return ATTRIBUTION.get();
+    }
+
+    /** 当前归属里不超过本次入账金额的直接份额。施术者不一致时没有份额。 */
+    public static TrainingDamage.DirectShare directShare(UUID casterId, float sentAmount) {
+        HitAttribution attribution = ATTRIBUTION.get();
+        if (attribution == null || casterId == null || !casterId.equals(attribution.casterId)
+                || !Float.isFinite(sentAmount) || sentAmount <= 0.0F) {
+            return TrainingDamage.DirectShare.NONE;
+        }
+        float directAmount = Math.min(attribution.directAmount, sentAmount);
+        if (!Float.isFinite(directAmount) || directAmount <= 0.0F) {
+            return TrainingDamage.DirectShare.NONE;
+        }
+        return new TrainingDamage.DirectShare(directAmount, attribution.techniqueId, attribution.element);
     }
 
     /** 默认绕过无敌帧。返回值只表示正伤被接受，不记命中账本。 */
@@ -82,18 +144,19 @@ public final class TechniqueHits {
             if (target == null || player == null) {
                 return HitVerdict.INVALID_OR_CANCELLED;
             }
+            HitShare share = HitShare.current(player, amount);
             TideMarkDamageScope.Token token = TideMarkDamageScope.open(target, player, tide);
             boolean landed = false;
             try {
                 if (landing == Landing.RESPECT_INVULNERABILITY) {
-                    landed = target.hurt(target.level().damageSources().playerAttack(player), amount);
+                    landed = share.hurt(target, target.level().damageSources().playerAttack(player), amount);
                     noteDamageOutcome(landed);
                 } else {
                     int savedTime = target.invulnerableTime;
                     float savedHurt = readLastHurt(target);
                     target.invulnerableTime = 0;
                     try {
-                        landed = target.hurt(target.level().damageSources().playerAttack(player), amount);
+                        landed = share.hurt(target, target.level().damageSources().playerAttack(player), amount);
                     } finally {
                         target.invulnerableTime = Math.max(savedTime, target.invulnerableTime);
                         if (savedTime > 10) {
@@ -130,36 +193,90 @@ public final class TechniqueHits {
      * 有限且恰好为 0 与 {@link #classifyHit} 同一边界：权限成立才是无正伤，负数和非有限是无效。
      */
     public static HitVerdict classifyRespecting(LivingEntity target, ServerPlayer player, float amount, TideMarkSuccess tide) {
+        return classifyRespecting(target, player, amount, tide, null);
+    }
+
+    /**
+     * 尊重无敌帧的单发入口。
+     * 结果对象只记录生命或吸收是否实际变化；无敌挡住时仍返回无正伤。
+     */
+    public static HitVerdict classifyRespecting(LivingEntity target, ServerPlayer player, float amount,
+                                                TideMarkSuccess tide, ConfirmedDamage outcome) {
         if (target == null || player == null || !target.isAlive() || target.isRemoved() || target.isSpectator()
                 || player.getUUID().equals(target.getUUID())) {
+            if (outcome != null) {
+                outcome.record(false, false, false);
+            }
             return HitVerdict.INVALID_OR_CANCELLED;
         }
         if (!Float.isFinite(amount) || amount < 0f) {
+            if (outcome != null) {
+                outcome.record(false, false, false);
+            }
             return HitVerdict.INVALID_OR_CANCELLED;
         }
         if (HarmPolicy.denies(player, target)) {
+            if (outcome != null) {
+                outcome.record(false, false, false);
+            }
+            return HitVerdict.INVALID_OR_CANCELLED;
+        }
+        if (!DamagePermission.allows(player, target)) {
+            if (outcome != null) {
+                outcome.record(false, false, false);
+            }
             return HitVerdict.INVALID_OR_CANCELLED;
         }
         if (amount == 0f) {
-            return finiteZeroVerdict(target, player);
+            HitVerdict zeroVerdict = finiteZeroVerdict(target, player);
+            if (outcome != null) {
+                outcome.record(false, false, false);
+            }
+            return zeroVerdict;
         }
+        int savedFrames = hurtFrameCount();
+        AppliedWatch watch = new AppliedWatch(target, player);
+        appliedWatches().addLast(watch);
+        HitShare share = HitShare.current(player, amount);
         TideMarkSuccess contribution = tide == null ? TideMarkSuccess.NONE : tide;
         TideMarkDamageScope.Token token = TideMarkDamageScope.watch(target, player, contribution);
+        DamageSource attackSource = target.level().damageSources().playerAttack(player);
+        DamagePhaseLedger.Token phaseToken = DamagePhaseLedger.open(target, attackSource);
         boolean landed = false;
         TideMarkDamageScope.Reading reading;
+        HitVerdict verdict = HitVerdict.INVALID_OR_CANCELLED;
         try {
-            landed = target.hurt(target.level().damageSources().playerAttack(player), amount);
+            landed = share.hurt(target, attackSource, amount);
             noteDamageOutcome(landed);
         } finally {
             reading = TideMarkDamageScope.finishReading(token, landed);
+            phaseToken.close();
+            while (hurtFrameCount() > savedFrames) {
+                exitActuallyHurt(true);
+            }
+            ArrayDeque<AppliedWatch> watches = APPLIED_WATCHES.get();
+            if (watches != null) {
+                watches.remove(watch);
+                if (watches.isEmpty()) {
+                    APPLIED_WATCHES.remove();
+                }
+            }
         }
         if (reading.canceled()) {
-            return HitVerdict.INVALID_OR_CANCELLED;
+            verdict = HitVerdict.INVALID_OR_CANCELLED;
+        } else if (reading.accepted()) {
+            verdict = HitVerdict.DAMAGE_ACCEPTED;
+        } else {
+            verdict = HitVerdict.ESTABLISHED_NO_DAMAGE;
         }
-        if (reading.accepted()) {
-            return HitVerdict.DAMAGE_ACCEPTED;
+        if (DamagePhaseLedger.cancelled(target, attackSource)) {
+            verdict = HitVerdict.INVALID_OR_CANCELLED;
         }
-        return HitVerdict.ESTABLISHED_NO_DAMAGE;
+        phaseToken.retire();
+        if (outcome != null) {
+            outcome.record(verdict.grantsSeeds(), watch.healthApplied, watch.absorptionReduced);
+        }
+        return verdict;
     }
 
     /**
@@ -181,20 +298,30 @@ public final class TechniqueHits {
             if (blocked != null) {
                 return blocked;
             }
+            HitShare share = HitShare.current(player, amount);
             TideMarkSuccess contribution = tide == null ? TideMarkSuccess.NONE : tide;
             TideMarkDamageScope.Token token = TideMarkDamageScope.watch(target, player, contribution);
+            DamageSource attackSource = target.level().damageSources().playerAttack(player);
+            DamagePhaseLedger.Token phaseToken = DamagePhaseLedger.open(target, attackSource);
             boolean landed = false;
             boolean precise = false;
+            HitVerdict verdict;
             try {
-                landed = target.hurt(target.level().damageSources().playerAttack(player), amount);
+                landed = share.hurt(target, attackSource, amount);
                 noteDamageOutcome(landed);
             } finally {
                 precise = TideMarkDamageScope.finish(token, landed);
+                phaseToken.close();
             }
-            if (precise) {
-                return HitVerdict.DAMAGE_ACCEPTED;
+            if (DamagePhaseLedger.cancelled(target, attackSource)) {
+                verdict = HitVerdict.INVALID_OR_CANCELLED;
+            } else if (precise) {
+                verdict = HitVerdict.DAMAGE_ACCEPTED;
+            } else {
+                verdict = HitVerdict.ESTABLISHED_NO_DAMAGE;
             }
-            return HitVerdict.ESTABLISHED_NO_DAMAGE;
+            phaseToken.retire();
+            return verdict;
         } finally {
             PerformanceRecorder.end(PerfMetric.DAMAGE_APPLY, damageStart);
         }
@@ -233,6 +360,57 @@ public final class TechniqueHits {
                     APPLIED_WATCHES.remove();
                 }
             }
+        }
+    }
+
+    /**
+     * 当前释放的一份直接伤害。附加额只进分母，不进训练账。
+     * 没有训练作用域时三个入口都退回原来的 hurt。
+     */
+    private record HitShare(java.util.List<TrainingDamage.Part> parts) {
+        private static HitShare current(ServerPlayer player, float sentAmount) {
+            HitAttribution attribution = ATTRIBUTION.get();
+            if (attribution == null || player == null || !player.getUUID().equals(attribution.casterId)
+                    || !Float.isFinite(sentAmount) || sentAmount <= 0.0F) {
+                return new HitShare(java.util.List.of());
+            }
+            if (attribution.parts != null && !attribution.parts.isEmpty()) {
+                java.util.ArrayList<TrainingDamage.Part> usable = new java.util.ArrayList<>();
+                for (TrainingDamage.Part part : attribution.parts) {
+                    if (part != null && player.getUUID().equals(part.casterId())
+                            && Float.isFinite(part.weight()) && part.weight() > 0.0F) {
+                        usable.add(part);
+                    }
+                }
+                return new HitShare(usable);
+            }
+            float directAmount = Math.min(attribution.directAmount, sentAmount);
+            if (!Float.isFinite(directAmount) || directAmount <= 0.0F) {
+                return new HitShare(java.util.List.of());
+            }
+            java.util.UUID castId = attribution.castId == null ? TrainingDamage.castId() : attribution.castId;
+            return new HitShare(java.util.List.of(new TrainingDamage.Part(
+                    attribution.casterId, castId, attribution.techniqueId,
+                    attribution.element, directAmount)));
+        }
+
+        private boolean hurt(LivingEntity target, DamageSource source, float amount) {
+            if (this.parts == null || this.parts.isEmpty()) {
+                return target.hurt(source, amount);
+            }
+            return TrainingDamage.hurt(target, source, amount, this.parts);
+        }
+    }
+
+    public record HitAttribution(UUID casterId, String techniqueId, String element, float directAmount,
+                                  java.util.List<TrainingDamage.Part> parts, UUID castId) {
+        public HitAttribution(UUID casterId, String techniqueId, String element, float directAmount) {
+            this(casterId, techniqueId, element, directAmount, java.util.List.of(), null);
+        }
+
+        public HitAttribution(UUID casterId, String techniqueId, String element, float directAmount,
+                              java.util.List<TrainingDamage.Part> parts) {
+            this(casterId, techniqueId, element, directAmount, parts, null);
         }
     }
 

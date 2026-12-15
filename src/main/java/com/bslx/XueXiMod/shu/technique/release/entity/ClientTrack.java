@@ -16,6 +16,9 @@ public final class ClientTrack {
 
     /** 包到达前记下当前位置，再把实体放到目标点。 */
     public void onClientMove(Entity entity, double targetX, double targetY, double targetZ, float yaw, float pitch) {
+        if (entity instanceof com.bslx.XueXiMod.shu.technique.sword.SwordEntity sword) {
+            sword.noteClientArrayAnchor();
+        }
         if (!this.pending) {
             this.fromX = entity.getX();
             this.fromY = entity.getY();

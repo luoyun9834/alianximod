@@ -201,13 +201,22 @@ public final class WeepingCurtain {
     /** 已知足端后的相位。排空起点是这一份实例的总寿命减固定排空拍数。 */
     public static WaterSegment flowSegment(Vec3 lip, Vec3 look, double footDrop, boolean floorFoot,
                                            double across, double thick, int age, int lifeTicks) {
+        return flowSegment(lip, look, footDrop, floorFoot, across, thick, age, lifeTicks, WeepingSettings.standard());
+    }
+
+    /** 已知足端后的相位。填充、排空和落差窗口由调用方给出，玩家调用仍传基准窗口。 */
+    public static WaterSegment flowSegment(Vec3 lip, Vec3 look, double footDrop, boolean floorFoot,
+                                           double across, double thick, int age, int lifeTicks,
+                                           WeepingSettings.FlowWindow window) {
         Vec3 mouth = lip == null ? Vec3.ZERO : lip;
-        int fillTicks = WeepingSettings.FILL_TICKS;
+        WeepingSettings.FlowWindow flow = window == null ? WeepingSettings.standard() : window;
+        int fillTicks = flow.fillTicks();
         if (fillTicks < 1) {
             fillTicks = 1;
         }
-        int drainStart = WeepingSettings.drainStartFor(lifeTicks);
-        int drainWindow = lifeTicks - drainStart;
+        int safeLife = lifeTicks < 1 ? 1 : lifeTicks;
+        int drainStart = flow.drainStart(safeLife);
+        int drainWindow = safeLife - drainStart;
         if (drainWindow < 1) {
             drainWindow = 1;
         }
@@ -241,21 +250,32 @@ public final class WeepingCurtain {
     /** 源被堵住或预算不够时不给水体。其余按实例寿命走相位。 */
     public static WaterSegment segmentFor(FootClip clip, Vec3 lip, Vec3 look, double across, double thick, int age,
                                           int lifeTicks) {
+        return segmentFor(clip, lip, look, across, thick, age, lifeTicks, WeepingSettings.standard());
+    }
+
+    /** 源被堵住或预算不够时不给水体。相位和最大落差都用传入窗口。 */
+    public static WaterSegment segmentFor(FootClip clip, Vec3 lip, Vec3 look, double across, double thick, int age,
+                                          int lifeTicks, WeepingSettings.FlowWindow window) {
         if (clip == null || clip.sourceInside() || clip.overBudget() || !Double.isFinite(clip.footDrop())) {
             return WaterSegment.absent(lip, look, across, thick);
         }
-        return flowSegment(lip, look, clip.footDrop(), clip.floorFoot(), across, thick, age, lifeTicks);
+        return flowSegment(lip, look, clip.footDrop(), clip.floorFoot(), across, thick, age, lifeTicks, window);
     }
 
     /** 只有水头到达真实朝上地面时才溅水。 */
     public static boolean splashes(int age, FootClip clip, WaterSegment segment) {
+        return splashes(age, clip, segment, WeepingSettings.FILL_TICKS);
+    }
+
+    /** 只有水头在指定填充拍到达真实朝上地面时才溅水。 */
+    public static boolean splashes(int age, FootClip clip, WaterSegment segment, int fillTicks) {
         return clip != null
                 && segment != null
                 && !clip.sourceInside()
                 && !clip.overBudget()
                 && clip.floorFoot()
                 && segment.present()
-                && age == WeepingSettings.FILL_TICKS;
+                && age == Math.max(fillTicks, 1);
     }
 
     /** 足端在唇口正下方，不往前倾。 */
@@ -302,7 +322,15 @@ public final class WeepingCurtain {
      * 只读方块，不改地形。没有世界或格子超预算时不扫描。
      */
     public static FootClip probeTerrain(ServerLevel level, Vec3 lip, Vec3 look, double across, double thick) {
-        PreparedColumn prepared = prepare(lip, look, across, thick);
+        return probeTerrain(level, lip, look, across, thick, WeepingSettings.FALL_DISTANCE_LIMIT);
+    }
+
+    /**
+     * 从世界读取碰撞形状后再裁切。最大落差只限制这一次扫描，不改玩家默认扫描。
+     */
+    public static FootClip probeTerrain(ServerLevel level, Vec3 lip, Vec3 look, double across, double thick,
+                                        double fallLimit) {
+        PreparedColumn prepared = prepare(lip, look, across, thick, fallLimit);
         if (prepared == null || level == null || prepared.cellCount() > FOOTPRINT_CELL_BUDGET) {
             long cellCount = prepared == null ? 0L : prepared.cellCount();
             noteFootprint(cellCount, true);
@@ -313,7 +341,11 @@ public final class WeepingCurtain {
     }
 
     private static PreparedColumn prepare(Vec3 lip, Vec3 look, double across, double thick) {
-        double limit = WeepingSettings.FALL_DISTANCE_LIMIT;
+        return prepare(lip, look, across, thick, WeepingSettings.FALL_DISTANCE_LIMIT);
+    }
+
+    private static PreparedColumn prepare(Vec3 lip, Vec3 look, double across, double thick, double requestedLimit) {
+        double limit = requestedLimit;
         if (!Double.isFinite(limit) || limit <= 0.0) {
             return null;
         }

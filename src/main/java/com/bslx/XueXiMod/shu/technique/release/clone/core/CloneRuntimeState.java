@@ -42,6 +42,8 @@ public final class CloneRuntimeState {
     DeploymentLease deploymentLease;
     @Nullable
     CapturedAttackSnapshot capturedSnapshot;
+    @Nullable
+    com.bslx.XueXiMod.shu.technique.release.clone.water.WaterPhantomPayload capturedPayload;
     boolean cosmeticOnly;
     @Nullable
     Vec3 frozenLook;
@@ -51,6 +53,8 @@ public final class CloneRuntimeState {
     /** 与旧 pending 互斥的协同占用。非空时响应必须是 RESERVED，手动和受击都不能再占这具身体。 */
     @Nullable
     CloneCooperationHold cooperationHold;
+    /** 仅本代普通分身有效，换维、撤回或卸载时随身体销毁。 */
+    boolean synchronizeInPlace;
     @Nullable
     DeploymentSource deploymentSource;
     /** 部署时冻结的内部响应冷却。协同结束不再重读配置。 */

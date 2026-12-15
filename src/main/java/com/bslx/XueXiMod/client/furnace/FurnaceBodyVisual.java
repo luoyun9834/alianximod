@@ -1,5 +1,6 @@
 package com.bslx.XueXiMod.client.furnace;
 
+import com.bslx.XueXiMod.client.WorldFxMaterial;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -146,7 +147,7 @@ public final class FurnaceBodyVisual {
     }
 
     public static VertexConsumer emissive(MultiBufferSource bufferSource, ResourceLocation texture) {
-        return bufferSource.getBuffer(RenderType.entityTranslucentEmissive(texture));
+        return bufferSource.getBuffer(WorldFxMaterial.emissive(texture));
     }
 
     private static Playback fromAnchor(boolean overdrive, long elapsed) {
@@ -167,7 +168,7 @@ public final class FurnaceBodyVisual {
 
     private static VertexConsumer emissive(MultiBufferSource.BufferSource buffers, ArrayList<RenderType> drawn,
                                            ResourceLocation texture) {
-        RenderType renderType = RenderType.entityTranslucentEmissive(texture);
+        RenderType renderType = WorldFxMaterial.emissive(texture);
         if (!drawn.contains(renderType)) {
             drawn.add(renderType);
         }

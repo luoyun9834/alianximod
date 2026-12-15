@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.mixin;
 
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -48,6 +49,34 @@ public abstract class LivingDomainDamageCommitMixin {
     )
     private void xuexiAfterLivingHealthCommit(DamageSource damageSource, float amount, CallbackInfo callback) {
         TechniqueHits.noteHealthCommitted((LivingEntity) (Object) this, damageSource);
+        TrainingDamage.noteHealthWritten((LivingEntity) (Object) this, damageSource);
+    }
+
+    @org.spongepowered.asm.mixin.injection.Redirect(
+            method = "actuallyHurt(Lnet/minecraft/world/damagesource/DamageSource;F)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraftforge/common/ForgeHooks;onLivingDamage(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/damagesource/DamageSource;F)F",
+                    remap = false
+            ),
+            require = 1
+    )
+    private float xuexiReadLivingFinalDamage(LivingEntity living, DamageSource damageSource, float amount) {
+        float returned = net.minecraftforge.common.ForgeHooks.onLivingDamage(living, damageSource, amount);
+        return TrainingDamage.noteFinal(living, damageSource, returned);
+    }
+
+    @Redirect(
+            method = "setHealth(F)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/util/Mth;clamp(FFF)F"
+            ),
+            require = 1
+    )
+    private float xuexiKeepDummyDamageReading(float requestedHealth, float lowerBound, float upperBound) {
+        float readableFloor = TrainingDamage.healthFloor((LivingEntity) (Object) this, requestedHealth);
+        return net.minecraft.util.Mth.clamp(requestedHealth, readableFloor, upperBound);
     }
 
     @Inject(

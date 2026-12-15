@@ -5,12 +5,15 @@ import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CooperativeStruct
 import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
 import com.mojang.logging.LogUtils;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.DifficultyInstance;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
@@ -139,6 +142,34 @@ public class CloneEntity extends PathfinderMob {
 
     public UUID ownerId() {
         return this.entityData.get(DATA_OWNER).orElse(null);
+    }
+
+    /** 潜行空手指定，站立空手解除。长按同一个操作不会反复切换。 */
+    @Override
+    protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+        if (hand != InteractionHand.MAIN_HAND || !player.getMainHandItem().isEmpty() || player.isSpectator()
+                || kind() != CloneKind.NORMAL || !player.getUUID().equals(ownerId())) {
+            return super.mobInteract(player, hand);
+        }
+        if (player instanceof ServerPlayer owner && owner.level() == level() && CloneService.sameThread(owner)) {
+            CloneRuntime runtime = CloneRuntime.get(owner.getServer());
+            CloneRuntimeState selected = runtime == null ? null : runtime.find(getUUID());
+            boolean activate = owner.isShiftKeyDown();
+            if (runtime != null && runtime.accepting() && CloneBodySweep.movableOrdinary(selected)
+                    && selected.actor == this && selected.actorGeneration == generation()
+                    && selected.spec.budget() == CloneSpec.ResponseBudget.REPEAT
+                    && selected.ownerId.equals(owner.getUUID()) && selected.synchronizeInPlace != activate) {
+                if (activate) {
+                    for (CloneRuntimeState other : runtime.ownedActors(owner.getUUID())) {
+                        other.synchronizeInPlace = false;
+                    }
+                }
+                selected.synchronizeInPlace = activate;
+                owner.displayClientMessage(Component.translatable(activate
+                        ? "gui.xueximod.cooperative.sync_on" : "gui.xueximod.cooperative.sync_off"), true);
+            }
+        }
+        return InteractionResult.sidedSuccess(level().isClientSide());
     }
 
     public CloneLifeState lifeState() {

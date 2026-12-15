@@ -10,7 +10,8 @@ import java.util.Map;
 /** 按术式标识保存释放定义。登记时写入，释放前查询。不校验定义内容，也不执行释放。 */
 public final class ReleaseRegistry {
     private static final Map<String, ReleaseDefinition> DEFINITIONS = new LinkedHashMap<>();
-    private static final java.util.Set<String> HOST_GROUP = java.util.Set.of("space_cut");
+    private static final java.util.Set<String> HOST_GROUP = java.util.Set.of(
+            "space_cut", "tide_sever", "sword_guard", "fire_pick_lamp");
 
     private ReleaseRegistry() {}
 

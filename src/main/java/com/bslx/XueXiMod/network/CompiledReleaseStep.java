@@ -2,11 +2,11 @@ package com.bslx.XueXiMod.network;
 
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.technique.chain.ChainSegment;
-import com.bslx.XueXiMod.shu.technique.release.ChainRole;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.conditional.ConditionalEffects;
+import com.bslx.XueXiMod.shu.technique.release.chain.ChainModifierPlan;
 import com.bslx.XueXiMod.shu.technique.release.multicast.MulticastExpansion;
 import com.bslx.XueXiMod.shu.technique.release.multicast.MulticastMember;
 import com.bslx.XueXiMod.skill.Skill;
@@ -37,12 +37,14 @@ final class CompiledReleaseStep {
     final ReleaseInput actionInput;
     final MulticastExpansion expansion;
     final List<MemberCastView> memberViews;
+    final ChainModifierPlan modifierPlan;
 
     private CompiledReleaseStep(int actionSegment, int dualSegment, List<ChainSegment> members,
                                 List<Integer> memberShares, int ruleShare, int actionShare,
                                 int fullCooldown, int actionCooldown, boolean actionLed, String chargeRefusal,
                                 List<ReleaseInput> memberInputs, ReleaseInput actionInput,
-                                MulticastExpansion expansion, List<MemberCastView> memberViews) {
+                                MulticastExpansion expansion, List<MemberCastView> memberViews,
+                                ChainModifierPlan modifierPlan) {
         this.actionSegment = actionSegment;
         this.dualSegment = dualSegment;
         this.members = List.copyOf(members);
@@ -57,6 +59,7 @@ final class CompiledReleaseStep {
         this.actionInput = actionInput == null ? ReleaseInput.BASE : actionInput;
         this.expansion = expansion;
         this.memberViews = List.copyOf(memberViews);
+        this.modifierPlan = modifierPlan == null ? ChainModifierPlan.empty() : modifierPlan;
     }
 
     static CompiledReleaseStep compile(Skill skill, List<Technique> techniques, List<ChainSegment> segments,
@@ -82,7 +85,7 @@ final class CompiledReleaseStep {
         int actionSegment = -1;
         for (int segmentIndex = 0; segmentIndex < segments.size(); segmentIndex++) {
             Technique technique = techniques.get(segments.get(segmentIndex).actionIndex());
-            if (SkillSegmentMath.roleOf(technique) == ChainRole.ACTION && actionSegment < 0) {
+            if (actionSegment < 0 && ChainSteps.opensActionWindow(technique)) {
                 actionSegment = segmentIndex;
             }
         }
@@ -216,7 +219,8 @@ final class CompiledReleaseStep {
                 : chargeRefusal(techniques, members);
         return new CompiledReleaseStep(choice.actionSegment, choice.dualSegment, members, memberShares, ruleShare, actionShare,
                 fullCooldown, actionCooldown, choice.actionLed, refusal, choice.memberInputs, choice.actionInput,
-                null, List.of());
+                null, List.of(), ChainModifierPlan.compile(techniques,
+                        skill == null ? List.of() : skill.assemblySlots(), ChainModifierPlan.layoutColumns(skill)));
     }
 
     private static CompiledReleaseStep applyExpansion(Skill skill, List<Technique> techniques, List<ChainSegment> segments,
@@ -296,7 +300,8 @@ final class CompiledReleaseStep {
                 : segmentWithAction(segments, actionSlot);
         return new CompiledReleaseStep(actionSegment, choice.dualSegment, members, memberShares, ruleShare, actionShare,
                 fullCooldown, actionCooldown, choice.actionLed, refusal, choice.memberInputs, choice.actionInput,
-                expansion, views);
+                expansion, views, ChainModifierPlan.compile(techniques,
+                        skill == null ? List.of() : skill.assemblySlots(), ChainModifierPlan.layoutColumns(skill)));
     }
 
     static final class StructureChoice {
@@ -371,6 +376,10 @@ final class CompiledReleaseStep {
 
     List<MemberCastView> memberViews() {
         return memberViews;
+    }
+
+    ChainModifierPlan modifierPlan() {
+        return modifierPlan == null ? ChainModifierPlan.empty() : modifierPlan;
     }
 
     int gapTicks(int memberOrdinal) {
@@ -518,7 +527,7 @@ final class CompiledReleaseStep {
         int found = -1;
         int limit = Math.min(Math.max(expansion.startIndex(), 0), techniques.size());
         for (int techniqueIndex = 0; techniqueIndex < limit; techniqueIndex++) {
-            if (SkillSegmentMath.roleOf(techniques.get(techniqueIndex)) == ChainRole.ACTION) {
+            if (ChainSteps.opensActionWindow(techniques.get(techniqueIndex))) {
                 found = techniqueIndex;
             }
         }

@@ -41,7 +41,7 @@ public final class ActorVolumeVisual {
     }
 
     public static RenderType slashType() {
-        return RenderType.entityTranslucent(SLASH_TEXTURE);
+        return WorldFxMaterial.lit(SLASH_TEXTURE);
     }
 
     /**

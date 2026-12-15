@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.client.action.spacecut;
 
 import com.bslx.XueXiMod.animation.core.math.OpenMatrix4f;
+import com.bslx.XueXiMod.client.action.PoseWriteRoute;
 import com.bslx.XueXiMod.client.action.VanillaEuler;
 
 import net.minecraft.client.Minecraft;
@@ -10,7 +11,10 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.world.entity.player.Player;
 
-/** 把躯干、头和腿写进原版部件，并藏起单节手臂。分段臂由随后的身体绘制补上。 */
+/**
+ * 旧主骨只在新层没有占有时写入。薄水切或当前曲线已经由 Player Animator 写模型时，这里不再摆第二遍。
+ * 多轴前臂仍藏起原版整臂，分段手臂和挂剑继续用同一帧。薄水切自己的轨道播放时不藏手臂。
+ */
 public final class SpaceCutBodyPose {
     private SpaceCutBodyPose() {
     }
@@ -23,6 +27,24 @@ public final class SpaceCutBodyPose {
         boolean rightSleeve = shown(model.rightSleeve);
         boolean leftSleeve = shown(model.leftSleeve);
         frame.rememberBody(model, slimArms(frame), rightSleeve, leftSleeve);
+        if (com.bslx.XueXiMod.client.playeranim.TideSeverAnimClient.yields(frame)) {
+            return true;
+        }
+        net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+        net.minecraft.world.entity.player.Player curveOwner = minecraft == null || minecraft.level == null
+                ? null : minecraft.level.getPlayerByUUID(frame.ownerId());
+        boolean owns = com.bslx.XueXiMod.client.playeranim.PlayerAnimClient.ownsLegacy(curveOwner, frame.actionId());
+        if (!PoseWriteRoute.placesLegacyMainBones(PoseWriteRoute.mainBones(owns, owns, false))) {
+            if (!com.bslx.XueXiMod.client.playeranim.PlayerAnimClient.consumesForearm(curveOwner)
+                    && !DaojuePose.current(frame)
+                    && !com.bslx.XueXiMod.client.action.guided.GuidedReleasePose.current(frame)) {
+                hide(model.rightArm);
+                hide(model.leftArm);
+                hide(model.rightSleeve);
+                hide(model.leftSleeve);
+            }
+            return true;
+        }
         float[] neck = neckOf(frame.body());
         place(model.body, neck[0], neck[1], neck[2], frame.body().rotation());
         place(model.head, frame.head());
@@ -31,10 +53,15 @@ public final class SpaceCutBodyPose {
         place(model.leftLeg, frame.legLeft());
         place(model.rightArm, frame.armRight());
         place(model.leftArm, frame.armLeft());
-        hide(model.rightArm);
-        hide(model.leftArm);
-        hide(model.rightSleeve);
-        hide(model.leftSleeve);
+        if (com.bslx.XueXiMod.client.playeranim.PlayerAnimClient.consumesForearm(curveOwner)) {
+            return true;
+        }
+        if (!DaojuePose.current(frame) && !com.bslx.XueXiMod.client.action.guided.GuidedReleasePose.current(frame)) {
+            hide(model.rightArm);
+            hide(model.leftArm);
+            hide(model.rightSleeve);
+            hide(model.leftSleeve);
+        }
         return true;
     }
 

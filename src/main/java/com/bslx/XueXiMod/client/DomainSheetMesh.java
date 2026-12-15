@@ -29,7 +29,7 @@ final class DomainSheetMesh extends RenderStateShard {
     }
 
     private static RenderType sheet(String sheetName, ResourceLocation texture, ShaderStateShard shader) {
-        return RenderType.create(
+        return WorldFxMaterial.wrap(RenderType.create(
                 sheetName,
                 DefaultVertexFormat.NEW_ENTITY,
                 VertexFormat.Mode.QUADS,
@@ -45,6 +45,6 @@ final class DomainSheetMesh extends RenderStateShard {
                         .setOverlayState(OVERLAY)
                         .setDepthTestState(LEQUAL_DEPTH_TEST)
                         .setWriteMaskState(COLOR_WRITE)
-                        .createCompositeState(true));
+                        .createCompositeState(true)), shader == MIST_CURTAIN_SHADER ? WorldFxMaterial.Kind.MIST : WorldFxMaterial.Kind.LIT);
     }
 }

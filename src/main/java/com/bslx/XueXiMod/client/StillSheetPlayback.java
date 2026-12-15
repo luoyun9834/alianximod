@@ -34,6 +34,7 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -54,6 +55,8 @@ public final class StillSheetPlayback {
     private static ClientLevel boundLevel;
     /** 每个世界实例只合并一次当时已在渲染表里的命中实体。 */
     private static ClientLevel coveredLevel;
+    /** 每次 renderLevel 一个范围，内层先准备、先绘制。 */
+    private static final ArrayDeque<RenderScope> SCOPES = new ArrayDeque<>();
 
     private StillSheetPlayback() {
     }
@@ -81,26 +84,76 @@ public final class StillSheetPlayback {
 
     @SubscribeEvent
     public static void onRender(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+            prepare(event);
             return;
         }
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+            return;
+        }
+        draw(event);
+    }
+
+    public static void openLevel(LevelRenderer renderer) {
+        SCOPES.addLast(new RenderScope(renderer));
+    }
+
+    public static void closeLevel(LevelRenderer renderer) {
+        RenderScope scope = SCOPES.peekLast();
+        if (scope != null && scope.renderer == renderer) {
+            SCOPES.removeLast();
+        }
+    }
+
+    private static void prepare(RenderLevelStageEvent event) {
+        RenderScope scope = current(event.getLevelRenderer());
+        if (scope == null || scope.prepared) {
+            return;
+        }
+        scope.prepared = true;
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel clientLevel = minecraft.level;
-        if (clientLevel == null) {
+        if (clientLevel == null || scope.renderer != minecraft.levelRenderer) {
+            scope.pass = PreparedPass.empty();
             return;
         }
         alignWorld(clientLevel);
-        if (!hasSheetWork(clientLevel)) {
+        if (hasSheetWork(clientLevel)) {
+            captureCandidates(clientLevel);
+        }
+        scope.pass = new PreparedPass(
+                clientLevel,
+                scope.renderer,
+                clientLevel.getGameTime(),
+                event.getPartialTick(),
+                RETAINED.copyRetained());
+    }
+
+    private static void draw(RenderLevelStageEvent event) {
+        RenderScope scope = current(event.getLevelRenderer());
+        if (scope == null || !scope.prepared || scope.drawn) {
             return;
         }
-        captureCandidates(clientLevel);
-        if (RETAINED.size() == 0) {
+        scope.drawn = true;
+        PreparedPass prepared = scope.pass;
+        if (prepared.level == null
+                || prepared.renderer != event.getLevelRenderer()
+                || prepared.sheets.isEmpty()
+                || boundLevel != prepared.level) {
             return;
         }
-        float partialTick = event.getPartialTick();
-        long gameTime = clientLevel.getGameTime();
-        drawSheets(event, clientLevel, gameTime, partialTick);
-        RETAINED.dropExpired(gameTime, partialTick);
+        drawSheets(event, prepared.level, prepared.gameTime, prepared.partialTick, prepared.sheets);
+        if (event.getLevelRenderer() == Minecraft.getInstance().levelRenderer) {
+            RETAINED.dropExpired(prepared.gameTime, prepared.partialTick);
+        }
+    }
+
+    private static RenderScope current(LevelRenderer renderer) {
+        RenderScope scope = SCOPES.peekLast();
+        if (scope == null || scope.renderer != renderer) {
+            return null;
+        }
+        return scope;
     }
 
     @SubscribeEvent
@@ -170,6 +223,7 @@ public final class StillSheetPlayback {
     private static void forgetWorld() {
         RETAINED.clear();
         sheetCandidates.clear();
+        SCOPES.clear();
         boundLevel = null;
         coveredLevel = null;
     }
@@ -196,6 +250,17 @@ public final class StillSheetPlayback {
             if (entity instanceof TechniqueHitEntity hitEntity) {
                 rememberCandidate(clientLevel, hitEntity);
             }
+        }
+    }
+
+    private static final class RenderScope {
+        private final LevelRenderer renderer;
+        private PreparedPass pass = PreparedPass.empty();
+        private boolean prepared;
+        private boolean drawn;
+
+        private RenderScope(LevelRenderer renderer) {
+            this.renderer = renderer;
         }
     }
 
@@ -254,8 +319,12 @@ public final class StillSheetPlayback {
         RETAINED.offer(snapshot);
     }
 
-    private static void drawSheets(RenderLevelStageEvent event, ClientLevel clientLevel, long gameTime, float partialTick) {
-        List<StillSheetSnapshot> retained = RETAINED.copyRetained();
+    private static void drawSheets(
+            RenderLevelStageEvent event,
+            ClientLevel clientLevel,
+            long gameTime,
+            float partialTick,
+            List<StillSheetSnapshot> retained) {
         if (retained.isEmpty()) {
             return;
         }
@@ -328,5 +397,30 @@ public final class StillSheetPlayback {
                 .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(sheetNormal, 0.0F, 0.0F, 1.0F).endVertex();
         consumer.vertex(matrix, acrossLow, riseHigh, 0.0F).color(255, 255, 255, 255).uv(0.0F, topV)
                 .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(sheetNormal, 0.0F, 0.0F, 1.0F).endVertex();
+    }
+
+    private static final class PreparedPass {
+        private final ClientLevel level;
+        private final LevelRenderer renderer;
+        private final long gameTime;
+        private final float partialTick;
+        private final List<StillSheetSnapshot> sheets;
+
+        private PreparedPass(
+                ClientLevel level,
+                LevelRenderer renderer,
+                long gameTime,
+                float partialTick,
+                List<StillSheetSnapshot> sheets) {
+            this.level = level;
+            this.renderer = renderer;
+            this.gameTime = gameTime;
+            this.partialTick = partialTick;
+            this.sheets = sheets;
+        }
+
+        private static PreparedPass empty() {
+            return new PreparedPass(null, null, 0L, 0.0F, List.of());
+        }
     }
 }

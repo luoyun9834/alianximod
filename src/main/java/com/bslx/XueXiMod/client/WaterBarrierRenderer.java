@@ -6,7 +6,6 @@ import com.bslx.XueXiMod.shu.technique.release.entity.ReleaseEntities;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.resources.ResourceLocation;
@@ -34,7 +33,7 @@ public class WaterBarrierRenderer extends EntityRenderer<BarrierBody> {
         float highX = (float) (box.maxX - wall.getX());
         float highY = (float) (box.maxY - wall.getY());
         float highZ = (float) (box.maxZ - wall.getZ());
-        VertexConsumer consumer = buffers.getBuffer(RenderType.entityTranslucent(TEXTURE));
+        VertexConsumer consumer = buffers.getBuffer(WorldFxMaterial.lit(TEXTURE));
         Matrix4f matrix = pose.last().pose();
         int light = 0x00F000F0;
         face(consumer, matrix, lowX, lowY, highZ, highX, lowY, highZ, highX, highY, highZ, lowX, highY, highZ, light);

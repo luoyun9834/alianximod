@@ -27,6 +27,7 @@ import com.bslx.XueXiMod.shu.technique.release.cooperative.TechniqueExecutionCap
 import com.bslx.XueXiMod.shu.technique.release.cooperative.action.ObliqueSlashEffect;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.action.SpinTimelineDefinition;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.ActorAttackAdapter;
+import com.bslx.XueXiMod.shu.technique.release.cooperative.api.CancelReason;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.AdapterVolumeSpec;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.AttackMemberPlan;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.api.AttackPreparation;
@@ -524,8 +525,10 @@ public final class CooperativeChainCompiler {
         if (room == CooperativeRuntime.Room.REFUSE) {
             return CooperativeCastBuild.refused(BUDGET_KEY);
         }
+        CancelReason soloReason = null;
         if (room == CooperativeRuntime.Room.SOLO) {
             keepCooperation = false;
+            soloReason = CancelReason.BUDGET_EXHAUSTED;
         }
         int actionMana = 0;
         int actionCooldown = 0;
@@ -556,6 +559,7 @@ public final class CooperativeChainCompiler {
         if (!prepaid) {
             if (keepCooperation && !MagicPool.canAfford(player, totalMana) && MagicPool.canAfford(player, soloMana)) {
                 keepCooperation = false;
+                soloReason = CancelReason.COOPERATION_UNAFFORDABLE;
                 cooperationMana = 0;
                 cooperationCooldown = 0;
                 totalMana = soloMana;
@@ -682,7 +686,8 @@ public final class CooperativeChainCompiler {
         for (CooperativeCastRecipe.AttackSketch attack : recipe.attacks()) {
             fired.add(techniques.get(attack.chainIndex()));
         }
-        return CooperativeCastBuild.ready(plan, recipe, gate.kind() != ReleaseGateKind.IMMEDIATE, quotedCooldown, fired);
+        return CooperativeCastBuild.ready(plan, recipe, gate.kind() != ReleaseGateKind.IMMEDIATE, quotedCooldown,
+                fired, soloReason);
     }
 
     private static int readMana(Technique technique) {

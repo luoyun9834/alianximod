@@ -33,6 +33,10 @@ public final class DomainMotion {
         if (shifted == null) {
             shifted = movement;
         }
+        shifted = PressureGrounding.limitDisplacement(mover, shifted);
+        if (shifted == null) {
+            shifted = movement;
+        }
         if (shifted.lengthSqr() <= 1.0E-8D) {
             return shifted;
         }

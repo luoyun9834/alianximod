@@ -44,8 +44,8 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
     private static final int TITLE_READY = 0xFFFFF6FF;
     private static final int TITLE_DISABLED = 0xFF828094;
     private static final int CORNER_TEXT = 0xFFE4D8F4;
-    private static final double ZOOM_LOWER_BOUND = ImprintTreeGeometry.MIN_ZOOM;
-    private static final double ZOOM_UPPER_BOUND = ImprintTreeGeometry.MAX_ZOOM;
+    private static final double ZOOM_LOWER_BOUND = ImprintTreeGeometry.MINIMUM_ZOOM;
+    private static final double ZOOM_UPPER_BOUND = ImprintTreeGeometry.MAXIMUM_ZOOM;
     private static final int ALTAR_WIDTH = 184;
     private static final int ALTAR_HEIGHT = 192;
     static final int FRAME_INSET = 10;
@@ -371,16 +371,16 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         Matrix4f pose = graphics.pose().last().pose();
         double parallax = panX * 0.08 + panY * 0.04;
         for (Star star : stars) {
-            int x = Math.floorMod((int) Math.round(star.x - parallax * star.layer), starWidth);
-            int y = Math.floorMod((int) Math.round(star.y + parallax * (star.layer % 3 + 1) * 0.4), starHeight);
+            int pixelX = Math.floorMod((int) Math.round(star.pixelX - parallax * star.layer), starWidth);
+            int pixelY = Math.floorMod((int) Math.round(star.pixelY + parallax * (star.layer % 3 + 1) * 0.4), starHeight);
             float alpha = ((star.color >>> 24) & 255) / 255.0F;
             float red = ((star.color >> 16) & 255) / 255.0F;
             float green = ((star.color >> 8) & 255) / 255.0F;
             float blue = (star.color & 255) / 255.0F;
-            buffer.vertex(pose, x, y, 0).color(red, green, blue, alpha).endVertex();
-            buffer.vertex(pose, x, y + 1, 0).color(red, green, blue, alpha).endVertex();
-            buffer.vertex(pose, x + 1, y + 1, 0).color(red, green, blue, alpha).endVertex();
-            buffer.vertex(pose, x + 1, y, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(pose, pixelX, pixelY, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(pose, pixelX, pixelY + 1, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(pose, pixelX + 1, pixelY + 1, 0).color(red, green, blue, alpha).endVertex();
+            buffer.vertex(pose, pixelX + 1, pixelY, 0).color(red, green, blue, alpha).endVertex();
         }
         graphics.flush();
     }
@@ -479,12 +479,12 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         drawCornerButton(guiGraphics, width - 60, 8, inventoryOpen ? "\u6536\u8d77\u80cc\u5305" : "\u80cc\u5305", inventoryV);
     }
 
-    private void drawCornerButton(GuiGraphics guiGraphics, int x, int y, String label, int textureV) {
-        blit(guiGraphics, CORNER_BUTTONS, x, y, 52, 18, 0, textureV, 52, 18, 52, 54);
+    private void drawCornerButton(GuiGraphics guiGraphics, int pixelX, int pixelY, String label, int textureV) {
+        blit(guiGraphics, CORNER_BUTTONS, pixelX, pixelY, 52, 18, 0, textureV, 52, 18, 52, 54);
         guiGraphics.pose().pushPose();
         float scale = label.length() > 2 ? 0.72F : 1.0F;
-        float drawX = x + 26 - font.width(label) * scale / 2.0F;
-        float drawY = y + (18 - 8 * scale) / 2.0F;
+        float drawX = pixelX + 26 - font.width(label) * scale / 2.0F;
+        float drawY = pixelY + (18 - 8 * scale) / 2.0F;
         guiGraphics.pose().translate(drawX, drawY, 0.0F);
         guiGraphics.pose().scale(scale, scale, 1.0F);
         guiGraphics.drawString(font, label, 0, 0, CORNER_TEXT, false);
@@ -517,10 +517,10 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         return inventoryOpen && contains(mouseX, mouseY, drawerX, drawerY, DRAWER_WIDTH, DRAWER_HEIGHT);
     }
 
-    private boolean overlapsDrawer(int x, int y, int boxWidth, int boxHeight) {
+    private boolean overlapsDrawer(int pixelX, int pixelY, int boxWidth, int boxHeight) {
         return inventoryOpen
-                && x < drawerX + DRAWER_WIDTH && x + boxWidth > drawerX
-                && y < drawerY + DRAWER_HEIGHT && y + boxHeight > drawerY;
+                && pixelX < drawerX + DRAWER_WIDTH && pixelX + boxWidth > drawerX
+                && pixelY < drawerY + DRAWER_HEIGHT && pixelY + boxHeight > drawerY;
     }
 
     private boolean isOverCornerButtons(double mouseX, double mouseY) {
@@ -539,8 +539,8 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
                 && !isOverCornerButtons(mouseX, mouseY);
     }
 
-    private boolean slotOnScreen(int x, int y) {
-        return x < contentRight && y < contentBottom && x + 16 > contentLeft && y + 16 > contentTop;
+    private boolean slotOnScreen(int pixelX, int pixelY) {
+        return pixelX < contentRight && pixelY < contentBottom && pixelX + 16 > contentLeft && pixelY + 16 > contentTop;
     }
 
     boolean coversControls(double mouseX, double mouseY) {
@@ -562,8 +562,8 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         return coversControls(mouseX, mouseY);
     }
 
-    private static boolean contains(double mouseX, double mouseY, int x, int y, int boxWidth, int boxHeight) {
-        return mouseX >= x && mouseX < x + boxWidth && mouseY >= y && mouseY < y + boxHeight;
+    private static boolean contains(double mouseX, double mouseY, int pixelX, int pixelY, int boxWidth, int boxHeight) {
+        return mouseX >= pixelX && mouseX < pixelX + boxWidth && mouseY >= pixelY && mouseY < pixelY + boxHeight;
     }
 
     @Override
@@ -649,39 +649,39 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         return true;
     }
 
-    private record Star(int x, int y, int layer, int color) {
+    private record Star(int pixelX, int pixelY, int layer, int color) {
     }
 
     private static void blit(GuiGraphics graphics, ResourceLocation texture,
-                             int x, int y, int width, int height, int u, int v, int regionWidth, int regionHeight) {
-        blit(graphics, texture, x, y, width, height, u, v, regionWidth, regionHeight, regionWidth, regionHeight);
+                             int pixelX, int pixelY, int width, int height, int textureU, int textureV, int regionWidth, int regionHeight) {
+        blit(graphics, texture, pixelX, pixelY, width, height, textureU, textureV, regionWidth, regionHeight, regionWidth, regionHeight);
     }
 
     private static void blit(GuiGraphics graphics, ResourceLocation texture,
-                             int x, int y, int width, int height,
-                             int u, int v, int regionWidth, int regionHeight, int textureWidth, int textureHeight) {
-        graphics.blit(texture, x, y, width, height, u, v, regionWidth, regionHeight, textureWidth, textureHeight);
+                             int pixelX, int pixelY, int width, int height,
+                             int textureU, int textureV, int regionWidth, int regionHeight, int textureWidth, int textureHeight) {
+        graphics.blit(texture, pixelX, pixelY, width, height, textureU, textureV, regionWidth, regionHeight, textureWidth, textureHeight);
     }
 
     private static void blitNine(GuiGraphics graphics, ResourceLocation texture,
-                                 int x, int y, int width, int height, int sourceWidth, int sourceHeight, int corner) {
-        blit(graphics, texture, x, y, corner, corner, 0, 0, corner, corner, sourceWidth, sourceHeight);
-        blit(graphics, texture, x + width - corner, y, corner, corner,
+                                 int pixelX, int pixelY, int width, int height, int sourceWidth, int sourceHeight, int corner) {
+        blit(graphics, texture, pixelX, pixelY, corner, corner, 0, 0, corner, corner, sourceWidth, sourceHeight);
+        blit(graphics, texture, pixelX + width - corner, pixelY, corner, corner,
                 sourceWidth - corner, 0, corner, corner, sourceWidth, sourceHeight);
-        blit(graphics, texture, x, y + height - corner, corner, corner,
+        blit(graphics, texture, pixelX, pixelY + height - corner, corner, corner,
                 0, sourceHeight - corner, corner, corner, sourceWidth, sourceHeight);
-        blit(graphics, texture, x + width - corner, y + height - corner, corner, corner,
+        blit(graphics, texture, pixelX + width - corner, pixelY + height - corner, corner, corner,
                 sourceWidth - corner, sourceHeight - corner, corner, corner, sourceWidth, sourceHeight);
         if (width > corner * 2) {
-            blit(graphics, texture, x + corner, y, width - corner * 2, corner,
+            blit(graphics, texture, pixelX + corner, pixelY, width - corner * 2, corner,
                     corner, 0, sourceWidth - corner * 2, corner, sourceWidth, sourceHeight);
-            blit(graphics, texture, x + corner, y + height - corner, width - corner * 2, corner,
+            blit(graphics, texture, pixelX + corner, pixelY + height - corner, width - corner * 2, corner,
                     corner, sourceHeight - corner, sourceWidth - corner * 2, corner, sourceWidth, sourceHeight);
         }
         if (height > corner * 2) {
-            blit(graphics, texture, x, y + corner, corner, height - corner * 2,
+            blit(graphics, texture, pixelX, pixelY + corner, corner, height - corner * 2,
                     0, corner, corner, sourceHeight - corner * 2, sourceWidth, sourceHeight);
-            blit(graphics, texture, x + width - corner, y + corner, corner, height - corner * 2,
+            blit(graphics, texture, pixelX + width - corner, pixelY + corner, corner, height - corner * 2,
                     sourceWidth - corner, corner, corner, sourceHeight - corner * 2, sourceWidth, sourceHeight);
         }
     }

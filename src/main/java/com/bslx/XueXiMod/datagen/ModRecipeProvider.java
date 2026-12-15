@@ -69,6 +69,12 @@ public class ModRecipeProvider extends RecipeProvider implements IConditionBuild
                 .define('D', Items.DIAMOND)
                 .unlockedBy(getHasName(ModItems.ore_sousuo.get()), has(ModItems.ore_sousuo.get()))
                 .save(consumer, "basic_staff");
+
+        ShapelessRecipeBuilder.shapeless(RecipeCategory.MISC, ModItems.TRAINING_DUMMY.get())
+                .requires(Items.ARMOR_STAND)
+                .requires(Items.HAY_BLOCK)
+                .unlockedBy(getHasName(Items.ARMOR_STAND), has(Items.ARMOR_STAND))
+                .save(consumer, "training_dummy");
     }
     protected static void oreSmelting(Consumer<FinishedRecipe> pFinishedRecipeConsumer, List<ItemLike> pIngredients, RecipeCategory pCategory, ItemLike pResult, float pExperience, int pCookingTIme, String pGroup) {
         oreCooking(pFinishedRecipeConsumer, RecipeSerializer.SMELTING_RECIPE, pIngredients, pCategory, pResult, pExperience, pCookingTIme, pGroup, "_from_smelting");

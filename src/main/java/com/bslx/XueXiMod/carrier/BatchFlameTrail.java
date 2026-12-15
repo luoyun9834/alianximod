@@ -1,9 +1,9 @@
 package com.bslx.XueXiMod.carrier;
 
 import com.bslx.XueXiMod.shu.technique.enchant.resource.TrailContract;
-import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
 import com.bslx.XueXiMod.shu.technique.release.batch.RootCastBindings;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,6 +13,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.util.FakePlayer;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 移动宿主上的留焰。碰撞是连续线段，表现点每 0.25 格一颗，上限 256，上限不扩大伤害。
@@ -45,6 +46,9 @@ public final class BatchFlameTrail {
         BatchCarrierVisual tracker = new BatchCarrierVisual(BatchCarrierTypes.VISUAL.get(), serverLevel);
         tracker.armTracker(record.rootCastId, record.ownerIdentifier, record.hitClock, record.damage, record.tide,
                 retainRoot);
+        tracker.rememberTraining(record.trainingCastId, record.trainingTechniqueId,
+                record.trainingElement,
+                accountedBodyShare(record));
         if (BatchCarrierIds.SPARK.equals(record.techniqueKey)) {
             tracker.markSparkMeshAnchor();
             tracker.assignSparkLaunch(record.body.launchDirection());
@@ -57,6 +61,18 @@ public final class BatchFlameTrail {
                 RootCastBindings.release(record.rootCastId);
             }
         }
+    }
+
+    /**
+     * 已冻结的本体份含明确 0，原样交给结算且不记宿主。
+     * 只有尚未冻结时才用战斗金额兜底；正数份额保持原值。
+     */
+    private static float accountedBodyShare(BatchFlightRecord record) {
+        float frozenShare = record.trainingDirectDamage;
+        if (frozenShare > 0.0F || (frozenShare == 0.0F && record.trainingCastId != null)) {
+            return frozenShare;
+        }
+        return record.damage;
     }
 
     /**
@@ -130,8 +146,13 @@ public final class BatchFlameTrail {
             if (tracker.sharedClock().occupied(candidate.getUUID(), level.getGameTime(), 0)) {
                 continue;
             }
-            HitVerdict verdict = TechniqueHits.classifyRespecting(
-                    candidate, owner, tracker.trailDamage(), tracker.trailTide());
+            TechniqueHitEntity host = findHost(level, tracker.hostId());
+            UUID hostId = host == null ? null : host.getUUID();
+            long roundIndex = tracker.sharedClock().clockId().getLeastSignificantBits();
+            HitVerdict verdict = CarrierDamageAccount.classify(
+                    candidate, owner, tracker.trainingCastId(), hostId, tracker.trainingTechniqueId(),
+                    tracker.trainingElement(), tracker.trainingDirectDamage(), tracker.trailDamage(),
+                    tracker.trailTide(), roundIndex);
             if (verdict == null || !verdict.continues()) {
                 continue;
             }

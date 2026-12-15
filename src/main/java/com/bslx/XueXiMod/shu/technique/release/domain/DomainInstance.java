@@ -33,9 +33,9 @@ public final class DomainInstance implements ContactCarrier, DomainBound, HostVi
     private final DomainDefinition definition;
     private final int revision = 1;
     private final int startedAt;
-    private final int expiresAt;
+    private int expiresAt;
     private final long visualOrigin;
-    private final long visualEnd;
+    private long visualEnd;
     private final int animSeed;
     private final @Nullable BoundReleasePlan boundPlan;
     private EnchantmentSnapshot contactSnapshot;
@@ -362,6 +362,28 @@ public final class DomainInstance implements ContactCarrier, DomainBound, HostVi
 
     public int startedAt() {
         return startedAt;
+    }
+
+    /**
+     * 把剩余寿命收到不超过 capTicks。
+     * 剩余已经更短、或上限不是正数时不改，也不会把实例延长。
+     */
+    public boolean capRemainingLife(int nowTick, long nowGameTime, int capTicks) {
+        if (capTicks <= 0) {
+            return false;
+        }
+        boolean shortened = false;
+        int tickRemaining = this.expiresAt - nowTick;
+        if (tickRemaining > capTicks) {
+            this.expiresAt -= tickRemaining - capTicks;
+            shortened = true;
+        }
+        long visualRemaining = this.visualEnd - nowGameTime;
+        if (visualRemaining > capTicks) {
+            this.visualEnd -= visualRemaining - capTicks;
+            shortened = true;
+        }
+        return shortened;
     }
 
     public int expiresAt() {

@@ -7,5 +7,7 @@ package com.bslx.XueXiMod.shu.technique.release.domain;
 public enum DomainVisual {
     VOLUME,
     PRESSURE,
-    QUIET
+    QUIET,
+    /** 临时水面盒子。止水·息澜在正式水形完成前用它占位。 */
+    STILL
 }

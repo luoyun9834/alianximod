@@ -28,6 +28,7 @@ public class MeteoriteWreckageEntity extends Entity {
     private UUID wreckageIdentifier;
     private boolean breakRequested;
     private boolean breakAlreadyDone;
+    private float breakVolumeScale = 1.0F;
     private boolean awaitingPlacement = true;
     private boolean placementCommitted;
     private boolean impactReady;
@@ -51,6 +52,14 @@ public class MeteoriteWreckageEntity extends Entity {
      */
     public static boolean spawnAfterSettlement(ServerLevel level, UUID ownerIdentifier, Vec3 spawnPosition,
                                                Vec3 initialMotion, boolean allowOnce) {
+        return spawnAfterSettlement(level, ownerIdentifier, spawnPosition, initialMotion, allowOnce, 1.0F);
+    }
+
+    /**
+     * 结算完成之后生成一颗残骸。{@code volumeScale} 是出生时冻结的几何倍率，落地不再另取。
+     */
+    public static boolean spawnAfterSettlement(ServerLevel level, UUID ownerIdentifier, Vec3 spawnPosition,
+                                               Vec3 initialMotion, boolean allowOnce, float volumeScale) {
         if (level == null || ownerIdentifier == null || spawnPosition == null) {
             return false;
         }
@@ -66,6 +75,7 @@ public class MeteoriteWreckageEntity extends Entity {
         wreckage.wreckageIdentifier = UUID.randomUUID();
         wreckage.breakRequested = allowOnce;
         wreckage.breakAlreadyDone = false;
+        wreckage.breakVolumeScale = frozenScale(volumeScale);
         wreckage.awaitingPlacement = true;
         wreckage.placementCommitted = false;
         wreckage.impactReady = false;
@@ -196,6 +206,7 @@ public class MeteoriteWreckageEntity extends Entity {
         this.wreckageIdentifier = tag.hasUUID("WreckageId") ? tag.getUUID("WreckageId") : UUID.randomUUID();
         this.breakRequested = tag.getBoolean("BreakRequested");
         this.breakAlreadyDone = tag.getBoolean("BreakDone");
+        this.breakVolumeScale = tag.contains("BreakScale") ? tag.getFloat("BreakScale") : 1.0F;
         this.placementCommitted = tag.getBoolean("PlacementCommitted");
         this.awaitingPlacement = tag.contains("AwaitingPlacement")
                 ? tag.getBoolean("AwaitingPlacement")
@@ -220,6 +231,7 @@ public class MeteoriteWreckageEntity extends Entity {
         }
         tag.putBoolean("BreakRequested", this.breakRequested);
         tag.putBoolean("BreakDone", this.breakAlreadyDone);
+        tag.putFloat("BreakScale", this.breakVolumeScale);
         tag.putBoolean("AwaitingPlacement", this.awaitingPlacement);
         tag.putBoolean("PlacementCommitted", this.placementCommitted);
         tag.putBoolean("ImpactReady", this.impactReady);
@@ -261,6 +273,7 @@ public class MeteoriteWreckageEntity extends Entity {
                     impact,
                     true,
                     false,
+                    this.breakVolumeScale,
                     this::markBreakExecuted);
             if (breakResult == TerrainMutationService.BreakGroundResult.EXECUTED) {
                 com.bslx.XueXiMod.carrier.BatchTriggerVisuals.dust(serverLevel, Vec3.atCenterOf(impact));
@@ -307,5 +320,13 @@ public class MeteoriteWreckageEntity extends Entity {
 
     private void markBreakExecuted() {
         this.breakAlreadyDone = true;
+    }
+
+    private static float frozenScale(float volumeScale) {
+        if (!Float.isFinite(volumeScale) || volumeScale <= 0.0F) {
+            return 1.0F;
+        }
+        float limit = com.bslx.XueXiMod.shu.technique.enchant.resource.BreakGroundShape.SCALE_LIMIT;
+        return Math.min(volumeScale, limit);
     }
 }

@@ -11,7 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 public final class WaterRingV8Material extends RenderStateShard {
     static final ResourceLocation ATLAS = ResourceLocation.fromNamespaceAndPath(
             XueXiMod.MOD_ID, "textures/entity/xueximod/water_ring_v8.png");
-    private static final RenderType MESH = RenderType.create(
+    private static final RenderType MESH = WorldFxMaterial.wrap(RenderType.create(
             "xueximod_water_ring_v8",
             DefaultVertexFormat.POSITION_COLOR_TEX,
             VertexFormat.Mode.QUADS,
@@ -25,7 +25,7 @@ public final class WaterRingV8Material extends RenderStateShard {
                     .setCullState(NO_CULL)
                     .setDepthTestState(LEQUAL_DEPTH_TEST)
                     .setWriteMaskState(COLOR_WRITE)
-                    .createCompositeState(false));
+                    .createCompositeState(false)), WorldFxMaterial.Kind.UNLIT);
 
     private WaterRingV8Material() {
         super("xueximod_water_ring_v8_state", () -> {

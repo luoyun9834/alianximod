@@ -28,6 +28,11 @@ import com.bslx.XueXiMod.shu.technique.release.motion.TechniqueMotion;
 import com.bslx.XueXiMod.shu.technique.release.motion.TrackingMotion;
 import com.bslx.XueXiMod.shu.technique.release.motion.TrackingSupport;
 import com.bslx.XueXiMod.shu.technique.release.motion.TrapFallMotion;
+import com.bslx.XueXiMod.shu.technique.release.event.ResponseWindowService;
+import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
+import com.bslx.XueXiMod.shu.technique.effects.ParasiteSeedEffect;
+import com.bslx.XueXiMod.status.wood.vine.VineMarkDamage;
+import com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime;
 import com.bslx.XueXiMod.shu.technique.release.motion.UpwellMotion;
 import com.bslx.XueXiMod.shu.technique.release.motion.VortexMotion;
 import com.bslx.XueXiMod.shu.technique.release.motion.WeepingLipMotion;
@@ -39,6 +44,7 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseInput;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.TrajectorySampler;
+import com.bslx.XueXiMod.shu.technique.release.chain.PiercingQuota;
 import com.bslx.XueXiMod.shu.technique.release.WeepingCurtain;
 import com.bslx.XueXiMod.shu.technique.release.deflection.DeflectionHosts;
 import com.bslx.XueXiMod.shu.technique.release.deflection.hosts.ArcDeflectionHost;
@@ -75,6 +81,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+
+import com.bslx.XueXiMod.shu.technique.release.sword.SwordLightProfile;
+import com.bslx.XueXiMod.visual.sword.FlyingEdgeV2Layout;
+import com.bslx.XueXiMod.visual.sword.CondensedEdgeV8Layout;
 
 /**
  * 命中实体。生成规格在 {@link #applySpec} 装配；每 tick 先运动，再按命中盒或最早扫掠交给结算。
@@ -124,6 +134,12 @@ public class TechniqueHitEntity extends Entity {
     /** 燎里后环开始时的世界时刻。-1 表示这次还没有合格命中。 */
     private static final EntityDataAccessor<Long> DATA_RING_BIRTH =
             SynchedEntityData.defineId(TechniqueHitEntity.class, EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Float> DATA_VISUAL_ORIGIN_X =
+            SynchedEntityData.defineId(TechniqueHitEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_VISUAL_ORIGIN_Y =
+            SynchedEntityData.defineId(TechniqueHitEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_VISUAL_ORIGIN_Z =
+            SynchedEntityData.defineId(TechniqueHitEntity.class, EntityDataSerializers.FLOAT);
     private static final String LIFETIME_KEY = "XuexiHitLifetime";
 
     @Nullable
@@ -170,6 +186,13 @@ public class TechniqueHitEntity extends Entity {
     /** 新链才打开。旧命中仍绕过无敌帧。 */
     boolean respectLanding;
     boolean earliestSweep;
+    /** 按规格宽高做直线扫掠。关闭时仍走原来的固定容差中心线。 */
+    boolean sizedSweep;
+    /** 完整扫掠次数。0 表示不额外限制。 */
+    int sweepPasses;
+    /** 本发贯穿额度。空表示普通单目标收束。 */
+    @Nullable
+    PiercingQuota pierceQuota;
     int spreadCount = 1;
     double childRadius;
     @Nullable
@@ -191,6 +214,8 @@ public class TechniqueHitEntity extends Entity {
     /** 这一次接触指定的目标。空表示仍只按体积扫描。 */
     @Nullable
     private UUID contactTargetId;
+    private Vec3 lastContactPoint;
+    private Vec3 lastContactNormal;
     ResourceEnchantLoad resourceLoad = ResourceEnchantLoad.EMPTY;
     final Set<UUID> rejectedTargets = new HashSet<>();
     /** 松开、换掉要求的剑或施法者倒下时结束。 */
@@ -209,6 +234,20 @@ public class TechniqueHitEntity extends Entity {
     private double lastProcessedProgress;
     private boolean arcDamageClosed;
     boolean detonated;
+    private boolean sharedResponseWindow;
+    private UUID responseWindowId;
+    private boolean roseLanded;
+    private Vec3 roseLanding;
+    private boolean roseTriggered;
+    private boolean roseBloomPublished;
+    private int roseSeedIndex = -1;
+    private Set<UUID> roseClaimedTargets;
+    /** 真实地面落点。伏棘只读这个点和回调，不在这里处理蔷薇状态。 */
+    @Nullable
+    private Consumer<Vec3> groundLandingHook;
+    /** 每处伏棘各自的踩踏回调。空时不触发。 */
+    @Nullable
+    private Consumer<LivingEntity> groundStepHook;
     private final ClientTrack clientTrack = new ClientTrack();
     int settleControlTicks;
     boolean settleExtinguish;
@@ -240,9 +279,34 @@ public class TechniqueHitEntity extends Entity {
     final Map<UUID, Long> lastHitTick = new HashMap<>();
     /** 非 NaN 才进入通用伤害结算。 */
     float settleDamage = Float.NaN;
+    /** 生成时冻结的本体份。NaN 表示没有可携带的训练归属。 */
+    float trainingDirectAmount = Float.NaN;
+    /** 生成时冻结的未截断本体份。NaN 表示旧存档没有这一项。 */
+    float trainingBaseAmount = Float.NaN;
+    /** 生成时冻结的实际属性。空值保持 auto。 */
+    String trainingElement = "auto";
+    /** 生成时冻结的施术者。空值命中时用实体施法者。 */
+    @Nullable
+    UUID trainingCasterId;
+    /** 生成时冻结的术式。空值命中时用实体术式。 */
+    String trainingTechniqueId = "";
+    /** 生成时冻结的训练根。资源释放根单独留在 {@link #rootCastId}。 */
+    @Nullable
+    UUID trainingCastId;
+    /** 持续命中的第一拍游戏时间。同一实体的周期都从这里算。 */
+    long trainingRoundOrigin = Long.MIN_VALUE;
+    private static final String TRAINING_DIRECT_KEY = "XuexiTrainingDirect";
+    private static final String TRAINING_BASE_KEY = "XuexiTrainingBase";
+    private static final String TRAINING_ELEMENT_KEY = "XuexiTrainingElement";
+    private static final String TRAINING_CAST_KEY = "XuexiTrainingCast";
+    private static final String TRAINING_CASTER_KEY = "XuexiTrainingCaster";
+    private static final String TRAINING_TECHNIQUE_KEY = "XuexiTrainingTechnique";
+    private static final String TRAINING_REPORT_KEY = "XuexiTrainingReport";
+    private static final String TRAINING_ROUND_ORIGIN_KEY = "XuexiTrainingRoundOrigin";
     EnchantmentResolution settleEnchantments;
     ReleaseBatch.Tally settleTally;
     int settleCopyIndex;
+    int entityCopyOrdinal;
     int settleBurnSeconds;
     int settleSeedPoints;
     TideMarkSuccess settleTide = TideMarkSuccess.NONE;
@@ -279,6 +343,9 @@ public class TechniqueHitEntity extends Entity {
         this.entityData.define(DATA_LIFETIME, 0);
         this.entityData.define(DATA_CASTER, Optional.empty());
         this.entityData.define(DATA_RING_BIRTH, -1L);
+        this.entityData.define(DATA_VISUAL_ORIGIN_X, Float.NaN);
+        this.entityData.define(DATA_VISUAL_ORIGIN_Y, Float.NaN);
+        this.entityData.define(DATA_VISUAL_ORIGIN_Z, Float.NaN);
     }
 
     @Override
@@ -308,17 +375,67 @@ public class TechniqueHitEntity extends Entity {
     }
 
     @Override
-    /** 只恢复寿命。位置、运动和账本都不从存档恢复。 */
+    /** 只恢复寿命和生成时冻结的训练归属。位置、运动和账本都不从存档恢复。 */
     protected void readAdditionalSaveData(CompoundTag tag) {
         if (tag.contains(LIFETIME_KEY, Tag.TAG_INT)) {
             this.storeLifetime(tag.getInt(LIFETIME_KEY));
         }
+        if (tag.contains(TRAINING_DIRECT_KEY, Tag.TAG_FLOAT)) {
+            this.trainingDirectAmount = tag.getFloat(TRAINING_DIRECT_KEY);
+        }
+        if (tag.contains(TRAINING_BASE_KEY, Tag.TAG_FLOAT)) {
+            this.trainingBaseAmount = tag.getFloat(TRAINING_BASE_KEY);
+        }
+        if (tag.contains(TRAINING_ELEMENT_KEY, Tag.TAG_STRING)) {
+            this.trainingElement = tag.getString(TRAINING_ELEMENT_KEY);
+        }
+        if (tag.hasUUID(TRAINING_CAST_KEY)) {
+            this.rootCastId = tag.getUUID(TRAINING_CAST_KEY);
+        }
+        if (tag.hasUUID(TRAINING_CASTER_KEY)) {
+            this.trainingCasterId = tag.getUUID(TRAINING_CASTER_KEY);
+        }
+        if (tag.contains(TRAINING_TECHNIQUE_KEY, Tag.TAG_STRING)) {
+            this.trainingTechniqueId = tag.getString(TRAINING_TECHNIQUE_KEY);
+        }
+        if (tag.hasUUID(TRAINING_REPORT_KEY)) {
+            this.trainingCastId = tag.getUUID(TRAINING_REPORT_KEY);
+        } else if (!this.resourceCommit && tag.hasUUID(TRAINING_CAST_KEY)) {
+            this.trainingCastId = tag.getUUID(TRAINING_CAST_KEY);
+        }
+        if (tag.contains(TRAINING_ROUND_ORIGIN_KEY, Tag.TAG_LONG)) {
+            this.trainingRoundOrigin = tag.getLong(TRAINING_ROUND_ORIGIN_KEY);
+        }
     }
 
     @Override
-    /** 存档只留寿命。实体注册本身仍不保存。 */
+    /** 存档留寿命和生成时冻结的训练归属。实体注册本身仍不保存。 */
     protected void addAdditionalSaveData(CompoundTag tag) {
         tag.putInt(LIFETIME_KEY, this.lifetime());
+        if (Float.isFinite(this.trainingDirectAmount)) {
+            tag.putFloat(TRAINING_DIRECT_KEY, this.trainingDirectAmount);
+        }
+        if (Float.isFinite(this.trainingBaseAmount)) {
+            tag.putFloat(TRAINING_BASE_KEY, this.trainingBaseAmount);
+        }
+        if (this.trainingElement != null && !this.trainingElement.isBlank()) {
+            tag.putString(TRAINING_ELEMENT_KEY, this.trainingElement);
+        }
+        if (this.rootCastId != null) {
+            tag.putUUID(TRAINING_CAST_KEY, this.rootCastId);
+        }
+        if (this.trainingCasterId != null) {
+            tag.putUUID(TRAINING_CASTER_KEY, this.trainingCasterId);
+        }
+        if (this.trainingTechniqueId != null && !this.trainingTechniqueId.isBlank()) {
+            tag.putString(TRAINING_TECHNIQUE_KEY, this.trainingTechniqueId);
+        }
+        if (this.trainingCastId != null) {
+            tag.putUUID(TRAINING_REPORT_KEY, this.trainingCastId);
+        }
+        if (this.trainingRoundOrigin != Long.MIN_VALUE) {
+            tag.putLong(TRAINING_ROUND_ORIGIN_KEY, this.trainingRoundOrigin);
+        }
     }
 
     @Override
@@ -393,10 +510,16 @@ public class TechniqueHitEntity extends Entity {
         }
         this.previousPosition = this.position();
         if (this.age == Integer.MAX_VALUE) {
-            TechniqueHitSettle.expireLifetime(this, level);
+            if (!this.sharedResponseWindow) {
+                TechniqueHitSettle.expireLifetime(this, level);
+            }
             return;
         }
         this.age++;
+        if (this.sharedResponseWindow && !this.sharedWindowOpen(level)) {
+            this.discard();
+            return;
+        }
         if (this.motion != null || this.carriedFlight) {
             long motionStart = PerformanceRecorder.begin();
             TrackingSupport.bindAutomaticAim(this.launchAim);
@@ -423,7 +546,7 @@ public class TechniqueHitEntity extends Entity {
             this.partingNotified = true;
             WaterPartingService.activated(this);
         }
-        if (this.endsWhenReleased && this.releaseStopped()) {
+        if (!this.sharedResponseWindow && this.endsWhenReleased && this.releaseStopped()) {
             TechniqueHitSettle.expireLifetime(this, level);
             return;
         }
@@ -431,22 +554,24 @@ public class TechniqueHitEntity extends Entity {
             this.previousPosition = this.position();
         }
         if (this.trap) {
-            if (this.planted && !this.detonated) {
-                AABB box = this.getBoundingBox().inflate(0.3);
-                List<LivingEntity> stepped = LivingCandidateQueries.entityQuery(level, box,
-                        entity -> TechniqueHitSettle.canHit(this, entity));
-                if (!stepped.isEmpty()) {
-                    TechniqueHitSettle.detonate(this, level);
-                }
+            if (this.sharedResponseWindow) {
+                this.triggerSharedRose(level);
             }
         } else if (this.earliestSweep && this.age >= this.hitReadyAge) {
             if (TechniqueHitSettle.sweepEarliest(this, level)) {
+                com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit.finish(this.getCaster());
+                return;
+            }
+            com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit.finish(this.getCaster());
+            if (this.sizedSweep && this.sweepPasses > 0 && this.age >= this.sweepPasses) {
+                TechniqueHitSettle.expireLifetime(this, level);
                 return;
             }
             if (this.retainFlightAfterEntity) {
                 BatchFlightBook.holdAfterEntitySweep(this);
             }
         } else if (this.hitbox != null && this.age >= this.hitReadyAge) {
+            try {
             AABB broad = this.hitbox.broadPhase(this);
             AABB curtainBroad = WeepingCurtain.queryBounds(this);
             if (curtainBroad != null) {
@@ -479,6 +604,9 @@ public class TechniqueHitEntity extends Entity {
             if (this.isRemoved()) {
                 return;
             }
+            } finally {
+                com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit.finish(this.getCaster());
+            }
         }
         boolean clipTerrain = this.burstOnImpact || (this.retainFlightAfterEntity && this.flightHeld);
         if (clipTerrain && !this.isRemoved() && this.previousPosition != null) {
@@ -492,6 +620,9 @@ public class TechniqueHitEntity extends Entity {
                 PerformanceRecorder.end(PerfMetric.BLOCK_CLIP, clipStart);
             }
             if (blockHit.getType() == HitResult.Type.BLOCK) {
+                if (blockHit.getDirection() != null) {
+                    this.rememberContact(blockHit.getLocation(), outwardBlockFace(blockHit.getDirection()));
+                }
                 TechniqueHitSettle.expireTerrain(this, level, blockHit.getLocation());
                 return;
             }
@@ -505,7 +636,9 @@ public class TechniqueHitEntity extends Entity {
             lifeEnded = ReleaseInput.hasExpired(this.age, expiryTick);
         }
         if (lifeEnded && !(this.retainFlightAfterEntity && this.flightHeld)) {
-            TechniqueHitSettle.expireLifetime(this, level);
+            if (!this.sharedResponseWindow) {
+                TechniqueHitSettle.expireLifetime(this, level);
+            }
         }
         } finally {
             PerformanceRecorder.end(PerfMetric.HIT_ENTITY_UPDATE, updateStart);
@@ -520,8 +653,6 @@ public class TechniqueHitEntity extends Entity {
         int visual = this.getVisual();
         if (visual == 4) {
             this.level().addParticle(ParticleTypes.FLAME, this.getX(), this.getY() + 0.2, this.getZ(), 0.0, 0.01, 0.0);
-        } else if (visual == 3 && (this.tickCount & 7) == 0) {
-            this.level().addParticle(ParticleTypes.CRIMSON_SPORE, this.getX(), this.getY() + 0.2, this.getZ(), 0.0, 0.02, 0.0);
         }
     }
 
@@ -606,9 +737,17 @@ public class TechniqueHitEntity extends Entity {
         this.hitReadyAge = Math.max(0, spec.hitReadyAge);
         this.listener = spec.listener;
         this.settleDamage = spec.settleDamage;
+        this.trainingDirectAmount = spec.trainingDirectAmount;
+        this.trainingBaseAmount = spec.trainingBaseAmount;
+        this.trainingElement = spec.trainingElement == null || spec.trainingElement.isBlank()
+                ? "auto" : spec.trainingElement;
+        this.trainingCasterId = spec.trainingCasterId;
+        this.trainingTechniqueId = spec.trainingTechniqueId == null ? "" : spec.trainingTechniqueId;
+        this.trainingCastId = spec.trainingCastId;
         this.settleEnchantments = spec.settleEnchantments;
         this.settleTally = spec.settleTally;
         this.settleCopyIndex = spec.settleCopyIndex;
+        this.entityCopyOrdinal = Math.max(0, spec.entityCopyOrdinal);
         this.contactTargetId = spec.localTargetId;
         this.settleBurnSeconds = spec.settleBurnSeconds;
         this.settleSeedPoints = spec.settleSeedPoints;
@@ -620,9 +759,11 @@ public class TechniqueHitEntity extends Entity {
         this.vineActionId = spec.vineActionId;
         this.vineSpectrumEligible = spec.vineSpectrumEligible;
         this.trap = spec.trap;
+        this.sharedResponseWindow = spec.sharedResponseWindow;
+        this.responseWindowId = spec.responseWindowId;
         this.burstOnImpact = spec.burstOnImpact;
         this.retainFlightAfterEntity = spec.retainFlightAfterEntity;
-        this.retainAfterEntityHit = spec.retainAfterEntityHit;
+        this.retainAfterEntityHit = false;
         this.clipsSolids = spec.clipsSolids;
         this.endsWhenReleased = spec.endsWhenReleased;
         this.releaseSlot = spec.releaseSlot;
@@ -666,6 +807,16 @@ public class TechniqueHitEntity extends Entity {
             }
         }
         this.forward = facing.normalize();
+        if ((FlyingEdgeV2Layout.VISUAL == spec.visual
+                && SwordLightProfile.FLYING_EDGE_ID.equals(spec.techniqueId)
+                && this.origin != null)
+                || (CondensedEdgeV8Layout.VISUAL == spec.visual
+                && SwordLightProfile.CONDENSED_EDGE_ID.equals(spec.techniqueId)
+                && this.origin != null)) {
+            this.entityData.set(DATA_VISUAL_ORIGIN_X, (float) this.origin.x);
+            this.entityData.set(DATA_VISUAL_ORIGIN_Y, (float) this.origin.y);
+            this.entityData.set(DATA_VISUAL_ORIGIN_Z, (float) this.origin.z);
+        }
         TechniqueHitSpec.Path path = spec.path;
         if (path == null) {
             path = switch (spec.motion) {
@@ -676,7 +827,7 @@ public class TechniqueHitEntity extends Entity {
             };
         }
         if (spec.parallelThisCast) {
-            path = TechniqueHitSpec.Path.STRAIGHT;
+            boolean ownParallelMotion = TechniqueHitSpec.keepsOwnParallelMotion(spec);
             this.dropThisCast = false;
             this.dropLanding = null;
             Vec3 parallelHeading = spec.parallelHeading != null && spec.parallelHeading.lengthSqr() > 1.0E-8
@@ -686,6 +837,13 @@ public class TechniqueHitEntity extends Entity {
                     ? new Vec3(0.0, 0.0, 1.0)
                     : new Vec3(parallelHeading.x / horizontalLength, 0.0, parallelHeading.z / horizontalLength);
             this.aim = this.forward;
+            if (!ownParallelMotion) {
+                path = TechniqueHitSpec.Path.STRAIGHT;
+                if (this.speed <= 1.0E-4) {
+                    double registeredSpeed = boundDefinition == null ? 0.0 : boundDefinition.speed();
+                    this.speed = registeredSpeed > 1.0E-4 ? registeredSpeed : 0.45;
+                }
+            }
         } else if (spec.dropThisCast && path != TechniqueHitSpec.Path.VORTEX) {
             path = TechniqueHitSpec.Path.DROP;
         }
@@ -704,6 +862,12 @@ public class TechniqueHitEntity extends Entity {
         this.entityData.set(DATA_ROLL, spec.roll);
         this.respectLanding = spec.respectLanding;
         this.earliestSweep = spec.earliestSweep;
+        this.sizedSweep = spec.sizedSweep;
+        this.sweepPasses = Math.max(0, spec.sweepPasses);
+        this.pierceQuota = spec.pierceQuotaFactory == null
+                ? spec.pierceQuota
+                : spec.pierceQuotaFactory.apply(this.entityCopyOrdinal);
+        this.retainAfterEntityHit = this.pierceQuota != null;
         this.spreadCount = Math.max(1, spec.spreadCount);
         this.childRadius = spec.childRadius;
         this.hitClock = spec.hitClock;
@@ -753,7 +917,7 @@ public class TechniqueHitEntity extends Entity {
             this.motion = new TrackingMotion(path);
         }
         if (path == TechniqueHitSpec.Path.FUNCTION && WeepingCurtain.FUNCTION_ID.equals(this.functionId)) {
-            this.motion = new WeepingLipMotion(spec.tracking);
+            this.motion = new WeepingLipMotion(spec.tracking, spec.parallelThisCast);
         }
         this.hitbox = spec.path == null && spec.texture == null ? TechniqueHitKinds.hitbox(spec.hitbox) : new SizedBoxHitbox();
         if ((path == TechniqueHitSpec.Path.STILL_AIM
@@ -873,6 +1037,138 @@ public class TechniqueHitEntity extends Entity {
         this.planted = planted;
     }
 
+    public boolean usesSharedResponseWindow() {
+        return this.sharedResponseWindow;
+    }
+
+    public void bindSharedWindow(UUID windowId) {
+        this.sharedResponseWindow = windowId != null;
+        this.responseWindowId = windowId;
+    }
+
+    /** 同一次伏棘里的固定落点下标。未分配时是 -1。 */
+    public void roseSeedIndex(int seedIndex) {
+        this.roseSeedIndex = seedIndex;
+    }
+
+    public int roseSeedIndexValue() {
+        return this.roseSeedIndex;
+    }
+
+    /** 同一次伏棘窗口已经记账的目标。这些目标不再让这一处进入踩踏回调。 */
+    public void roseClaimedTargets(Set<UUID> claimedTargets) {
+        this.roseClaimedTargets = claimedTargets;
+    }
+
+    public void rememberLanding(Vec3 landingPoint) {
+        if (landingPoint == null) {
+            return;
+        }
+        boolean firstLanding = !this.roseLanded || this.roseLanding == null;
+        this.roseLanded = true;
+        this.roseLanding = landingPoint;
+        if (firstLanding && this.groundLandingHook != null) {
+            this.groundLandingHook.accept(landingPoint);
+        }
+    }
+
+    /** 真实落地时通知一次。重复落地不再覆盖已经确认的点。 */
+    public void bindGroundLanding(Consumer<Vec3> landingHook) {
+        this.groundLandingHook = landingHook;
+    }
+
+    /** 真实落地后，每处最多把一个有效踩踏交给调用方。 */
+    public void bindGroundStep(Consumer<LivingEntity> stepHook) {
+        this.groundStepHook = stepHook;
+    }
+
+    /** 这一处是否已经把踩踏交给调用方。 */
+    public boolean groundStepSpent() {
+        return this.roseTriggered;
+    }
+
+    /** 正伤命中后才消耗这一处地刺。零伤保留窗口登记，但地刺继续等待其他目标。 */
+    public void spendGroundStep() {
+        this.roseTriggered = true;
+    }
+
+    /** 还没确认真实地面时为空。 */
+    @Nullable
+    public Vec3 confirmedGroundLanding() {
+        return this.landedForRose() ? this.roseLanding : null;
+    }
+
+    public boolean landedForRose() {
+        return this.roseLanded && this.roseLanding != null;
+    }
+
+    public Vec3 landingPoint() {
+        return this.roseLanding;
+    }
+
+    private boolean sharedWindowOpen(ServerLevel level) {
+        if (this.responseWindowId == null || level.getServer() == null || level.getServer().overworld() == null) {
+            return false;
+        }
+        long now = level.getServer().overworld().getGameTime();
+        return ResponseWindowService.open(this.responseWindowId, ParasiteSeedEffect.TECHNIQUE_ID, now);
+    }
+
+    private void triggerSharedRose(ServerLevel level) {
+        if (!this.planted || this.roseTriggered || !this.sharedWindowOpen(level)) {
+            return;
+        }
+        AABB feet = new AABB(
+                this.getX() - 0.35D, this.getY(), this.getZ() - 0.35D,
+                this.getX() + 0.35D, this.getY() + 0.2D, this.getZ() + 0.35D);
+        List<LivingEntity> stepped = LivingCandidateQueries.entityQuery(level, feet,
+                entity -> this.acceptsRoseStep(entity));
+        LivingEntity chosen = null;
+        for (LivingEntity candidate : stepped) {
+            if (candidate.getBoundingBox().intersects(feet)) {
+                chosen = candidate;
+                break;
+            }
+        }
+        if (chosen == null) {
+            return;
+        }
+        if (this.groundStepHook != null) {
+            this.rememberLanding(this.position());
+            this.groundStepHook.accept(chosen);
+            return;
+        }
+        this.roseTriggered = true;
+        ServerPlayer caster = this.getCaster();
+        float amount = ParasiteSeedEffect.triggerDamage();
+        if (caster == null || !DamagePermission.allows(caster, chosen) || !(amount > 0.0F)) {
+            return;
+        }
+        boolean hurt = VineMarkDamage.pierce(chosen, caster.getUUID(), amount);
+        if (hurt && chosen.isAlive()) {
+            long now = level.getServer() != null && level.getServer().overworld() != null
+                    ? level.getServer().overworld().getGameTime()
+                    : level.getGameTime();
+            VineMarkRuntime.refreshExistingBleed(chosen, caster.getUUID(), now);
+        }
+    }
+
+    /** 真实落地当拍只发一次外观。重复落地不再移动已经冻结的花。 */
+    public void publishRoseBloom(ServerLevel level) {
+        if (this.roseBloomPublished || !ParasiteSeedEffect.TECHNIQUE_ID.equals(this.getTechniqueId())
+                || this.responseWindowId == null || this.roseSeedIndex < 0 || this.roseLanding == null) {
+            return;
+        }
+        this.roseBloomPublished = true;
+        ParasiteSeedEffect.publishBloom(level, this.responseWindowId, this.roseSeedIndex, this.roseLanding);
+    }
+
+    private boolean acceptsRoseStep(LivingEntity candidate) {
+        return (this.roseClaimedTargets == null || !this.roseClaimedTargets.contains(candidate.getUUID()))
+                && TechniqueHitSettle.canHit(this, candidate)
+                && DamagePermission.allows(this.getCaster(), candidate);
+    }
+
     public float roll() {
         return this.entityData.get(DATA_ROLL);
     }
@@ -894,6 +1190,14 @@ public class TechniqueHitEntity extends Entity {
     }
 
     public Vec3 origin() {
+        if (this.level() != null && this.level().isClientSide()) {
+            float originX = this.entityData.get(DATA_VISUAL_ORIGIN_X);
+            float originY = this.entityData.get(DATA_VISUAL_ORIGIN_Y);
+            float originZ = this.entityData.get(DATA_VISUAL_ORIGIN_Z);
+            if (Float.isFinite(originX) && Float.isFinite(originY) && Float.isFinite(originZ)) {
+                return new Vec3(originX, originY, originZ);
+            }
+        }
         return this.origin;
     }
 
@@ -930,6 +1234,14 @@ public class TechniqueHitEntity extends Entity {
         return finiteUnit(chosen);
     }
 
+    private static Vec3 outwardBlockFace(net.minecraft.core.Direction face) {
+        double sign = face.getAxisDirection() == net.minecraft.core.Direction.AxisDirection.POSITIVE ? 1.0d : -1.0d;
+        return switch (face.getAxis()) {
+            case X -> new Vec3(sign, 0.0d, 0.0d);
+            case Y -> new Vec3(0.0d, sign, 0.0d);
+            case Z -> new Vec3(0.0d, 0.0d, sign);
+        };
+    }
     private static Vec3 finiteUnit(Vec3 direction) {
         if (direction == null || !Double.isFinite(direction.x) || !Double.isFinite(direction.y)
                 || !Double.isFinite(direction.z) || direction.lengthSqr() <= 1.0E-8D) {
@@ -962,6 +1274,19 @@ public class TechniqueHitEntity extends Entity {
 
     public UUID casterUuid() {
         return this.entityData.get(DATA_CASTER).orElse(this.casterUuid);
+    }
+
+    public void rememberContact(Vec3 point, Vec3 normal) {
+        this.lastContactPoint = point;
+        this.lastContactNormal = normal;
+    }
+
+    public Vec3 lastContactPoint() {
+        return this.lastContactPoint;
+    }
+
+    public Vec3 lastContactNormal() {
+        return this.lastContactNormal;
     }
 
     /** 这次后环的世界时刻。没有触发时为 -1。不改变命中体寿命。 */
@@ -1138,6 +1463,7 @@ public class TechniqueHitEntity extends Entity {
         if (namedInside) {
             TechniqueHitSettle.tryHit(this, level, namedTarget);
         }
+        com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit.finish(this.getCaster());
     }
 
     public boolean canTrack(LivingEntity target) {
@@ -1219,15 +1545,20 @@ public class TechniqueHitEntity extends Entity {
     }
 
     public double length() {
-        return this.level().isClientSide() ? this.entityData.get(DATA_LENGTH) : this.length;
+        return clientView() ? this.entityData.get(DATA_LENGTH) : this.length;
     }
 
     public double width() {
-        return this.level().isClientSide() ? this.entityData.get(DATA_WIDTH) : this.width;
+        return clientView() ? this.entityData.get(DATA_WIDTH) : this.width;
     }
 
     public double height() {
-        return this.level().isClientSide() ? this.entityData.get(DATA_HEIGHT) : this.height;
+        return clientView() ? this.entityData.get(DATA_HEIGHT) : this.height;
+    }
+
+    private boolean clientView() {
+        Level entityLevel = this.level();
+        return entityLevel != null && entityLevel.isClientSide();
     }
 
     public boolean exactVolume() {
@@ -1336,6 +1667,7 @@ public class TechniqueHitEntity extends Entity {
                     TechniqueHitSettle.tryHit(this, level, target);
                 }
             }
+            com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit.finish(this.getCaster());
         }
         this.lastProcessedProgress = cursor.lastProgress();
         this.arcDamageClosed = cursor.damageClosed();

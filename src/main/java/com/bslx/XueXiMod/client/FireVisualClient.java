@@ -10,6 +10,7 @@ import com.bslx.XueXiMod.shu.technique.release.firecast.GroundFireMath;
 import com.bslx.XueXiMod.shu.technique.release.firecast.StandSurface;
 import com.bslx.XueXiMod.client.furnace.FurnaceBodyVisual;
 import com.bslx.XueXiMod.visual.fire.FireVisualLayout;
+import com.bslx.XueXiMod.visual.fire.ScorchFieldV1Layout;
 import com.bslx.XueXiMod.visual.facing.CameraFacingEffectId;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -63,6 +64,7 @@ public final class FireVisualClient {
     private static final ResourceLocation GROUND_ASH_EMBERS = sheet(FireVisualLayout.GROUND_ASH_EMBERS);
     private static final ResourceLocation SKY_BACKDROP = sheet(FireVisualLayout.CONFLAGRATION);
     private static final ResourceLocation BODY_FLAME = sheet(FireVisualLayout.BODY_FLAME);
+    private static final ResourceLocation SKY_BURNOUT = sheet(FireVisualLayout.CONFLAGRATION_BURNOUT);
     private static final ResourceLocation BLUE_GROUND_FLAME = NetherBlueFlame.sheet("liaoyuan_ground_flame.png");
     private static final ResourceLocation BLUE_GROUND_EMBERS = NetherBlueFlame.sheet("liaoyuan_ground_embers.png");
     private static final ResourceLocation BLUE_SPREAD_WAVE = NetherBlueFlame.sheet("liaoyuan_spread_wave.png");
@@ -86,6 +88,9 @@ public final class FireVisualClient {
         FireVisualBridge.bind(FireVisualClient::accept);
         FireSeedFlameClient.bind();
         LiaoliRingTrail.bind();
+        SwordGuardContactRenderer.bind();
+        WaterWaveV3Renderer.bind();
+        WaterDisperseV2Renderer.bind();
     }
 
     public static boolean showsKindleFlame(Entity entity) {
@@ -191,7 +196,11 @@ public final class FireVisualClient {
             return;
         }
         if (packet.kind() == FireVisualPacket.SPARK) {
-            spark(packet);
+            if (packet.furnaceCue() == 0) {
+                ScorchFieldV1Visual.acceptSpark(packet, seen);
+            } else {
+                spark(packet);
+            }
         }
     }
 
@@ -317,6 +326,7 @@ public final class FireVisualClient {
         drawGrounds(clientLevel, pose, buffers, drawn, dimensionId, gameTime, partialTick);
         SurfaceSnapshotAssembly.expireEnded(gameTime);
         drawSurfaces(pose, buffers, drawn, dimensionId, gameTime, partialTick);
+        ScorchFieldV1Visual.drawCinders(pose, buffers, drawn, gameTime, partialTick);
         drawBurns(clientLevel, pose, event.getCamera(), buffers, drawn, gameTime, partialTick);
         drawSkyEmbers(clientLevel, pose, event.getCamera(), buffers, drawn, gameTime, partialTick);
         drawBodyPulses(clientLevel, pose, event.getCamera(), buffers, drawn, gameTime, partialTick);
@@ -626,11 +636,12 @@ public final class FireVisualClient {
             if (entity == null) {
                 continue;
             }
-            int heldOpacity = FireVisualLayout.skyEndOpacity(FireVisualLayout.skyEndHeldAlpha(age));
-            int emberOpacity = FireVisualLayout.skyEndOpacity(FireVisualLayout.skyEndEmberAlpha(age));
-            int emberIndex = FireVisualLayout.skyEndEmberIndex(tick);
-            paintSkyRow(pose, camera, buffers, drawn, entity, ember.heldIndex, ember.heldScale, heldOpacity);
-            paintSkyRow(pose, camera, buffers, drawn, entity, emberIndex, ember.heldScale, emberOpacity);
+            int slot = FireVisualLayout.burnoutSlot(tick, ember.heldIndex);
+            if (tick == 0) {
+                paintSkyRow(pose, camera, buffers, drawn, entity, ember.heldIndex, ember.heldScale, 255);
+            } else if (slot >= 0) {
+                paintBurnoutSlot(pose, camera, buffers, drawn, entity, slot, ember.heldScale);
+            }
         }
     }
 
@@ -655,6 +666,25 @@ public final class FireVisualClient {
                 entity.getX(), entity.getY() + bodyHeight * 0.45d, entity.getZ()));
         billboard(pose, camera, backdrop, entity.getX(), entity.getY() + bodyHeight * 0.45d, entity.getZ(),
                 cardWidth * 0.5d, cardHeight * 0.5d, band(row, FireVisualLayout.SKY_FRAMES), opacity);
+    }
+
+    private static void paintBurnoutSlot(PoseStack pose, Camera camera, MultiBufferSource.BufferSource buffers,
+                                         ArrayList<RenderType> drawn, Entity entity, int slot, double scale) {
+        if (slot < 0 || slot >= FireVisualLayout.BURNOUT_SLOTS) {
+            return;
+        }
+        double bodyHeight = entity.getBbHeight();
+        double cardHeight = Math.max(1.8d, bodyHeight) * 1.35d * scale;
+        double cardWidth = cardHeight * (128.0d / 144.0d);
+        int column = slot % FireVisualLayout.BURNOUT_COLUMNS;
+        int row = slot / FireVisualLayout.BURNOUT_COLUMNS;
+        float leftU = column / (float) FireVisualLayout.BURNOUT_COLUMNS;
+        float rightU = (column + 1) / (float) FireVisualLayout.BURNOUT_COLUMNS;
+        float nearV = row / (float) FireVisualLayout.BURNOUT_ROWS;
+        float farV = (row + 1) / (float) FireVisualLayout.BURNOUT_ROWS;
+        VertexConsumer backdrop = consumer(buffers, drawn, SKY_BURNOUT);
+        billboardCell(pose, camera, backdrop, entity.getX(), entity.getY() + bodyHeight * 0.45d, entity.getZ(),
+                cardWidth * 0.5d, cardHeight * 0.5d, leftU, rightU, nearV, farV);
     }
 
     private static void paintBody(PoseStack pose, Camera camera, MultiBufferSource.BufferSource buffers,
@@ -732,8 +762,8 @@ public final class FireVisualClient {
     private static VertexConsumer styledConsumer(MultiBufferSource.BufferSource buffers, ArrayList<RenderType> drawn,
                                                  ResourceLocation texture, boolean emissive) {
         RenderType renderType = emissive
-                ? RenderType.entityTranslucentEmissive(texture)
-                : RenderType.entityTranslucent(texture);
+                ? WorldFxMaterial.emissive(texture)
+                : WorldFxMaterial.lit(texture);
         if (!drawn.contains(renderType)) {
             drawn.add(renderType);
         }
@@ -794,6 +824,20 @@ public final class FireVisualClient {
 
     private static void billboard(PoseStack pose, Camera camera, VertexConsumer consumer, double worldX, double centerY,
                                   double worldZ, double halfWidth, double halfHeight, Band band, int opacity) {
+        billboardCell(pose, camera, consumer, worldX, centerY, worldZ, halfWidth, halfHeight,
+                0.0f, 1.0f, band.nearV, band.farV, opacity);
+    }
+
+    private static void billboardCell(PoseStack pose, Camera camera, VertexConsumer consumer, double worldX,
+                                      double centerY, double worldZ, double halfWidth, double halfHeight,
+                                      float leftU, float rightU, float nearV, float farV) {
+        billboardCell(pose, camera, consumer, worldX, centerY, worldZ, halfWidth, halfHeight,
+                leftU, rightU, nearV, farV, 255);
+    }
+
+    private static void billboardCell(PoseStack pose, Camera camera, VertexConsumer consumer, double worldX,
+                                      double centerY, double worldZ, double halfWidth, double halfHeight,
+                                      float leftU, float rightU, float nearV, float farV, int opacity) {
         pose.pushPose();
         pose.translate(worldX, centerY, worldZ);
         CameraFacingClient.orientDeclaredPlane(pose, CameraFacingEffectId.FENTIAN_SKY_FLAME, camera);
@@ -803,10 +847,10 @@ public final class FireVisualClient {
         float right = (float) halfWidth;
         float bottom = (float) -halfHeight;
         float top = (float) halfHeight;
-        shaded(consumer, matrix, normal, left, bottom, 0.0f, 0.0f, band.farV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
-        shaded(consumer, matrix, normal, right, bottom, 0.0f, 1.0f, band.farV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
-        shaded(consumer, matrix, normal, right, top, 0.0f, 1.0f, band.nearV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
-        shaded(consumer, matrix, normal, left, top, 0.0f, 0.0f, band.nearV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
+        shaded(consumer, matrix, normal, left, bottom, 0.0f, leftU, farV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
+        shaded(consumer, matrix, normal, right, bottom, 0.0f, rightU, farV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
+        shaded(consumer, matrix, normal, right, top, 0.0f, rightU, nearV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
+        shaded(consumer, matrix, normal, left, top, 0.0f, leftU, nearV, 0.0f, 0.0f, 1.0f, 255, 255, 255, opacity);
         pose.popPose();
     }
 
@@ -874,6 +918,7 @@ public final class FireVisualClient {
         SurfaceSnapshotAssembly.forget();
         GROUNDS.clear();
         SURFACES.clear();
+        ScorchFieldV1Visual.forget();
         BURNS.clear();
         SKY_EMBERS.clear();
         BODY_PULSES.clear();
@@ -896,7 +941,17 @@ public final class FireVisualClient {
                 continue;
             }
             int opacity = seaOpacity(age, view.expireTick - view.birthTick);
-            if (opacity <= 0 || view.slices == null) {
+            if (view.slices == null) {
+                continue;
+            }
+            long lifeSpan = view.expireTick - view.birthTick;
+            int poseIndex = ScorchFieldV1Layout.pose(age, lifeSpan);
+            if (poseIndex > 0) {
+                ScorchFieldV1Visual.drawField(pose, buffers, drawn, view.slices, view.originX, view.originZ,
+                        age, lifeSpan);
+                continue;
+            }
+            if (opacity <= 0) {
                 continue;
             }
             int piece = 0;

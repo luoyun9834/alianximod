@@ -21,7 +21,11 @@ public final class BatchCarrierIds {
     public static final int SPARK_LIFE_TICKS = 30;
     public static final double SPARK_SPEED = 0.8D;
     public static final double SPARK_SIZE = 0.25D;
-    public static final int SPARK_BURN_TICKS = 20;
+    /** 与火球、爆燃一样的普通术式点燃秒数。火焰保护仍可把实际刻数压短，这里不把长火截短。 */
+    public static final int SPARK_BURN_SECONDS = 4;
+    public static final int SPARK_BURN_TICKS = SPARK_BURN_SECONDS * 20;
+    /** 原版 on_fire 周期灼伤真正扣血后的固定火种。直击的本体 2 点不在这里。 */
+    public static final int SPARK_EMBER_SEEDS = 3;
 
     public static final float RING_DAMAGE = 4.0F;
     public static final int RING_LIFE_TICKS = 12;

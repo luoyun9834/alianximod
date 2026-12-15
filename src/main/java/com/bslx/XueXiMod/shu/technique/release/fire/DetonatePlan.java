@@ -36,6 +36,11 @@ public final class DetonatePlan {
      * {@code hitAnchor} 只在调用方已经有载体接触点时传入。为空表示没有碰撞点，不在这里补一格高度。
      */
     public static Outcome strike(LivingEntity target, FireCastContext cast, Vec3 hitAnchor) {
+        return strike(target, cast, hitAnchor, null);
+    }
+
+    /** 已捕获根时只把不含炉心的基数记入试炼账。实际火伤和火种消费不变。 */
+    public static Outcome strike(LivingEntity target, FireCastContext cast, Vec3 hitAnchor, UUID trainingRootId) {
         if (!ready(target, cast)) {
             return Outcome.notReady();
         }
@@ -62,7 +67,11 @@ public final class DetonatePlan {
         }
         int spent = FireSeedState.draw(target, balance);
         double fireBase = ResourceEnchantNumbers.DETONATE_FACTOR * (double) balance;
-        boolean struck = FireDamage.strikeOnce(target, cast.casterId(), settledDamage, fireBase, true);
+        float direct = boundedDirect(settledDamage, settledBase(balance));
+        boolean struck = trainingRootId != null && cast.casterId() != null && direct > 0.0F
+                ? FireDamage.strikeDirect(target, cast.casterId(), settledDamage, fireBase, true,
+                trainingRootId, "fire_detonate", direct)
+                : FireDamage.strikeOnce(target, cast.casterId(), settledDamage, fireBase, true);
         if (struck) {
             showSpent(target, spent, hitAnchor);
             return Outcome.struck(spent, settledDamage);
@@ -94,6 +103,27 @@ public final class DetonatePlan {
             return null;
         }
         return point;
+    }
+
+    static double settledBase(int balance) {
+        if (balance <= 0) {
+            return 0.0d;
+        }
+        double planned = ResourceEnchantNumbers.DETONATE_FACTOR * (double) balance;
+        Optional<Double> settled = SpecialBalance.settleConfigured(ResourceEffectKeys.DETONATE, planned);
+        return settled.orElse(0.0d);
+    }
+
+    public static float boundedDirect(double settledDamage, double settledBase) {
+        if (!Double.isFinite(settledDamage) || settledDamage <= 0.0d || settledDamage > Float.MAX_VALUE
+                || !Double.isFinite(settledBase) || settledBase <= 0.0d) {
+            return 0.0F;
+        }
+        double bounded = Math.min(settledBase, settledDamage);
+        if (!Double.isFinite(bounded) || bounded <= 0.0d || bounded > Float.MAX_VALUE) {
+            return 0.0F;
+        }
+        return (float) bounded;
     }
 
     private static boolean ready(LivingEntity target, FireCastContext cast) {

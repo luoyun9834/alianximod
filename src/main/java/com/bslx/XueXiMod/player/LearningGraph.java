@@ -44,6 +44,10 @@ public final class LearningGraph {
         root("tide_mark");
         root("water_curtain");
         root("water_wave");
+        root("water_arrow");
+        root("water_gentle");
+        root("soak_mark");
+        root("water_rapids");
         root("fire_orb");
         root("fire_spark");
         root("fire_seed_sow");
@@ -53,6 +57,21 @@ public final class LearningGraph {
         root("trajectory_drop");
         root("rule_dual_release");
         root("rule_double_cast");
+        root("sword_flying_edge");
+        root("vine_mark");
+        root("parasite_seed");
+        root("rose_thorn_whip");
+        root("rose_thorn_draw");
+        root("peach_zhuozhuo");
+        root("peach_snap_blossom");
+        root("peach_startled_petals");
+        root("peach_flying_petals");
+        root("peach_gathered_petals");
+
+        node("peach_crimson_wave", Stage.TRANSCENDENT, any("peach_zhuozhuo"));
+        node("peach_returning_wind", Stage.TRANSCENDENT, any("peach_zhuozhuo"));
+        node("peach_wuling_spring", Stage.TRANSCENDENT, any("peach_zhuozhuo"));
+        node("suisui_kurong", Stage.TRANSCENDENT, any("peach_zhuozhuo"));
 
         node("sword_come", Stage.MYSTIC, any("phantom_sword"));
         node("sword_array", Stage.MYSTIC, any("phantom_sword"));
@@ -70,12 +89,14 @@ public final class LearningGraph {
         node("fire_fentian", Stage.TRANSCENDENT, any("fire_heat_up"), any("fire_scorch_field"));
 
         node("water_disperse", Stage.MYSTIC, any("tide_mark", "water_wave"));
-        node("water_prison", Stage.MYSTIC, any("tide_mark", "water_wave"));
+        node("water_prison", Stage.TRANSCENDENT, any("tide_mark", "water_wave"));
+        node("water_ripple", Stage.MYSTIC, any("water_arrow"));
         node("water_bubble_column", Stage.MYSTIC, any("water_vortex"));
         node("water_yielding_ribbon", Stage.TRANSCENDENT,
                 any("water_blade", "tide_sever"), any("water_curtain", "water_ring"));
-        node("water_mist", Stage.TRANSCENDENT, any("water_vortex"), any("water_bubble_column"));
-        node("water_deep_pressure", Stage.TRANSCENDENT, any("water_vortex"), any("water_bubble_column"));
+        node("water_mist", Stage.TRANSCENDENT, any("water_vortex"));
+        node("water_deep_pressure", Stage.TRANSCENDENT, any("water_vortex"));
+        node("water_stillness", Stage.TRANSCENDENT, any("water_curtain", "water_ring"));
 
         node("rule_surface_anchor", Stage.MYSTIC, any("rule_cast_anchor"));
         node("trajectory_3d_interleave", Stage.MYSTIC, any("rule_cast_anchor"));
@@ -87,6 +108,10 @@ public final class LearningGraph {
         node("rule_octuple_release", Stage.TRANSCENDENT, any("rule_quadruple_release"));
         node("rule_sixteen_release", Stage.TRANSCENDENT, any("rule_octuple_release"));
         node("rule_exhaustive_release", Stage.TRANSCENDENT, any("rule_sixteen_release"));
+        node("sword_condensed_edge", Stage.MYSTIC, any("sword_flying_edge"));
+        node("trajectory_piercing", Stage.MYSTIC, any("sword_flying_edge"));
+        node("rule_sequential_amplify", Stage.MYSTIC, any("sword_flying_edge"), any("rule_dual_release"));
+        node("rule_guided_release", Stage.MYSTIC, any("rule_dual_release"));
 
         node("rule_triple_cast", Stage.MYSTIC, any("rule_double_cast"));
         node("rule_quintuple_cast", Stage.TRANSCENDENT, any("rule_triple_cast"));

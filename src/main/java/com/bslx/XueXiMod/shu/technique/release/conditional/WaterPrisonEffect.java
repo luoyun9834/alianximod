@@ -19,6 +19,7 @@ import com.bslx.XueXiMod.shu.technique.release.statusquery.StatusCandidate;
 import com.bslx.XueXiMod.shu.technique.release.statusquery.StatusQuery;
 import com.bslx.XueXiMod.shu.technique.release.statusquery.StatusScan;
 import com.bslx.XueXiMod.shu.technique.release.statusquery.StatusScanRequest;
+import com.bslx.XueXiMod.training.TrainingDummyEntity;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -87,7 +88,7 @@ public final class WaterPrisonEffect implements ConditionalEffect {
         List<StatusCandidate> found = StatusScan.collect(caster, new StatusScanRequest(
                 SpecialBalance.number(TECHNIQUE_ID, BalanceKeys.SCAN_RANGE, CAPTURE_RADIUS),
                 StatusQuery.and(StatusQuery.resourceAtLeast(WETNESS, 1), StatusQuery.effectActive(WETNESS)),
-                RelationPolicy.hostileCapture(),
+                RelationPolicy.hostileCapture().allowing(subject -> subject instanceof TrainingDummyEntity),
                 true,
                 true));
         if (found == null || found.isEmpty()) {

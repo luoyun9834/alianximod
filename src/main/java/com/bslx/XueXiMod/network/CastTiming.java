@@ -5,9 +5,10 @@ import com.bslx.XueXiMod.shu.Technique;
 import java.util.List;
 
 /** 一次释放的绝对 tick。开始、末段开始、允许重放分开记，不共用一个整数。 */
-final class CastTiming {
+public final class CastTiming {
     static final int REJECTED = 1;
     static final int INSUFFICIENT = 2;
+    static final int HELD = 3;
 
     private final int kind;
     private final int startedTick;
@@ -33,6 +34,11 @@ final class CastTiming {
         return new CastTiming(INSUFFICIENT, 0, 0, 0, List.of(), false);
     }
 
+    /** 冷却未结束，调用方仍应保持原来的按住状态。 */
+    static CastTiming held() {
+        return new CastTiming(HELD, 0, 0, 0, List.of(), false);
+    }
+
     static CastTiming accepted(int startedTick, int finishedTick, int replayTick, List<Technique> fired) {
         return new CastTiming(0, startedTick, finishedTick, replayTick, List.copyOf(fired), false);
     }
@@ -42,12 +48,16 @@ final class CastTiming {
         return new CastTiming(0, startedTick, startedTick, startedTick, List.copyOf(fired), true);
     }
 
-    boolean accepted() {
+    public boolean accepted() {
         return kind == 0;
     }
 
-    boolean lacksMana() {
+    public boolean lacksMana() {
         return kind == INSUFFICIENT;
+    }
+
+    int kind() {
+        return kind;
     }
 
     int startedTick() {

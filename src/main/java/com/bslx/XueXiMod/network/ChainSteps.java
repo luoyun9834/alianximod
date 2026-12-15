@@ -8,6 +8,10 @@ import com.bslx.XueXiMod.shu.technique.EnchantmentRegistry;
 import com.bslx.XueXiMod.shu.technique.release.ChainRole;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
+import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureCompiler;
+import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureInspection;
+import com.bslx.XueXiMod.shu.technique.release.capture.ActorCaptureStatus;
+import com.bslx.XueXiMod.shu.technique.release.capture.CapturedStructurePlan;
 import com.bslx.XueXiMod.shu.technique.release.multicast.MulticastExpansion;
 import com.bslx.XueXiMod.shu.technique.release.multicast.MulticastMember;
 import com.bslx.XueXiMod.shu.technique.release.multicast.MulticastParser;
@@ -27,10 +31,24 @@ final class ChainSteps {
 
     static List<List<Integer>> list(Skill skill) {
         List<Technique> techniques = skill.getTechniques();
+        CapturedStructurePlan capturePlan = capturedPlan(skill);
+        Set<Integer> capturedIndexes = capturePlan == null
+                ? Set.of() : new HashSet<>(capturePlan.consumedOriginalIndexes());
         List<List<Integer>> steps = new ArrayList<>();
         int techniqueIndex = 0;
         while (techniqueIndex < techniques.size()) {
             if (isRemoved(techniques, techniqueIndex)) {
+                techniqueIndex++;
+                continue;
+            }
+            if (capturePlan != null && techniqueIndex == capturePlan.captureOriginalIndex()) {
+                List<Integer> captureStep = new ArrayList<>(capturePlan.consumedOriginalIndexes());
+                captureStep.sort(Integer::compareTo);
+                steps.add(captureStep);
+                techniqueIndex++;
+                continue;
+            }
+            if (capturedIndexes.contains(techniqueIndex)) {
                 techniqueIndex++;
                 continue;
             }
@@ -128,6 +146,15 @@ final class ChainSteps {
         return builder.toString();
     }
 
+    /** 完整原链上的捕获计划。没有可执行计划时仍按普通步拆开。 */
+    private static CapturedStructurePlan capturedPlan(Skill skill) {
+        ActorCaptureInspection inspection = ActorCaptureCompiler.inspect(skill);
+        if (inspection.status() != ActorCaptureStatus.PLAN) {
+            return null;
+        }
+        return inspection.plan();
+    }
+
     /** 步进下标的不可变副本。缓存布局和未命中回退都从 {@link #list} 来，不推进游标。 */
     static List<List<Integer>> freezeListed(List<List<Integer>> listed) {
         List<List<Integer>> frozen = new ArrayList<>(listed.size());
@@ -140,11 +167,14 @@ final class ChainSteps {
     static Skill slice(Skill skill, List<Integer> indexes) {
         List<Technique> techniques = new ArrayList<>();
         List<ShuAttribute> embryos = new ArrayList<>();
+        List<Integer> assemblySlots = new ArrayList<>();
         for (int index : indexes) {
             techniques.add(skill.getTechniques().get(index));
             embryos.add(skill.getEmbryo(index));
+            assemblySlots.add(skill.assemblySlot(index));
         }
-        return new Skill(skill.getName(), skill.getType(), techniques, embryos);
+        return new Skill(skill.getName(), skill.getType(), techniques, embryos, assemblySlots,
+                skill.routesBySegment());
     }
 
     /**
@@ -237,7 +267,7 @@ final class ChainSteps {
         int probed = indexAfterPrefixes(techniques, fromIndex);
         int actionSlot = -1;
         int opened = -1;
-        if (probed < techniques.size() && isAction(techniques.get(probed))) {
+        if (probed < techniques.size() && opensActionWindow(techniques.get(probed))) {
             int afterAction = MulticastParser.openingIndex(techniques, probed + 1);
             if (afterAction >= 0) {
                 actionSlot = probed;
@@ -302,7 +332,10 @@ final class ChainSteps {
         ChainRole role = definition.role();
         if (role == ChainRole.SEEK_SPACE || role == ChainRole.SEEK_ENTITY
                 || role == ChainRole.TRAJECTORY_TRACKING || role == ChainRole.TRAJECTORY_DROP
-                || role == ChainRole.TRAJECTORY_PARALLEL || role == ChainRole.TRAJECTORY_SCATTER) {
+                || role == ChainRole.TRAJECTORY_PARALLEL || role == ChainRole.TRAJECTORY_SCATTER
+                || role == ChainRole.TRAJECTORY_PIERCING
+                || role == ChainRole.RULE_SEQUENTIAL_AMPLIFY
+                || role == ChainRole.RULE_GUIDED_RELEASE) {
             return true;
         }
         float supplied = definition.chainEnergyScale();
@@ -337,6 +370,9 @@ final class ChainSteps {
         if (role == ChainRole.SEEK_SPACE || role == ChainRole.SEEK_ENTITY
                 || role == ChainRole.TRAJECTORY_TRACKING || role == ChainRole.TRAJECTORY_DROP
                 || role == ChainRole.TRAJECTORY_PARALLEL || role == ChainRole.TRAJECTORY_SCATTER
+                || role == ChainRole.TRAJECTORY_PIERCING
+                || role == ChainRole.RULE_SEQUENTIAL_AMPLIFY
+                || role == ChainRole.RULE_GUIDED_RELEASE
                 || role == ChainRole.RULE_TRIPLE || definition.replication() != null) {
             return true;
         }
@@ -353,9 +389,11 @@ final class ChainSteps {
         return definition != null && (definition.domain() != null || definition.explicitDomainHost());
     }
 
-    private static boolean isAction(Technique technique) {
+    /** 条件动作按自己的提交结果结算，不占用后续宿主，也不等待冲刺接触。 */
+    static boolean opensActionWindow(Technique technique) {
         ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
-        return definition != null && definition.role() == ChainRole.ACTION;
+        return definition != null && definition.role() == ChainRole.ACTION
+                && !SkillSegmentMath.isConditionalRelease(technique);
     }
 
     private static boolean isRemoved(List<Technique> techniques, int techniqueIndex) {

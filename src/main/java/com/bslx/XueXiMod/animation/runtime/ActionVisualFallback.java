@@ -29,6 +29,17 @@ public final class ActionVisualFallback {
         if (actionId.equals(OriginalHumanoid.SPACE_CUT_ID)) {
             return OriginalHumanoid.SPACE_CUT_ID;
         }
+        if (actionId.equals(com.bslx.XueXiMod.shu.technique.effects.TideSeverEffect.REVERSE_UPCUT_ID)) {
+            return actionId;
+        }
+        if (actionId.equals(com.bslx.XueXiMod.shu.technique.effects.FirePickLampEffect.RISE_ACTION_ID)) {
+            return actionId;
+        }
+        if (actionId.equals(com.bslx.XueXiMod.shu.technique.effects.SwordGuardEffect.CROSS_GUARD_ID)
+                || DaojueActionIds.matches(actionId)
+                || GuidedReleaseActionIds.matches(actionId)) {
+            return actionId;
+        }
         if (actionId.equals(OriginalHumanoid.LEFT_ID) || actionId.equals(SWORD_LEFT_CANDIDATE)) {
             return OriginalHumanoid.LEFT_ID;
         }

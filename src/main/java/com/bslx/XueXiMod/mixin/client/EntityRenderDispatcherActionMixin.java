@@ -16,6 +16,8 @@ import com.bslx.XueXiMod.client.action.cooperative.CooperativeActionViews;
 import com.bslx.XueXiMod.client.action.skinned.SkinSession;
 import com.bslx.XueXiMod.client.action.spacecut.SpaceCutScope;
 
+import com.bslx.XueXiMod.client.peach.PeachZhuozhuoStroke;
+
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -61,7 +63,7 @@ public class EntityRenderDispatcherActionMixin {
             boolean spaceCutOpen = false;
             try {
                 SkinSession.openThirdPerson(model, player, playerRenderer, partialTick);
-                spaceCutOpen = SpaceCutScope.push(player, partialTick);
+                spaceCutOpen = SpaceCutScope.push(player, partialTick, player.getMainArm() == net.minecraft.world.entity.HumanoidArm.LEFT);
                 renderer.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);
             } finally {
                 try {
@@ -88,6 +90,12 @@ public class EntityRenderDispatcherActionMixin {
             return false;
         }
         if (CooperativeActionViews.holds(player)) {
+            return false;
+        }
+        if (com.bslx.XueXiMod.client.action.guided.FiveFingerHeartPose.activeFor(player)) {
+            return false;
+        }
+        if (PeachZhuozhuoStroke.activeFor(player)) {
             return false;
         }
         return !ActionClientPlayback.hasPlaybackRecord(ownerId);

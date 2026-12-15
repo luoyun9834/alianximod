@@ -24,6 +24,11 @@ public class DaozhangSpellProjectile extends ThrowableItemProjectile {
     }
 
     private Vec3 origin = Vec3.ZERO;
+    private int lifeTicks = 28;
+    private double range = 18.0D;
+    private float talismanDamage = 6.0F;
+    private float fireDamage = 7.0F;
+    private int fireSeconds = 3;
 
     public DaozhangSpellProjectile(EntityType<? extends DaozhangSpellProjectile> type, Level level) {
         super(type, level);
@@ -36,24 +41,34 @@ public class DaozhangSpellProjectile extends ThrowableItemProjectile {
         this.origin = shooter.getEyePosition();
     }
 
-    public static void shoot(DaozhangEntity daozhang, LivingEntity target, Kind kind) {
+    public static boolean shoot(DaozhangEntity daozhang, LivingEntity target, Kind kind) {
         if (!(daozhang.level() instanceof ServerLevel level) || target == null || kind == null) {
-            return;
+            return false;
         }
         Vec3 from = daozhang.getEyePosition();
         Vec3 aim = target.getEyePosition().subtract(from);
         if (aim.lengthSqr() < 1.0E-6) {
-            return;
+            return false;
         }
         DaozhangSpellProjectile projectile = new DaozhangSpellProjectile(level, daozhang);
         projectile.setPos(from.x, from.y, from.z);
         projectile.setItem(kind == Kind.FIRE ? new net.minecraft.world.item.ItemStack(Items.FIRE_CHARGE)
                 : new net.minecraft.world.item.ItemStack(Items.PAPER));
-        projectile.setDeltaMovement(aim.normalize().scale(DaozhangConfig.projectileSpeed()));
-        level.addFreshEntity(projectile);
+        DaozhangConfig.Snapshot snapshot = daozhang.castSnapshot();
+        projectile.setDeltaMovement(aim.normalize().scale(snapshot.projectileSpeed()));
+        projectile.lifeTicks = snapshot.projectileLifeTicks();
+        projectile.range = snapshot.castRange();
+        projectile.talismanDamage = snapshot.talismanDamage();
+        projectile.fireDamage = snapshot.fireDamage();
+        projectile.fireSeconds = snapshot.fireSeconds();
+        if (!level.addFreshEntity(projectile)) {
+            return false;
+        }
+        DaozhangDamage.bindTideMark(daozhang, projectile);
         level.playSound(null, daozhang.getX(), daozhang.getEyeY(), daozhang.getZ(),
                 kind == Kind.FIRE ? SoundEvents.BLAZE_SHOOT : SoundEvents.EVOKER_CAST_SPELL,
                 SoundSource.HOSTILE, 0.8F, kind == Kind.FIRE ? 0.9F : 1.3F);
+        return true;
     }
 
     public Kind kind() {
@@ -71,8 +86,8 @@ public class DaozhangSpellProjectile extends ThrowableItemProjectile {
             this.discard();
             return;
         }
-        if (!this.level().isClientSide && (this.tickCount > DaozhangConfig.projectileLifeTicks()
-                || this.position().distanceTo(this.origin) > DaozhangConfig.castRange())) {
+        if (!this.level().isClientSide && (this.tickCount > this.lifeTicks
+                || this.position().distanceTo(this.origin) > this.range)) {
             this.discard();
             return;
         }
@@ -107,10 +122,14 @@ public class DaozhangSpellProjectile extends ThrowableItemProjectile {
             this.discard();
             return;
         }
-        float amount = this.kind() == Kind.FIRE ? DaozhangConfig.fireDamage() : DaozhangConfig.talismanDamage();
-        boolean accepted = target.hurt(DaozhangDamage.source((ServerLevel) this.level(), this, daozhang), amount);
-        if (accepted && this.kind() == Kind.FIRE && DaozhangConfig.fireSeconds() > 0) {
-            target.setSecondsOnFire(DaozhangConfig.fireSeconds());
+        if (!daozhang.canHarmWithSpell(target)) {
+            this.discard();
+            return;
+        }
+        float amount = this.kind() == Kind.FIRE ? this.fireDamage : this.talismanDamage;
+        boolean accepted = DaozhangDamage.hit((ServerLevel) this.level(), this, daozhang, target, amount);
+        if (accepted && this.kind() == Kind.FIRE && this.fireSeconds > 0) {
+            target.setSecondsOnFire(this.fireSeconds);
         }
         this.discard();
     }
@@ -126,12 +145,30 @@ public class DaozhangSpellProjectile extends ThrowableItemProjectile {
         tag.putDouble("OriginX", this.origin.x);
         tag.putDouble("OriginY", this.origin.y);
         tag.putDouble("OriginZ", this.origin.z);
+        tag.putInt("LifeTicks", this.lifeTicks);
+        tag.putDouble("Range", this.range);
+        tag.putFloat("TalismanDamage", this.talismanDamage);
+        tag.putFloat("FireDamage", this.fireDamage);
+        tag.putInt("FireSeconds", this.fireSeconds);
     }
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         this.origin = new Vec3(tag.getDouble("OriginX"), tag.getDouble("OriginY"), tag.getDouble("OriginZ"));
+        if (tag.contains("LifeTicks")) {
+            this.lifeTicks = Math.max(1, tag.getInt("LifeTicks"));
+            this.range = tag.getDouble("Range");
+            this.talismanDamage = tag.getFloat("TalismanDamage");
+            this.fireDamage = tag.getFloat("FireDamage");
+            this.fireSeconds = tag.getInt("FireSeconds");
+        } else {
+            this.lifeTicks = DaozhangConfig.projectileLifeTicks();
+            this.range = DaozhangConfig.castRange();
+            this.talismanDamage = DaozhangConfig.talismanDamage();
+            this.fireDamage = DaozhangConfig.fireDamage();
+            this.fireSeconds = DaozhangConfig.fireSeconds();
+        }
     }
 
     private boolean ownerValid() {

@@ -1,144 +1,186 @@
 package com.bslx.XueXiMod.client;
 
 import com.bslx.XueXiMod.shu.technique.effects.WaterYieldingEffect;
+import com.bslx.XueXiMod.client.action.tidebreak.TidebreakArcRenderer;
 import com.bslx.XueXiMod.shu.technique.release.entity.CohortLaneLayout;
 import com.bslx.XueXiMod.shu.technique.release.entity.CohortVisual;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
-/** 让锋的水面：先铺平，再从中间裂开，两侧抬成浪。斩击只画在缝中间。 */
+/** 断潮确认版：一次施放的 15 段水面、短刀和水花。配置只改整组大小，不改命中。 */
 public final class WaterPartingRenderer {
-    private static final ResourceLocation SPARK = new ResourceLocation("textures/entity/shulker/spark.png");
-    private static final int PART_TICKS = 14;
+    private static final float REFERENCE_DEPTH = 7.0F;
+    private static final float BAKED_SIDE = 2.125F;
+    private static final float BAKED_LIFT = 3.0F;
+    private static final float NEGATIVE_SHORE = -34.0F / 16.0F;
+    private static final float POSITIVE_SHORE = 33.0F / 16.0F;
+    private static final float[] REST_BOUNDS = {NEGATIVE_SHORE, 0.0F, POSITIVE_SHORE};
 
     private WaterPartingRenderer() {}
 
-    public static void render(TechniqueHitEntity entity, float partialTicks, PoseStack pose, MultiBufferSource buffer) {
+    public static void render(
+            TechniqueHitEntity entity,
+            float partialTicks,
+            PoseStack pose,
+            MultiBufferSource buffer,
+            int packedLight) {
+        WaterYieldingRibbonMesh mesh = WaterYieldingRibbonMesh.current();
+        int frameIndex = Mth.clamp(entity.tickCount, 0, mesh.frameCount() - 1);
+        int quadCount = mesh.quadCount(frameIndex);
+        if (quadCount <= 0) {
+            return;
+        }
         float scale = entity.getModelScale();
         if (!Float.isFinite(scale) || scale <= 0.001F) {
             scale = 1.0F;
         }
-        float lived = entity.tickCount + partialTicks;
-        float reveal = Mth.clamp(lived / 8.0F, 0.0F, 1.0F);
-        float part = Mth.clamp((lived - WaterYieldingEffect.SURFACE_TICKS) / PART_TICKS, 0.0F, 1.0F);
-        float eased = part * part * (3.0F - 2.0F * part);
+        float depth = (float) entity.length();
+        if (!Float.isFinite(depth) || depth <= 0.05F) {
+            depth = REFERENCE_DEPTH;
+        }
+        float depthScale = depth / REFERENCE_DEPTH * scale;
+        float lateralScale = scale;
         float turn = Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) * ((float) Math.PI / 180.0F);
         float aheadX = -Mth.sin(turn);
         float aheadZ = Mth.cos(turn);
-        float rightX = aheadZ;
-        float rightZ = -aheadX;
-        float halfReach = (float) entity.length() * 0.5F;
-        float sheet = 4.0F * scale;
-        float gap = eased * 2.6F * scale;
-        float drift = eased * 0.9F * scale;
-        float lift = eased * 1.35F * scale;
-        float surface = -1.0F * scale;
-        int bodyAlpha = (int) (175.0F * reveal);
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucentEmissive(SPARK));
-        Matrix4f matrix = pose.last().pose();
-        int packedBright = LightTexture.FULL_BRIGHT;
-        waterFace(consumer, matrix, packedBright, -(gap + drift), -(gap + drift + sheet),
-                -halfReach, halfReach, surface, surface + lift, rightX, rightZ, aheadX, aheadZ,
-                36, 118, 176, 186, 228, 246, bodyAlpha);
-        waterFace(consumer, matrix, packedBright, gap + drift, gap + drift + sheet,
-                -halfReach, halfReach, surface, surface + lift, rightX, rightZ, aheadX, aheadZ,
-                36, 118, 176, 186, 228, 246, bodyAlpha);
-        float cut = Mth.clamp((lived - WaterYieldingEffect.SURFACE_TICKS) / 6.0F, 0.0F, 1.0F);
-        if (cut <= 0.001F) {
-            return;
-        }
-        float seam = 0.18F * scale;
-        float seamY = surface + 0.08F;
-        int seamAlpha = (int) (210.0F * cut);
-        waterFace(consumer, matrix, packedBright, -seam, seam, -halfReach, halfReach, seamY, seamY,
-                rightX, rightZ, aheadX, aheadZ, 220, 246, 255, 220, 246, 255, seamAlpha);
-        float halfHeight = (float) entity.height() * 0.5F;
-        float flashAlong = Mth.lerp(cut, -halfReach, halfReach);
-        int slashAlpha = (int) (235.0F * (1.0F - part * 0.35F));
-        int glowAlpha = (int) (90.0F * (1.0F - part * 0.45F));
+        float sideX = aheadZ;
+        float sideZ = -aheadX;
+        float originAhead = -depth * 0.5F;
         CohortVisual visual = entity.cohortVisual();
-        float glowHalf = 0.85F * scale;
-        float coreHalf = 0.22F * scale;
-        if (!visual.forDrawing().laneSplit()) {
-            slashFace(consumer, matrix, packedBright, flashAlong, -glowHalf, glowHalf, -halfHeight, halfHeight,
-                    rightX, rightZ, aheadX, aheadZ, 150, 214, 255, glowAlpha);
-            slashFace(consumer, matrix, packedBright, flashAlong, -coreHalf, coreHalf, -halfHeight, halfHeight,
-                    rightX, rightZ, aheadX, aheadZ, 240, 252, 255, slashAlpha);
-            return;
+        float[] shoreBounds = shoreBounds(visual);
+        VertexConsumer consumer = buffer.getBuffer(WaterYieldingRibbonMaterial.mesh());
+        pose.pushPose();
+        Matrix4f matrix = pose.last().pose();
+        Matrix3f normalMatrix = pose.last().normal();
+        int quadStart = mesh.quadOffset(frameIndex);
+        for (int quadIndex = quadStart; quadIndex < quadStart + quadCount; quadIndex++) {
+            if (!shoreVisible(mesh.shore(quadIndex), visual)) {
+                continue;
+            }
+            if (legacyBlade(mesh, quadIndex)) {
+                continue;
+            }
+            Vector3f facing = quadNormal(mesh, quadIndex, sideX, sideZ, lateralScale, depthScale);
+            for (int cornerIndex = 0; cornerIndex < 4; cornerIndex++) {
+                float side = placedSide(mesh, quadIndex, cornerIndex, shoreBounds) * lateralScale;
+                float height = (mesh.component(quadIndex, cornerIndex, 1) - BAKED_LIFT) * scale
+                        - (float) WaterYieldingEffect.ANCHOR_LIFT;
+                float ahead = originAhead + mesh.component(quadIndex, cornerIndex, 2) * depthScale;
+                consumer.vertex(matrix, sideX * side + aheadX * ahead, height, sideZ * side + aheadZ * ahead)
+                        .color(255, 255, 255, 255)
+                        .uv(mesh.component(quadIndex, cornerIndex, 3), mesh.component(quadIndex, cornerIndex, 4))
+                        .overlayCoords(OverlayTexture.NO_OVERLAY)
+                        .uv2(packedLight)
+                        .normal(normalMatrix, facing.x, facing.y, facing.z)
+                        .endVertex();
+            }
         }
-        CohortLaneLayout.SlashInterval glow = CohortLaneLayout.partingSlash(
-                entity.width(), entity.height(), glowHalf, halfHeight, visual, false);
-        CohortLaneLayout.SlashInterval core = CohortLaneLayout.partingSlash(
-                entity.width(), entity.height(), coreHalf, halfHeight, visual, true);
-        slashFace(consumer, matrix, packedBright, flashAlong, glow.sideLow(), glow.sideHigh(), glow.riseLow(), glow.riseHigh(),
-                rightX, rightZ, aheadX, aheadZ, 150, 214, 255, glowAlpha);
-        slashFace(consumer, matrix, packedBright, flashAlong, core.sideLow(), core.sideHigh(), core.riseLow(), core.riseHigh(),
-                rightX, rightZ, aheadX, aheadZ, 240, 252, 255, slashAlpha);
+        pose.popPose();
+        TidebreakArcRenderer.render(entity, partialTicks, pose, buffer, packedLight);
     }
 
-    private static void waterFace(VertexConsumer consumer, Matrix4f matrix, int packedLight,
-                                  float inner, float outer, float near, float far,
-                                  float innerY, float outerY,
-                                  float rightX, float rightZ, float aheadX, float aheadZ,
-                                  int innerRed, int innerGreen, int innerBlue,
-                                  int outerRed, int outerGreen, int outerBlue, int alpha) {
-        emit(consumer, matrix, packedLight, corner(inner, near, innerY, rightX, rightZ, aheadX, aheadZ),
-                innerRed, innerGreen, innerBlue, alpha, 0.0F, 0.0F);
-        emit(consumer, matrix, packedLight, corner(inner, far, innerY, rightX, rightZ, aheadX, aheadZ),
-                innerRed, innerGreen, innerBlue, alpha, 0.0F, 1.0F);
-        emit(consumer, matrix, packedLight, corner(outer, far, outerY, rightX, rightZ, aheadX, aheadZ),
-                outerRed, outerGreen, outerBlue, alpha, 1.0F, 1.0F);
-        emit(consumer, matrix, packedLight, corner(outer, near, outerY, rightX, rightZ, aheadX, aheadZ),
-                outerRed, outerGreen, outerBlue, alpha, 1.0F, 0.0F);
-        emit(consumer, matrix, packedLight, corner(outer, near, outerY, rightX, rightZ, aheadX, aheadZ),
-                outerRed, outerGreen, outerBlue, alpha, 1.0F, 0.0F);
-        emit(consumer, matrix, packedLight, corner(outer, far, outerY, rightX, rightZ, aheadX, aheadZ),
-                outerRed, outerGreen, outerBlue, alpha, 1.0F, 1.0F);
-        emit(consumer, matrix, packedLight, corner(inner, far, innerY, rightX, rightZ, aheadX, aheadZ),
-                innerRed, innerGreen, innerBlue, alpha, 0.0F, 1.0F);
-        emit(consumer, matrix, packedLight, corner(inner, near, innerY, rightX, rightZ, aheadX, aheadZ),
-                innerRed, innerGreen, innerBlue, alpha, 0.0F, 0.0F);
+    private static Vector3f quadNormal(
+            WaterYieldingRibbonMesh mesh,
+            int quadIndex,
+            float sideX,
+            float sideZ,
+            float lateralScale,
+            float depthScale) {
+        float firstX = mesh.component(quadIndex, 0, 0);
+        float firstY = mesh.component(quadIndex, 0, 1);
+        float firstZ = mesh.component(quadIndex, 0, 2);
+        float secondX = mesh.component(quadIndex, 1, 0);
+        float secondY = mesh.component(quadIndex, 1, 1);
+        float secondZ = mesh.component(quadIndex, 1, 2);
+        float thirdX = mesh.component(quadIndex, 2, 0);
+        float thirdY = mesh.component(quadIndex, 2, 1);
+        float thirdZ = mesh.component(quadIndex, 2, 2);
+        float edgeOneX = (secondX - firstX) * lateralScale;
+        float edgeOneY = secondY - firstY;
+        float edgeOneZ = (secondZ - firstZ) * depthScale;
+        float edgeTwoX = (thirdX - firstX) * lateralScale;
+        float edgeTwoY = thirdY - firstY;
+        float edgeTwoZ = (thirdZ - firstZ) * depthScale;
+        float normalX = edgeOneY * edgeTwoZ - edgeOneZ * edgeTwoY;
+        float normalY = edgeOneZ * edgeTwoX - edgeOneX * edgeTwoZ;
+        float normalZ = edgeOneX * edgeTwoY - edgeOneY * edgeTwoX;
+        float length = Mth.sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ);
+        if (length <= 0.000001F) {
+            return new Vector3f(0.0F, 1.0F, 0.0F);
+        }
+        normalX /= length;
+        normalY /= length;
+        normalZ /= length;
+        return new Vector3f(sideX * normalX + sideZ * normalZ, normalY, sideZ * normalX + sideX * normalZ);
     }
 
-    private static void slashFace(VertexConsumer consumer, Matrix4f matrix, int packedLight,
-                                  float along, float sideLow, float sideHigh, float low, float high,
-                                  float rightX, float rightZ, float aheadX, float aheadZ,
-                                  int red, int green, int blue, int alpha) {
-        emit(consumer, matrix, packedLight, corner(sideLow, along, low, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 0.0F, 1.0F);
-        emit(consumer, matrix, packedLight, corner(sideHigh, along, low, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 1.0F, 1.0F);
-        emit(consumer, matrix, packedLight, corner(sideHigh, along, high, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 1.0F, 0.0F);
-        emit(consumer, matrix, packedLight, corner(sideLow, along, high, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 0.0F, 0.0F);
-        emit(consumer, matrix, packedLight, corner(sideLow, along, high, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 0.0F, 0.0F);
-        emit(consumer, matrix, packedLight, corner(sideHigh, along, high, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 1.0F, 0.0F);
-        emit(consumer, matrix, packedLight, corner(sideHigh, along, low, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 1.0F, 1.0F);
-        emit(consumer, matrix, packedLight, corner(sideLow, along, low, rightX, rightZ, aheadX, aheadZ), red, green, blue, alpha, 0.0F, 1.0F);
+    private static boolean shoreVisible(int shore, CohortVisual visual) {
+        CohortVisual drawing = visual == null ? CohortVisual.SINGLE : visual.forDrawing();
+        if (!drawing.laneSplit()) {
+            return true;
+        }
+        if (CohortLaneLayout.separableAxis(0.7D, 3.2D) == CohortLaneLayout.SeparableAxis.RISE) {
+            int slot = Math.floorMod(drawing.laneIndex(), 2);
+            return authoredShore(shore) == slot;
+        }
+        return true;
     }
 
-    private static float[] corner(float side, float along, float height,
-                                  float rightX, float rightZ, float aheadX, float aheadZ) {
-        return new float[]{
-                rightX * side + aheadX * along,
-                height,
-                rightZ * side + aheadZ * along
-        };
+    private static float[] shoreBounds(CohortVisual visual) {
+        CohortVisual drawing = visual == null ? CohortVisual.SINGLE : visual.forDrawing();
+        if (!drawing.laneSplit()
+                || CohortLaneLayout.separableAxis(0.7D, 3.2D) == CohortLaneLayout.SeparableAxis.RISE) {
+            return REST_BOUNDS;
+        }
+        CohortLaneLayout.LaneBand laneBand = CohortLaneLayout.LaneBand.of(
+                drawing.laneIndex(), drawing.laneCount(), NEGATIVE_SHORE, POSITIVE_SHORE);
+        float low = (float) laneBand.lowEdge();
+        float high = (float) laneBand.highEdge();
+        float middle = (low + high) * 0.5F;
+        return new float[]{low, middle, high};
     }
 
-    private static void emit(VertexConsumer consumer, Matrix4f matrix, int packedLight, float[] point,
-                             int red, int green, int blue, int alpha, float textureU, float textureV) {
-        consumer.vertex(matrix, point[0], point[1], point[2])
-                .color(red, green, blue, alpha)
-                .uv(textureU, textureV)
-                .overlayCoords(OverlayTexture.NO_OVERLAY)
-                .uv2(packedLight)
-                .normal(0.0F, 1.0F, 0.0F)
-                .endVertex();
+    private static float placedSide(
+            WaterYieldingRibbonMesh mesh,
+            int quadIndex,
+            int cornerIndex,
+            float[] shoreBounds) {
+        int shore = authoredShore(mesh.shore(quadIndex));
+        float side = mesh.component(quadIndex, cornerIndex, 0) - BAKED_SIDE;
+        float sourceLow = REST_BOUNDS[shore];
+        float sourceHigh = REST_BOUNDS[shore + 1];
+        float sourceSpan = sourceHigh - sourceLow;
+        if (Math.abs(sourceSpan) <= 0.0001F || shoreBounds == REST_BOUNDS) {
+            return side;
+        }
+        float weight = Mth.clamp((side - sourceLow) / sourceSpan, 0.0F, 1.0F);
+        return Mth.lerp(weight, shoreBounds[shore], shoreBounds[shore + 1]);
+    }
+
+    /** 网格 0 在正侧，1 在负侧；绘制槽仍按负侧、中线、正侧排列。 */
+    private static int authoredShore(int storedShore) {
+        return storedShore == 0 ? 1 : 0;
+    }
+
+    /** A02 图集 V=64 前七格是旧短刀。末格水点仍留在原水路里。 */
+    private static boolean legacyBlade(WaterYieldingRibbonMesh mesh, int quadIndex) {
+        float lowestV = Float.POSITIVE_INFINITY;
+        float highestV = Float.NEGATIVE_INFINITY;
+        float highestU = Float.NEGATIVE_INFINITY;
+        for (int corner = 0; corner < 4; corner++) {
+            float textureU = mesh.component(quadIndex, corner, 3) * 128.0F;
+            float textureV = mesh.component(quadIndex, corner, 4) * 96.0F;
+            lowestV = Math.min(lowestV, textureV);
+            highestV = Math.max(highestV, textureV);
+            highestU = Math.max(highestU, textureU);
+        }
+        return lowestV >= 63.9F && highestV <= 80.1F && highestU <= 112.1F;
     }
 }

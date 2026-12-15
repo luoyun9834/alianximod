@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.shu.technique.release.entity.CohortVisual;
 import com.bslx.XueXiMod.shu.technique.release.entity.ReleaseEntities;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import com.bslx.XueXiMod.visual.liaoli.LiaoliV6Layout;
+import com.bslx.XueXiMod.visual.water.WaterWaveV3Layout;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -59,6 +60,18 @@ public class TechniqueHitRenderer extends EntityRenderer<TechniqueHitEntity> {
                 || entity.getVisual() == LiaoliV6Layout.VISUAL) {
             return camera.isVisible(entity.getBoundingBox().inflate(8.0));
         }
+        if (entity.getVisual() == WaterWaveV3Layout.VISUAL) {
+            return false;
+        }
+        if (entity.getVisual() == 3 && "parasite_seed".equals(entity.getTechniqueId())) {
+            return false;
+        }
+        if (FlyingEdgeV2Renderer.matches(entity)) {
+            return FlyingEdgeV2Renderer.visible(entity, camera, camX, camY, camZ);
+        }
+        if (CondensedEdgeV8Renderer.matches(entity)) {
+            return CondensedEdgeV8Renderer.visible(entity, camera, camX, camY, camZ);
+        }
         return super.shouldRender(entity, camera, camX, camY, camZ);
     }
 
@@ -86,7 +99,7 @@ public class TechniqueHitRenderer extends EntityRenderer<TechniqueHitEntity> {
             return;
         }
         if (visual == 6) {
-            WaterPartingRenderer.render(entity, partialTicks, pose, buffer);
+            WaterPartingRenderer.render(entity, partialTicks, pose, buffer, packedLight);
             return;
         }
         if (visual == 7 || visual == 8) {
@@ -97,8 +110,26 @@ public class TechniqueHitRenderer extends EntityRenderer<TechniqueHitEntity> {
             LiaoliV6Renderer.render(entity, partialTicks, pose, buffer);
             return;
         }
+        if (visual == WaterWaveV3Layout.VISUAL) {
+            return;
+        }
+        if (visual == 3 && "parasite_seed".equals(entity.getTechniqueId())) {
+            return;
+        }
+        if (FlyingEdgeV2Renderer.matches(entity)) {
+            return;
+        }
+        if (CondensedEdgeV8Renderer.matches(entity)) {
+            return;
+        }
+        if ("peach_flying_petals".equals(entity.getTechniqueId())) {
+            return;
+        }
         String texture = entity.texture();
         if (texture != null && !texture.isEmpty()) {
+            if (TideSeverCurtainRenderer.replacesSheet(entity)) {
+                return;
+            }
             ResourceLocation sheet = ResourceLocation.tryParse(texture);
             if (sheet != null) {
                 renderSheet(entity, pose, buffer, packedLight, sheet);
@@ -148,7 +179,7 @@ public class TechniqueHitRenderer extends EntityRenderer<TechniqueHitEntity> {
         Matrix4f matrix = pose.last().pose();
         org.joml.Matrix3f normalMatrix = pose.last().normal();
         int packedBright = LightTexture.FULL_BRIGHT;
-        VertexConsumer glowConsumer = buffer.getBuffer(RenderType.beaconBeam(BEAM_TEXTURE, true));
+        VertexConsumer glowConsumer = buffer.getBuffer(WorldFxMaterial.beamHalo(BEAM_TEXTURE));
         beamTube(glowConsumer, matrix, normalMatrix, packedBright, glowRadius, nearDistance, farDistance, nearV, farV, 255, 236, 196, BEAM_GLOW_ALPHA);
         beamCap(glowConsumer, matrix, normalMatrix, packedBright, glowRadius, nearDistance, 255, 236, 196, BEAM_GLOW_ALPHA);
         beamCap(glowConsumer, matrix, normalMatrix, packedBright, glowRadius, farDistance, 255, 236, 196, BEAM_GLOW_ALPHA);
@@ -236,18 +267,30 @@ public class TechniqueHitRenderer extends EntityRenderer<TechniqueHitEntity> {
             pose.mulPose(Axis.XP.rotationDegrees(entity.getXRot()));
             pose.mulPose(Axis.ZP.rotationDegrees(entity.roll()));
         }
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucent(texture));
+        VertexConsumer recorded = SlashDepthSubmission.begin(entity, pose, buffer, texture);
+        VertexConsumer consumer = recorded != null ? recorded : buffer.getBuffer(WorldFxMaterial.lit(texture));
         var matrix = pose.last().pose();
         var normal = pose.last().normal();
-        consumer.vertex(matrix, acrossLow, riseLow, 0.0F).color(255, 255, 255, 255).uv(0.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
-        consumer.vertex(matrix, acrossHigh, riseLow, 0.0F).color(255, 255, 255, 255).uv(1.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
-        consumer.vertex(matrix, acrossHigh, riseHigh, 0.0F).color(255, 255, 255, 255).uv(1.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
-        consumer.vertex(matrix, acrossLow, riseHigh, 0.0F).color(255, 255, 255, 255).uv(0.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
-        consumer.vertex(matrix, acrossLow, riseHigh, 0.0F).color(255, 255, 255, 255).uv(0.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
-        consumer.vertex(matrix, acrossHigh, riseHigh, 0.0F).color(255, 255, 255, 255).uv(1.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
-        consumer.vertex(matrix, acrossHigh, riseLow, 0.0F).color(255, 255, 255, 255).uv(1.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
-        consumer.vertex(matrix, acrossLow, riseLow, 0.0F).color(255, 255, 255, 255).uv(0.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
-        pose.popPose();
+        try {
+            consumer.vertex(matrix, acrossLow, riseLow, 0.0F).color(255, 255, 255, 255).uv(0.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
+            consumer.vertex(matrix, acrossHigh, riseLow, 0.0F).color(255, 255, 255, 255).uv(1.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
+            consumer.vertex(matrix, acrossHigh, riseHigh, 0.0F).color(255, 255, 255, 255).uv(1.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
+            consumer.vertex(matrix, acrossLow, riseHigh, 0.0F).color(255, 255, 255, 255).uv(0.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, 1.0F).endVertex();
+            consumer.vertex(matrix, acrossLow, riseHigh, 0.0F).color(255, 255, 255, 255).uv(0.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
+            consumer.vertex(matrix, acrossHigh, riseHigh, 0.0F).color(255, 255, 255, 255).uv(1.0F, 0.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
+            consumer.vertex(matrix, acrossHigh, riseLow, 0.0F).color(255, 255, 255, 255).uv(1.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
+            consumer.vertex(matrix, acrossLow, riseLow, 0.0F).color(255, 255, 255, 255).uv(0.0F, 1.0F).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(packedLight).normal(normal, 0.0F, 0.0F, -1.0F).endVertex();
+            if (recorded != null) {
+                SlashDepthSubmission.finish();
+            }
+        } catch (RuntimeException failure) {
+            if (recorded != null) {
+                SlashDepthSubmission.abandon();
+            }
+            throw failure;
+        } finally {
+            pose.popPose();
+        }
     }
 
     @Override
