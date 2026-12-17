@@ -3,6 +3,8 @@ package com.bslx.XueXiMod.network;
 import com.bslx.XueXiMod.shu.ModTechniques;
 import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.TechniqueManager;
+import com.bslx.XueXiMod.shu.balance.BalanceCatalog;
+import com.bslx.XueXiMod.shu.balance.BalanceRegistry;
 import com.bslx.XueXiMod.shu.technique.chain.ChainSegment;
 import com.bslx.XueXiMod.shu.technique.enchant.EnchantmentSnapshot;
 import com.bslx.XueXiMod.skill.Skill;
@@ -22,6 +24,12 @@ public final class ChainStepContactCheck {
 
     public static void main(String[] arguments) {
         ModTechniques.registerAll();
+        if (!BalanceRegistry.isSealed()) {
+            net.minecraft.SharedConstants.tryDetectVersion();
+            net.minecraft.server.Bootstrap.bootStrap();
+            BalanceCatalog.noteBuiltins(TechniqueManager.getAll());
+            BalanceCatalog.sealAfterContent();
+        }
         ordinaryAttacksSplit();
         tideOnCurtainStaysTogether();
         swordComeRejectsContact();

@@ -16,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.function.IntConsumer;
 import java.util.List;
 import java.util.UUID;
 
@@ -90,23 +91,37 @@ final class DomainWave {
                         EnchantmentSnapshot snapshot, ReleaseInput input,
                         @Nullable BoundReleasePlan plan, @Nullable String claim, Held held,
                         @Nullable DomainCastContext castContext) {
+        return open(player, source, definition, copies, snapshot, input, plan, claim, held, castContext, null);
+    }
+
+    static boolean open(ServerPlayer player, Technique source, DomainDefinition definition, int copies,
+                        EnchantmentSnapshot snapshot, ReleaseInput input,
+                        @Nullable BoundReleasePlan plan, @Nullable String claim, Held held,
+                        @Nullable DomainCastContext castContext, @Nullable IntConsumer onPlaced) {
         if (held != null && held.load.gloom()) {
             return DomainService.tryWaveLoaded(player, source, definition, copies, snapshot, input, plan, claim,
-                    held.load, held.rootCastId, castContext);
+                    held.load, held.rootCastId, castContext, onPlaced);
         }
         return DomainService.tryWaveLoaded(player, source, definition, copies, snapshot, input, plan, claim,
-                null, null, castContext);
+                null, null, castContext, onPlaced);
     }
 
     static boolean openReserved(ServerPlayer player, Technique source, DomainDefinition definition, int copies,
                                 EnchantmentSnapshot snapshot, Vec3 feet, String claim, ReleaseInput input,
                                 @Nullable BoundReleasePlan plan, Held held, @Nullable DomainCastContext castContext) {
+        return openReserved(player, source, definition, copies, snapshot, feet, claim, input, plan, held, castContext, null);
+    }
+
+    static boolean openReserved(ServerPlayer player, Technique source, DomainDefinition definition, int copies,
+                                EnchantmentSnapshot snapshot, Vec3 feet, String claim, ReleaseInput input,
+                                @Nullable BoundReleasePlan plan, Held held, @Nullable DomainCastContext castContext,
+                                @Nullable IntConsumer onPlaced) {
         if (held != null && held.load.gloom()) {
             return DomainService.tryWaveReservedLoaded(player, source, definition, copies, snapshot, feet, claim,
-                    input, plan, held.load, held.rootCastId, castContext);
+                    input, plan, held.load, held.rootCastId, castContext, onPlaced);
         }
         return DomainService.tryWaveReservedLoaded(player, source, definition, copies, snapshot, feet, claim,
-                input, plan, null, null, castContext);
+                input, plan, null, null, castContext, onPlaced);
     }
 
     static final class Held {

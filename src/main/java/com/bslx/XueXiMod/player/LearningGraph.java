@@ -5,6 +5,7 @@ import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.TechniqueAccess;
 import com.bslx.XueXiMod.shu.TechniqueManager;
+import com.bslx.XueXiMod.worldinteraction.WorldInsights;
 import net.minecraft.world.item.Item;
 
 import java.util.ArrayList;
@@ -80,7 +81,6 @@ public final class LearningGraph {
         node("sword_return_all", Stage.TRANSCENDENT, any("sword_array"), any("phantom_sword_surge"));
 
         node("fire_detonate", Stage.MYSTIC, any("fire_seed_sow", "fire_kindle"));
-        node("fire_scorch_field", Stage.MYSTIC, any("fire_seed_sow", "fire_kindle"));
         node("fire_pick_lamp", Stage.MYSTIC, any("fire_seed_sow", "fire_kindle"));
         node("fire_cool", Stage.MYSTIC, any("fire_heat_up"));
         node("fire_burn", Stage.TRANSCENDENT, any("fire_heat_up"), any("fire_detonate"));
@@ -142,7 +142,7 @@ public final class LearningGraph {
         for (List<String> group : node.parentGroups()) {
             boolean satisfied = false;
             for (String parent : group) {
-                if (data.hasLearned(parent)) {
+                if (historySatisfies(data, parent)) {
                     satisfied = true;
                     break;
                 }
@@ -152,6 +152,14 @@ public final class LearningGraph {
             }
         }
         return true;
+    }
+
+    /** 主动前置看当前学习；已经转为被动的旧前置看历史参悟。 */
+    private static boolean historySatisfies(PlayerShuData data, String techniqueId) {
+        if (WorldInsights.known(techniqueId)) {
+            return data.hasInsight(techniqueId);
+        }
+        return data.hasLearned(techniqueId);
     }
 
     public static boolean canStudy(PlayerShuData data, String techniqueId) {

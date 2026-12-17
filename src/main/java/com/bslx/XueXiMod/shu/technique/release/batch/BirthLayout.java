@@ -17,6 +17,8 @@ public final class BirthLayout {
         public UUID rootCastId;
         public UUID trainingCastId;
         public int branchOrdinal;
+        public int memberOrdinal = -1;
+        public boolean worldManual = true;
         public int parentCopyOrdinal;
         public BatchFollow follow;
         public OcclusionSnapshot occlusion;
@@ -69,6 +71,10 @@ public final class BirthLayout {
             spec.trainingCastId = slot.trainingCastId;
         }
         spec.branchOrdinal = slot.branchOrdinal;
+        if (slot.memberOrdinal >= 0) {
+            spec.worldMemberOrdinal = slot.memberOrdinal;
+        }
+        spec.worldManual = spec.worldManual && slot.worldManual;
         spec.batchFollow = slot.follow;
         spec.occlusion = slot.occlusion;
         spec.partition = slot.partition;

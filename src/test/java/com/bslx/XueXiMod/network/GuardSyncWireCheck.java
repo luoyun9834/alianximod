@@ -3,7 +3,13 @@ package com.bslx.XueXiMod.network;
 import com.bslx.XueXiMod.client.GuardClientLifecycle;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.*;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 import java.util.UUID;
 
@@ -76,23 +82,78 @@ public final class GuardSyncWireCheck {
 
     private static void runProtocol() {
         int failuresBefore = failures;
+        boolean loaded = false;
         try {
-            boolean matched = "5".equals(ModNetwork.protocolVersion());
-            check(matched, "协议版本应为5且两端共用这一份");
-            if (failures > failuresBefore) {
-                protocolOutcome = "FAIL";
-                System.out.println("FAIL protocol");
-                return;
+            String version = ModNetwork.protocolVersion();
+            loaded = true;
+            check("28".equals(version), "运行时协议版本应为 28");
+            System.out.println("protocol runtime version=" + version);
+        } catch (ExceptionInInitializerError failure) {
+            Throwable cause = failure;
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
             }
-            protocolOutcome = "PASS";
-            System.out.println("PASS protocol");
-        } catch (LinkageError failure) {
-            protocolOutcome = "UNEXECUTED";
-            System.out.println("UNEXECUTED protocol " + failure.getClass().getName());
-        } catch (RuntimeException failure) {
-            protocolOutcome = "UNEXECUTED";
-            System.out.println("UNEXECUTED protocol " + failure.getClass().getName() + " " + failure.getMessage());
+            // 独立 JVM 中 Forge 没有为 NetworkEvent 注入无参构造器。
+            if (!(cause instanceof NoSuchMethodException)
+                    || !"net.minecraftforge.network.NetworkEvent.<init>()".equals(cause.getMessage())) {
+                throw failure;
+            }
+            System.out.println("UNEXECUTED protocol runtime " + cause);
         }
+        checkProtocolBytecode();
+        protocolOutcome = failures != failuresBefore ? "FAIL"
+                : loaded ? "PASS runtime + bytecode" : "PASS bytecode only (runtime UNEXECUTED)";
+    }
+
+    private static void checkProtocolBytecode() {
+        ClassNode network = new ClassNode();
+        try (InputStream input = ModNetwork.class.getResourceAsStream("ModNetwork.class")) {
+            if (input == null) {
+                throw new AssertionError("缺少 ModNetwork.class");
+            }
+            new ClassReader(input).accept(network, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        } catch (IOException failure) {
+            throw new AssertionError("无法读取 ModNetwork.class", failure);
+        }
+        check(network.fields.stream().anyMatch(field -> field.name.equals("PROTOCOL_VERSION")
+                && "28".equals(field.value)), "编译产物协议常量应为 28");
+        checkVersionMethod(network, "protocolVersion");
+        MethodNode initializer = network.methods.stream().filter(method -> method.name.equals("<clinit>"))
+                .findFirst().orElseThrow();
+        int channels = 0;
+        for (AbstractInsnNode instruction : initializer.instructions) {
+            if (!(instruction instanceof MethodInsnNode call)
+                    || !call.owner.equals("net/minecraftforge/network/NetworkRegistry")
+                    || !call.name.equals("newSimpleChannel")) {
+                continue;
+            }
+            channels++;
+            // 从调用点逆序核对服务端、客户端的绑定接收者以及版本供应方法。
+            AbstractInsnNode argument = call.getPrevious();
+            for (String side : List.of("服务端", "客户端")) {
+                check(argument instanceof InvokeDynamicInsnNode predicate && predicate.name.equals("test")
+                        && new Handle(Opcodes.H_INVOKEVIRTUAL, "java/lang/String", "equals",
+                        "(Ljava/lang/Object;)Z", false).equals(predicate.bsmArgs[1])
+                        && argument.getPrevious() instanceof LdcInsnNode receiver && "28".equals(receiver.cst),
+                        side + "应使用协议 28 的 String.equals");
+                argument = argument.getPrevious().getPrevious();
+            }
+            if (!(argument instanceof InvokeDynamicInsnNode supplier) || !supplier.name.equals("get")
+                    || !(supplier.bsmArgs[1] instanceof Handle target) || !target.getOwner().equals(network.name)
+                    || !target.getDesc().equals("()Ljava/lang/String;")) {
+                throw new AssertionError("未找到通道实际使用的本类版本供应方法");
+            }
+            checkVersionMethod(network, target.getName());
+        }
+        check(channels == 1, "应找到唯一的通道创建调用");
+    }
+
+    private static void checkVersionMethod(ClassNode network, String name) {
+        MethodNode method = network.methods.stream().filter(candidate -> candidate.name.equals(name)
+                && candidate.desc.equals("()Ljava/lang/String;")).findFirst().orElseThrow();
+        check(method.instructions.size() == 2 && method.instructions.getFirst() instanceof LdcInsnNode version
+                && "28".equals(version.cst) && method.instructions.getLast().getOpcode() == Opcodes.ARETURN,
+                name + " 应直接返回协议 28");
     }
 
     private static void roundTripBuffered() {

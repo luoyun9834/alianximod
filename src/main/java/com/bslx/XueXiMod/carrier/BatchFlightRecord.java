@@ -33,6 +33,12 @@ public final class BatchFlightRecord {
     public boolean breakGround;
     /** 出生时从当前施法帧冻结的几何倍率。延迟接地只读它。 */
     public float breakVolumeScale = 1.0F;
+    /** 出生时一次冻结。只有手动且能确认的施放才改地。 */
+    public boolean terrainManual;
+    /** 出生时能否确认护脉。旧残骸没有这个字段时为假。 */
+    public boolean preserveKnown;
+    /** 仅在能确认时表示当时选了护脉。 */
+    public boolean preserveSelected;
     public float damage;
     public TideMarkSuccess tide = TideMarkSuccess.NONE;
     public ImpactPartition partition = ImpactPartition.none();

@@ -1,9 +1,13 @@
 package com.bslx.XueXiMod.event;
 
 import com.bslx.XueXiMod.network.BoundSkillSyncPacket;
+import com.bslx.XueXiMod.network.CastCooldown;
+import com.bslx.XueXiMod.network.IndependentCooldownStore;
 import com.bslx.XueXiMod.network.ModNetwork;
 import com.bslx.XueXiMod.network.ShuSyncPacket;
 import com.bslx.XueXiMod.player.DomainLearning;
+import com.bslx.XueXiMod.player.MagicPool;
+import com.bslx.XueXiMod.player.PermanentGrowth;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.player.StarterLearning;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
@@ -20,10 +24,16 @@ public class PlayerConnectionHandler {
         StarterLearning.grantMissing(player);
         DomainLearning.onLogin(player);
         PlayerShuData data = PlayerShuData.get(player);
+        PlayerShuData.save(player, data);
 
         if (player instanceof ServerPlayer serverPlayer) {
+            MagicPool.interruptRest(serverPlayer);
+            PermanentGrowth.reconcile(serverPlayer, data);
+            if (serverPlayer.getServer() != null && serverPlayer.getServer().overworld() != null) {
+                CastCooldown.rememberSessionClock(serverPlayer.getServer().overworld().getGameTime());
+            }
             BoundSkillSyncPacket.send(serverPlayer);
-            ModNetwork.sendToPlayer(serverPlayer, new ShuSyncPacket(PlayerShuData.get(serverPlayer)));
+            ModNetwork.sendToPlayer(serverPlayer, new ShuSyncPacket(data));
             WaterMomentum.syncBalance(serverPlayer);
             TrainingAimLock.clear(serverPlayer);
         }
@@ -36,13 +46,29 @@ public class PlayerConnectionHandler {
         copyKey(oldData, newData, "xueximod_shu_data");
         copyKey(oldData, newData, "xueximod_spell_storage");
         copyKey(oldData, newData, "xueximod_peach_mixed_chain");
+        copyIndependentCooldown(oldData, newData);
+        if (event.getEntity() instanceof ServerPlayer player) {
+            PermanentGrowth.reconcile(player, PlayerShuData.get(player));
+        }
+    }
+
+    public static void copyIndependentCooldown(CompoundTag from, CompoundTag target) {
+        copyKey(from, target, IndependentCooldownStore.ROOT);
     }
 
     public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
             TrainingAimLock.clear(serverPlayer);
             BoundSkillSyncPacket.send(serverPlayer);
-            ModNetwork.sendToPlayer(serverPlayer, new ShuSyncPacket(PlayerShuData.get(serverPlayer)));
+            PlayerShuData data = PlayerShuData.get(serverPlayer);
+            PermanentGrowth.reconcile(serverPlayer, data);
+            if (!event.isEndConquered()) {
+                MagicPool.interruptRest(serverPlayer);
+                serverPlayer.setHealth(serverPlayer.getMaxHealth());
+                data.setMagic(data.getMagicMax());
+            }
+            PlayerShuData.save(serverPlayer, data);
+            ModNetwork.sendToPlayer(serverPlayer, new ShuSyncPacket(data));
             WaterMomentum.syncBalance(serverPlayer);
         }
     }

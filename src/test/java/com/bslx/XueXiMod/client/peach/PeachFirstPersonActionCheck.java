@@ -29,7 +29,7 @@ public final class PeachFirstPersonActionCheck {
                 "信号没有限定给施术者本人");
         require(network.contains("PeachFirstPersonSwingPacket.register(CHANNEL, 42)"),
                 "动作信号没有登记到现有通道");
-        require(network.contains("PROTOCOL_VERSION = \"24\""), "新信号没有提升通道版本");
+        require(network.contains("PROTOCOL_VERSION = \"25\""), "新信号没有提升通道版本");
         require(action.contains("currentMainSwing") && action.contains("clipAction")
                         && action.contains("seam(47") && action.contains("seam(45"),
                 "客户端没有限制当前挥剑、去重或同姿接段");

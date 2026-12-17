@@ -91,7 +91,8 @@ public class ModTechniques {
     );
     public static final Technique MAGIC_CREATE_WATER = new Technique(
             "magic_create_water", "生成水", TechniqueType.MAGIC,
-            0f, 60, 20, "在目标位置放置水源"
+            0f, 60, 20, "在目标位置放置水源",
+            0, ShuAttribute.NONE, 1.0f, false, TechniqueAvailability.DEVELOPMENT_ONLY
     );
     public static final Technique TEST_SUSTAINED = new Technique(
             "test_sustained", "持续试射", TechniqueType.MAGIC,
@@ -252,7 +253,7 @@ public class ModTechniques {
     public static final Technique FIRE_SCORCH_FIELD = new Technique(
             "fire_scorch_field", "灼地", TechniqueType.MAGIC,
             1f, 30, 20, "在脚前合法地表铺开边长4格的贴地火场，持续100刻，接触的敌人按首次和停留周期获得火种",
-            0, ShuAttribute.FIRE, 0f
+            0, ShuAttribute.FIRE, 0f, false, TechniqueAvailability.DEVELOPMENT_ONLY
     );
     public static final Technique FIRE_LIAOLI = new Technique(
             "fire_liaoli", "燎里", TechniqueType.SWORD,
@@ -324,7 +325,7 @@ public class ModTechniques {
     );
     public static final Technique FIRE_NETHER_GLOOM = new Technique(
             "fire_nether_gloom", "幽冥", TechniqueType.UNIVERSAL,
-            0f, 5, 20, "单独释放时在脚下打开领域并按周期产种。自带产种不是普通附魔，不能挂到别的领域或攻击上。不减速，不附加直接伤害", 3, ShuAttribute.FIRE, 0f, true
+            0f, 400, 20, "单独释放时在脚下打开领域并按周期产种。自带产种不是普通附魔，不能挂到别的领域或攻击上。不减速，不附加直接伤害", 3, ShuAttribute.FIRE, 0f, true
     );
     public static final Technique EARTH_BREAK_GROUND = new Technique(
             "earth_break_ground", "崩地", TechniqueType.UNIVERSAL,

@@ -1,6 +1,9 @@
 {
   "parent": "item/handheld",
   "textures": {
-    "layer0": "minecraft:item/blaze_rod"
-  }
+    "layer0": "xueximod:item/test_staff"
+  },
+  "overrides": [
+    { "predicate": { "xueximod:umbrella_open": 1 }, "model": "xueximod:item/test_staff_open" }
+  ]
 }

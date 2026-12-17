@@ -12,6 +12,7 @@ import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.network.ModNetwork;
 import com.bslx.XueXiMod.network.ShuSyncPacket;
+import com.bslx.XueXiMod.worldinteraction.WorldInsights;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.TechniqueAccess;
 import com.bslx.XueXiMod.shu.TechniqueManager;
@@ -145,6 +146,22 @@ public class ShuCommands {
                         return 1;
                     })
                 )
+            )
+
+            .then(Commands.literal("insight")
+                .executes(ShuCommands::listInsights)
+                .then(Commands.literal("learn")
+                    .then(Commands.argument("id", StringArgumentType.word())
+                        .suggests((commandContext, builder) -> suggestInsights(builder))
+                        .executes(ShuCommands::learnInsight)))
+                .then(Commands.literal("on")
+                    .then(Commands.argument("id", StringArgumentType.word())
+                        .suggests((commandContext, builder) -> suggestInsights(builder))
+                        .executes(commandContext -> setInsight(commandContext, true))))
+                .then(Commands.literal("off")
+                    .then(Commands.argument("id", StringArgumentType.word())
+                        .suggests((commandContext, builder) -> suggestInsights(builder))
+                        .executes(commandContext -> setInsight(commandContext, false))))
             )
 
             // /shu reset - 重置数据
@@ -464,6 +481,10 @@ public class ShuCommands {
             commandContext.getSource().sendFailure(Component.literal("§c技能书是空的"));
             return 0;
         }
+        if (!SkillBookItem.canBind(skill)) {
+            commandContext.getSource().sendFailure(Component.literal(TechniqueAccess.DENIAL_TEXT));
+            return 0;
+        }
 
         // 如果指定了槽位，直接绑定
         if (slot >= 0 && slot < 4) {
@@ -624,6 +645,69 @@ public class ShuCommands {
         SkillEntityCount.setEntityCount(entityCount);
         commandContext.getSource().sendSuccess(() ->
             Component.literal("§a技能每次生成的实体数量已设为 " + entityCount), false);
+        return 1;
+    }
+
+    private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggestInsights(
+            com.mojang.brigadier.suggestion.SuggestionsBuilder builder) {
+        for (WorldInsights.Insight insight : WorldInsights.Insight.values()) {
+            builder.suggest(insight.id());
+        }
+        return builder.buildFuture();
+    }
+
+    private static int listInsights(CommandContext<CommandSourceStack> commandContext) throws CommandSyntaxException {
+        ServerPlayer player = commandContext.getSource().getPlayerOrException();
+        PlayerShuData data = PlayerShuData.get(player);
+        commandContext.getSource().sendSuccess(() -> Component.literal(
+                "§6领悟点 " + WorldInsights.occupied(data) + "/" + WorldInsights.points(data)), false);
+        for (WorldInsights.Offer offer : WorldInsights.offers(data)) {
+            String state = offer.active() ? "生效" : offer.comprehended() ? "已参悟" : "未学";
+            commandContext.getSource().sendSuccess(() ->
+                    Component.literal("§f" + offer.id() + " §7" + offer.name() + " §8" + state), false);
+        }
+        return 1;
+    }
+
+    private static int learnInsight(CommandContext<CommandSourceStack> commandContext) throws CommandSyntaxException {
+        ServerPlayer player = commandContext.getSource().getPlayerOrException();
+        String insightId = StringArgumentType.getString(commandContext, "id");
+        WorldInsights.Insight insight = WorldInsights.insight(insightId);
+        if (insight == null) {
+            commandContext.getSource().sendFailure(Component.literal("§c未知的领悟: " + insightId));
+            return 0;
+        }
+        PlayerShuData data = PlayerShuData.get(player);
+        if (!WorldInsights.canLearn(data, insightId)) {
+            commandContext.getSource().sendFailure(Component.literal("§c现在不能领悟「" + insight.displayName() + "」"));
+            return 0;
+        }
+        data.comprehendInsight(insightId);
+        PlayerShuData.save(player, data);
+        ModNetwork.sendToPlayer(player, new ShuSyncPacket(data));
+        commandContext.getSource().sendSuccess(() ->
+                Component.literal("§a已领悟: " + insight.displayName()), false);
+        return 1;
+    }
+
+    private static int setInsight(CommandContext<CommandSourceStack> commandContext, boolean active) throws CommandSyntaxException {
+        ServerPlayer player = commandContext.getSource().getPlayerOrException();
+        String insightId = StringArgumentType.getString(commandContext, "id");
+        WorldInsights.Insight insight = WorldInsights.insight(insightId);
+        if (insight == null) {
+            commandContext.getSource().sendFailure(Component.literal("§c未知的领悟: " + insightId));
+            return 0;
+        }
+        PlayerShuData data = PlayerShuData.get(player);
+        if (!data.hasInsight(insightId) || (active && !WorldInsights.canResume(data, insightId) && !data.insightActive(insightId))) {
+            commandContext.getSource().sendFailure(Component.literal("§c现在不能调整「" + insight.displayName() + "」"));
+            return 0;
+        }
+        data.setInsightActive(insightId, active);
+        PlayerShuData.save(player, data);
+        ModNetwork.sendToPlayer(player, new ShuSyncPacket(data));
+        commandContext.getSource().sendSuccess(() ->
+                Component.literal(active ? "§a已生效: " + insight.displayName() : "§a已换下: " + insight.displayName()), false);
         return 1;
     }
 }

@@ -3,6 +3,7 @@ package com.bslx.XueXiMod.shu.technique.release.domain.motion;
 import com.bslx.XueXiMod.block.StillDomainFluids;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainInstance;
 import com.bslx.XueXiMod.shu.technique.release.domain.DomainService;
+import com.bslx.XueXiMod.worldinteraction.WaterAccumulation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -100,6 +101,9 @@ public final class StillWaterLease {
     }
 
     private static void placeIfAir(ServerLevel level, LeaseData data, UUID ownerId, BlockPos cell) {
+        if (!WaterAccumulation.admitSource(WaterAccumulation.SourceKind.STILL_DOMAIN, WaterAccumulation.PRODUCED_CAP)) {
+            return;
+        }
         BlockState state = level.getBlockState(cell);
         if (state.getBlock() == StillDomainFluids.BLOCK.get()) {
             data.hold(ownerId, cell, true, false);
@@ -112,7 +116,9 @@ public final class StillWaterLease {
         if (!openAir) {
             Block.dropResources(state, level, cell, level.getBlockEntity(cell));
         }
-        level.setBlock(cell, StillDomainFluids.BLOCK.get().defaultBlockState(), 3);
+        if (!level.setBlock(cell, StillDomainFluids.BLOCK.get().defaultBlockState(), 3)) {
+            return;
+        }
         level.scheduleTick(cell, StillDomainFluids.SOURCE.get(), StillDomainFluids.SOURCE.get().getTickDelay(level));
         data.hold(ownerId, cell, true, false);
     }
@@ -343,7 +349,8 @@ public final class StillWaterLease {
         }
 
         private static void clearIfOurs(ServerLevel level, BlockPos cell) {
-            if (level.getBlockState(cell).getBlock() == StillDomainFluids.BLOCK.get()) {
+            if (level.getBlockState(cell).getBlock() == StillDomainFluids.BLOCK.get()
+                    && WaterAccumulation.releaseStillDomain(WaterAccumulation.SourceKind.STILL_DOMAIN)) {
                 level.setBlock(cell, Blocks.AIR.defaultBlockState(), 3);
             }
         }

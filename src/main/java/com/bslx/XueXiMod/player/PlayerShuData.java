@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.player;
 
 import com.bslx.XueXiMod.shu.Technique;
+import com.bslx.XueXiMod.worldinteraction.WorldInsights;
 import com.bslx.XueXiMod.shu.TechniqueAvailability;
 import com.bslx.XueXiMod.shu.TechniqueIds;
 import com.bslx.XueXiMod.shu.TechniqueManager;
@@ -30,6 +31,8 @@ public class PlayerShuData {
     // 已学术集合
     private final Set<String> learnedTechniques = new HashSet<>();
     private final Set<String> domainPermits = new HashSet<>();
+    private final Set<String> comprehendedInsights = new HashSet<>();
+    private final Set<String> activeInsights = new LinkedHashSet<>();
     private int domainMigrateVersion;
     // 术使用次数 <techniqueId, usageCount>
     private final Map<String, Integer> usageCounts = new HashMap<>();
@@ -43,6 +46,24 @@ public class PlayerShuData {
     // 魔力池
     private int magic = 100;
     private int magicUpperBound = 100;
+    private int bodySteps;
+    private int healthBonus;
+    private int seaSteps;
+
+    public int bodySteps() { return bodySteps; }
+    public int healthBonus() { return healthBonus; }
+    public int seaSteps() { return seaSteps; }
+
+    void grow(boolean body, int amount) {
+        if (body) {
+            bodySteps++;
+            healthBonus += amount;
+        } else {
+            seaSteps++;
+            magicUpperBound += amount;
+            magic += amount;
+        }
+    }
 
     /** 水势。和魔力分开，上限 100，超出丢掉。 */
     private float waterMomentum;
@@ -110,11 +131,73 @@ public class PlayerShuData {
     /** 记入已学术。登记为仅开发的术式不记。 */
     public void learnTechnique(String techniqueId) {
         String canonicalId = TechniqueIds.canonicalId(techniqueId);
+        if (WorldInsights.known(canonicalId)) {
+            return;
+        }
         Technique registered = TechniqueManager.getById(canonicalId);
         if (registered != null && registered.availability() == TechniqueAvailability.DEVELOPMENT_ONLY) {
             return;
         }
         learnedTechniques.add(canonicalId);
+    }
+
+    /** 历史参悟。换下当前点后仍保留。 */
+    public boolean hasInsight(String insightId) {
+        return comprehendedInsights.contains(insightId);
+    }
+
+    /** 当前占用学习点并生效。 */
+    public boolean insightActive(String insightId) {
+        return activeInsights.contains(insightId);
+    }
+
+    public Set<String> comprehendedInsights() {
+        return Collections.unmodifiableSet(comprehendedInsights);
+    }
+
+    public Set<String> activeInsights() {
+        return Collections.unmodifiableSet(activeInsights);
+    }
+
+    /** 用客户端同步结果重建判断用的数据，不读取玩家存档。 */
+    public static PlayerShuData view(Set<String> learnedIds, Set<String> comprehendedIds, Set<String> activeIds) {
+        PlayerShuData data = new PlayerShuData();
+        if (learnedIds != null) {
+            for (String techniqueId : learnedIds) {
+                data.learnTechnique(techniqueId);
+            }
+        }
+        if (comprehendedIds != null) {
+            for (String insightId : comprehendedIds) {
+                data.comprehendInsight(insightId);
+                if (activeIds == null || !activeIds.contains(insightId)) {
+                    data.setInsightActive(insightId, false);
+                }
+            }
+        }
+        data.reconcileInsights();
+        return data;
+    }
+
+    /** 首次参悟并立即生效。材料、阶段和点数由参悟服务先检查。 */
+    public boolean comprehendInsight(String insightId) {
+        if (!WorldInsights.known(insightId) || comprehendedInsights.contains(insightId)) {
+            return false;
+        }
+        comprehendedInsights.add(insightId);
+        activeInsights.add(insightId);
+        return true;
+    }
+
+    /** 免费重选。只改当前生效，不删除历史参悟。 */
+    public boolean setInsightActive(String insightId, boolean active) {
+        if (!WorldInsights.known(insightId) || !comprehendedInsights.contains(insightId)) {
+            return false;
+        }
+        if (active) {
+            return activeInsights.add(insightId);
+        }
+        return activeInsights.remove(insightId);
     }
 
     /** 已学术的正式编号。 */
@@ -323,6 +406,20 @@ public class PlayerShuData {
             }
         }
         tag.put("Learned", learnedList);
+        ListTag comprehendedList = new ListTag();
+        for (String insightId : comprehendedInsights) {
+            if (WorldInsights.known(insightId)) {
+                comprehendedList.add(StringTag.valueOf(insightId));
+            }
+        }
+        tag.put("ComprehendedInsights", comprehendedList);
+        ListTag activeList = new ListTag();
+        for (String insightId : activeInsights) {
+            if (WorldInsights.known(insightId) && comprehendedInsights.contains(insightId)) {
+                activeList.add(StringTag.valueOf(insightId));
+            }
+        }
+        tag.put("ActiveInsights", activeList);
         ListTag permitList = new ListTag();
         Set<String> permitKeys = new HashSet<>();
         for (String techniqueId : domainPermits) {
@@ -352,6 +449,9 @@ public class PlayerShuData {
         tag.putInt("MagicUsage", magicUsage);
         tag.putInt("Magic", magic);
         tag.putInt("MagicMax", magicUpperBound);
+        tag.putInt("BodySteps", bodySteps);
+        tag.putInt("HealthBonus", healthBonus);
+        tag.putInt("SeaSteps", seaSteps);
         tag.putFloat("WaterMomentum", waterMomentum);
 
         return tag;
@@ -359,6 +459,8 @@ public class PlayerShuData {
 
     void load(CompoundTag tag) {
         learnedTechniques.clear();
+        comprehendedInsights.clear();
+        activeInsights.clear();
         domainPermits.clear();
         usageCounts.clear();
 
@@ -367,6 +469,24 @@ public class PlayerShuData {
             ListTag learnedList = tag.getList("Learned", 8);
             for (int entryIndex = 0; entryIndex < learnedList.size(); entryIndex++) {
                 learnedTechniques.add(TechniqueIds.canonicalId(learnedList.getString(entryIndex)));
+            }
+        }
+        if (tag.contains("ComprehendedInsights", Tag.TAG_LIST)) {
+            ListTag comprehendedList = tag.getList("ComprehendedInsights", Tag.TAG_STRING);
+            for (int entryIndex = 0; entryIndex < comprehendedList.size(); entryIndex++) {
+                String insightId = comprehendedList.getString(entryIndex);
+                if (WorldInsights.known(insightId)) {
+                    comprehendedInsights.add(insightId);
+                }
+            }
+        }
+        if (tag.contains("ActiveInsights", Tag.TAG_LIST)) {
+            ListTag activeList = tag.getList("ActiveInsights", Tag.TAG_STRING);
+            for (int entryIndex = 0; entryIndex < activeList.size(); entryIndex++) {
+                String insightId = activeList.getString(entryIndex);
+                if (comprehendedInsights.contains(insightId)) {
+                    activeInsights.add(insightId);
+                }
             }
         }
         if (tag.contains("DomainPermits")) {
@@ -393,6 +513,9 @@ public class PlayerShuData {
         swordUsage = tag.getInt("SwordUsage");
         magicUsage = tag.getInt("MagicUsage");
 
+        bodySteps = Math.max(0, Math.min(10, tag.getInt("BodySteps")));
+        healthBonus = Math.max(bodySteps, Math.min(bodySteps * 20, tag.getInt("HealthBonus")));
+        seaSteps = Math.max(0, Math.min(9, tag.getInt("SeaSteps")));
         if (tag.contains("MagicMax")) {
             magicUpperBound = tag.getInt("MagicMax");
         }
@@ -404,6 +527,45 @@ public class PlayerShuData {
         if (tag.contains("WaterMomentum")) {
             setWaterMomentum(tag.getFloat("WaterMomentum"));
         }
+        if (learnedTechniques.contains("fire_scorch_field")) {
+            comprehendedInsights.add("fire_scorch_field");
+        }
+        reconcileInsights();
+    }
+
+    /** 零个或一个已验证的有效项直接保留；凡胎至少有一点，不扫已学阶段。更多项再按真实点数裁限。 */
+    private void reconcileInsights() {
+        int valid = 0;
+        boolean invalid = false;
+        for (String insightId : activeInsights) {
+            if (WorldInsights.known(insightId) && comprehendedInsights.contains(insightId)) {
+                valid++;
+            } else {
+                invalid = true;
+            }
+        }
+        if (valid <= 1) {
+            if (invalid) {
+                activeInsights.removeIf(insightId ->
+                        !WorldInsights.known(insightId) || !comprehendedInsights.contains(insightId));
+            }
+            return;
+        }
+        int allowance = WorldInsights.points(this);
+        if (!invalid && valid <= allowance) {
+            return;
+        }
+        java.util.LinkedHashSet<String> retained = new java.util.LinkedHashSet<>();
+        for (String insightId : activeInsights) {
+            if (retained.size() >= allowance) {
+                break;
+            }
+            if (WorldInsights.known(insightId) && comprehendedInsights.contains(insightId)) {
+                retained.add(insightId);
+            }
+        }
+        activeInsights.clear();
+        activeInsights.addAll(retained);
     }
 
     private static int saturatingSum(int leftCount, int rightCount) {

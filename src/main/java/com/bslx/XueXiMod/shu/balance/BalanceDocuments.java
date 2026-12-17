@@ -125,6 +125,50 @@ public final class BalanceDocuments {
         return new Parsed(globalOverrides, techniqueOverrides, warnings);
     }
 
+    /**
+     * 幽冥这一段若恰好是旧自动生成的 9 键默认值，只把内存里的冷却从 5 改读为 400。
+     * 少键、多键、任一数值不同，以及别的术式，都保持原样。不写文件。
+     */
+    static boolean reinterpretGloomLegacyBaseline(Parsed parsed) {
+        if (parsed == null || parsed.techniqueOverrides == null) {
+            return false;
+        }
+        Map<String, Double> gloomAmounts = parsed.techniqueOverrides.get("fire_nether_gloom");
+        if (!matchesGloomLegacyBaseline(gloomAmounts)) {
+            return false;
+        }
+        gloomAmounts.put("cooldownTicks", 400.0d);
+        return true;
+    }
+
+    private static boolean matchesGloomLegacyBaseline(Map<String, Double> amounts) {
+        Map<String, Double> baseline = gloomLegacyBaseline();
+        if (amounts == null || amounts.size() != baseline.size()) {
+            return false;
+        }
+        for (Map.Entry<String, Double> expected : baseline.entrySet()) {
+            Double actual = amounts.get(expected.getKey());
+            if (actual == null || Double.compare(actual, expected.getValue()) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Map<String, Double> gloomLegacyBaseline() {
+        LinkedHashMap<String, Double> baseline = new LinkedHashMap<>();
+        baseline.put("cooldownTicks", 5.0d);
+        baseline.put("manaCost", 2.0d);
+        baseline.put("boxWidth", 7.0d);
+        baseline.put("boxDepth", 7.0d);
+        baseline.put("boxHeight", 8.0d);
+        baseline.put("lifetimeTicks", 200.0d);
+        baseline.put("contactManaCost", 1.0d);
+        baseline.put("seedCount", 5.0d);
+        baseline.put("periodTicks", 5.0d);
+        return baseline;
+    }
+
     private static Map<String, Double> readObject(JsonElement element, String techniqueId, List<BalanceWarning> warnings) {
         LinkedHashMap<String, Double> amounts = new LinkedHashMap<>();
         if (element == null || element.isJsonNull()) {

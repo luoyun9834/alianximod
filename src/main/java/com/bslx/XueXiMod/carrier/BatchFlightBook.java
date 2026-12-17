@@ -4,15 +4,21 @@ import com.bslx.XueXiMod.shu.technique.enchant.TideMarkSuccess;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceEnchantLoad;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceHitCommit;
 import com.bslx.XueXiMod.shu.technique.release.CastFrame;
+import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
 import com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
 import com.bslx.XueXiMod.shu.technique.release.batch.ImpactPartition;
 import com.bslx.XueXiMod.shu.technique.release.batch.ResolvedHit;
 import com.bslx.XueXiMod.shu.technique.release.batch.RootCastBindings;
+import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneSourceScope;
 import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
 import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
+import com.bslx.XueXiMod.worldinteraction.MetalEarthRules;
+import com.bslx.XueXiMod.worldinteraction.WorldEarth;
+import com.bslx.XueXiMod.worldinteraction.WorldInsights;
+import com.bslx.XueXiMod.worldinteraction.WorldSources;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -345,9 +351,11 @@ public final class BatchFlightBook {
         record.legacyFixedPoints = frame == null ? 0 : Math.max(0, frame.seedPoints);
         record.breakVolumeScale = frame == null ? 1.0F : frame.volumeScale();
         record.facing = body.forward() == null ? new Vec3(0.0D, 0.0D, 1.0D) : body.forward();
+        freezeTerrain(record, body);
         BirthLayout.Slot slot = BirthLayout.current();
         if (slot == null) {
             record.resourceLoad = ResourceEnchantLoad.EMPTY;
+            record.breakGround = false;
             record.partition = ImpactPartition.none();
             return;
         }
@@ -356,13 +364,29 @@ public final class BatchFlightBook {
         record.resourceCommit = slot.resourceCommit;
         record.resourceLoad = slot.resourceLoad == null ? ResourceEnchantLoad.EMPTY : slot.resourceLoad;
         record.bodyScaledBase = slot.bodyScaledBase;
-        record.breakGround = record.resourceLoad.breakGround();
+        record.breakGround = MetalEarthRules.mayBreakGround(record.terrainManual, record.resourceLoad.breakGround());
         record.partition = slot.partition == null ? ImpactPartition.none() : slot.partition;
         record.occlusion = slot.occlusion;
         record.follow = slot.follow;
         if (slot.forcedDirection != null && slot.forcedDirection.lengthSqr() > 1.0E-8D) {
             record.facing = slot.forcedDirection;
         }
+    }
+
+    /** 只在出生时读一次手动资格和护脉。落地不再回读整套术式。 */
+    private static void freezeTerrain(BatchFlightRecord record, TechniqueHitEntity body) {
+        boolean manual = WorldSources.manual(body);
+        boolean automatic = body != null && body.automaticLifetime();
+        boolean cloneReplay = CloneSourceScope.blocksResponse();
+        PublicationAttempt attempt = PublicationAttempt.current();
+        ServerPlayer caster = body == null ? null : body.getCaster();
+        boolean confirmable = caster != null && (attempt == null || attempt.allowsPublication());
+        record.terrainManual = MetalEarthRules.terrainAuthorized(manual, automatic, cloneReplay, confirmable);
+        boolean selected = caster != null && WorldInsights.active(caster, WorldEarth.PRESERVE);
+        MetalEarthRules.PreserveIntent intent = MetalEarthRules.freezePreserve(caster != null, selected);
+        record.preserveKnown = intent == MetalEarthRules.PreserveIntent.ON
+                || intent == MetalEarthRules.PreserveIntent.OFF;
+        record.preserveSelected = intent == MetalEarthRules.PreserveIntent.ON;
     }
 
     private static void spawnBodyVisual(ServerLevel level, TechniqueHitEntity body, String techniqueKey) {

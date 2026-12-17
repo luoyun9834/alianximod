@@ -4,6 +4,9 @@ import com.bslx.XueXiMod.item.SkillStorageData;
 import com.bslx.XueXiMod.item.SkillStorageItem;
 import com.bslx.XueXiMod.item.StaffItem;
 import com.bslx.XueXiMod.item.StaffSkills;
+import com.bslx.XueXiMod.client.CastCooldownClient;
+import com.bslx.XueXiMod.client.CastCooldownDisplay;
+import com.bslx.XueXiMod.client.CastCooldownEvents;
 import com.bslx.XueXiMod.network.BoundSkillSyncPacket;
 import com.bslx.XueXiMod.network.ModNetwork;
 import com.bslx.XueXiMod.network.SkillAssemblyPacket;
@@ -174,22 +177,22 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
     }
 
     private void renderStaffSlots(GuiGraphics graphics) {
-        List<StaffSkills.Entry> entries = staffEntries();
+        List<StaffSkills.Entry> entries = StaffSkills.slottedEntries(mainHandItem());
+        CastCooldownDisplay.Assembly cooldowns = CastCooldownClient.assembly(0, true, false);
         int columns = staffColumns();
         for (int slotIndex = 0; slotIndex < slotCount; slotIndex++) {
             int column = slotIndex % columns;
             int row = slotIndex / columns;
             int cellX = STAFF_GRID_X + column * (CELL + CELL_GAP);
             int cellY = GRID_Y + row * (CELL + CELL_GAP);
-            Technique technique = null;
-            if (slotIndex < entries.size() && entries.get(slotIndex) != null) {
-                technique = TechniqueManager.getById(entries.get(slotIndex).techniqueId);
-            }
+            StaffSkills.Entry entry = slotIndex < entries.size() ? entries.get(slotIndex) : null;
+            Technique technique = entry == null ? null : TechniqueManager.getById(entry.techniqueId);
             if (slotIndex == currentSlot) {
                 graphics.fill(cellX - 1, cellY - 1, cellX + CELL + 1, cellY + CELL + 1, CYAN);
             }
             if (technique != null) {
                 blitTechniqueIcon(graphics, technique, cellX, cellY, CELL);
+                CastCooldownEvents.paint(graphics, cellX, cellY, CELL, cooldowns.staffCell(entry));
             } else {
                 graphics.fill(cellX, cellY, cellX + CELL, cellY + CELL, 0xFF2A2A2A);
             }
@@ -336,18 +339,20 @@ public class SkillAssemblyScreen extends AbstractContainerScreen<SkillAssemblyMe
             graphics.drawString(font, "已用复杂度：" + usedCost(currentSlot) + "/" + capacity(), RIGHT_X, COLUMN_TOP, CYAN, false);
             Skill skill = slotSkill(currentSlot);
             List<Technique> techs = (skill == null) ? List.of() : skill.getTechniques();
+            CastCooldownDisplay.Assembly cooldowns = CastCooldownClient.assembly(currentSlot, false, false);
             for (int cellIndex = 0; cellIndex < gridRows() * cellsPerRow(); cellIndex++) {
                 int col = cellIndex % cellsPerRow();
                 int row = cellIndex / cellsPerRow();
                 int cellX = RIGHT_X + col * (CELL + CELL_GAP);
                 int cellY = GRID_Y + row * (CELL + CELL_GAP);
-                boolean hasTech = cellIndex < techs.size();
+                boolean hasTech = cellIndex < techs.size() && techs.get(cellIndex) != null;
                 boolean sel = detailMode == 2 && hasTech && cellIndex == selectedTech;
                 if (sel) {
                     graphics.fill(cellX - 1, cellY - 1, cellX + CELL + 1, cellY + CELL + 1, CYAN);
                 }
                 if (hasTech) {
                     blitTechniqueIcon(graphics, techs.get(cellIndex), cellX, cellY, CELL);
+                    CastCooldownEvents.paint(graphics, cellX, cellY, CELL, cooldowns.swordCell(skill, cellIndex));
                 } else {
                     graphics.fill(cellX, cellY, cellX + CELL, cellY + CELL, 0xFF2A2A2A);
                 }

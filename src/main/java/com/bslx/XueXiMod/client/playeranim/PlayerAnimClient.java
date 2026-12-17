@@ -30,6 +30,7 @@ public final class PlayerAnimClient {
             return;
         }
         registered = true;
+        com.bslx.XueXiMod.client.umbrella.UmbrellaPose.register();
         PlayerAnimationFactory.ANIMATION_DATA_FACTORY.registerFactory(
                 RIG_ID,
                 1000,

@@ -36,11 +36,22 @@ public final class FireHurtMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
-        if (targetClass == null || mixinClassName == null || !mixinClassName.endsWith("FireResourceHurtMixin")) {
+        if (targetClass == null || mixinClassName == null || targetClass.methods == null) {
             return;
         }
-        for (MethodNode method : targetClass.methods) {
-            FireHurtBoundary.wrapMappedHurt(method);
+        if (mixinClassName.endsWith("FireResourceHurtMixin")) {
+            for (MethodNode method : targetClass.methods) {
+                FireHurtBoundary.wrapMappedHurt(method);
+            }
+            return;
+        }
+        if (mixinClassName.endsWith("PrisonServerPlayerMixin")) {
+            for (MethodNode method : targetClass.methods) {
+                if (FireHurtBoundary.HURT_NAME.equals(method.name)
+                        && FireHurtBoundary.HURT_DESCRIPTOR.equals(method.desc)) {
+                    FireHurtBoundary.wrapServerPlayerHurt(method);
+                }
+            }
         }
     }
 

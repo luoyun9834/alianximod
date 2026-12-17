@@ -422,6 +422,32 @@ public final class ReleaseDefinitions {
             public boolean supportsStructuralPlanCache() {
                 return true;
             }
+
+            @Override
+            public boolean heatFocus() {
+                return "heat_beam".equals(releaseId);
+            }
+
+            @Override
+            public boolean worldHeatContact() {
+                return "fire_orb".equals(releaseId) || "fire_burst".equals(releaseId)
+                        || heatFocus();
+            }
+
+            @Override
+            public boolean worldMineralContact() {
+                return "metal_needle".equals(releaseId);
+            }
+
+            @Override
+            public boolean worldEarthContact() {
+                return "stone_hammer".equals(releaseId);
+            }
+
+            @Override
+            public int worldContactTier() {
+                return "fire_burst".equals(releaseId) ? 2 : 1;
+            }
         };
     }
 

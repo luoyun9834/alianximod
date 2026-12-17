@@ -50,6 +50,18 @@ public class StaffItem extends Item {
         return tag.getUUID(PAY_ID);
     }
 
+    /** 只读取已经写好的付费身份。没有时返回 null，不创建新的 UUID。 */
+    public static UUID peekPayIdentity(ItemStack stack) {
+        if (!holds(stack)) {
+            return null;
+        }
+        CompoundTag tag = stack.getTag();
+        if (tag == null || !tag.hasUUID(PAY_ID)) {
+            return null;
+        }
+        return tag.getUUID(PAY_ID);
+    }
+
     public static void setStoredMana(ItemStack stack, int value) {
         if (!holds(stack)) return;
         int bonus = ((StaffItem) stack.getItem()).data().maxManaBonus();

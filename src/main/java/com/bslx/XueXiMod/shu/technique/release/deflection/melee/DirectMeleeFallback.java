@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.shu.technique.release.deflection.melee;
 
 import com.bslx.XueXiMod.XueXiMod;
+import com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark;
 import com.bslx.XueXiMod.shu.technique.effects.SwordGuardEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -41,13 +42,17 @@ public final class DirectMeleeFallback {
         if (!(actor instanceof LivingEntity attacker)) {
             return;
         }
+        GuardSkipMark.Hold handed = null;
         try {
             if (MeleeDeflection.settleOwnedDirect(attacker, event.getEntity(), event.getAmount(), event.getSource())
                     || SwordGuardEffect.parryDirectMobMelee(attacker, event.getEntity())) {
                 event.setCanceled(true);
             }
+            handed = MeleeDeflection.handoff(attacker, event.getEntity());
         } catch (RuntimeException failure) {
             return;
+        } finally {
+            GuardSkipMark.release(handed);
         }
     }
 

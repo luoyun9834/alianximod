@@ -61,11 +61,11 @@ public abstract class PlayerAttackMixin {
         GuardSkipMark.Hold claimFrame = null;
         try {
             MeleeDeflection.noteRawDamage(attacker, target, amount, source);
-            claimFrame = MeleeDeflection.handoff(attacker, target);
             if (MeleeDeflection.cancelCommitted(attacker, target)
                     || SwordGuardEffect.parryActualMelee(attacker, target)) {
                 landed = false;
             } else {
+                claimFrame = MeleeDeflection.handoff(attacker, target);
                 if (attacker instanceof ServerPlayer armedPlayer && target instanceof LivingEntity armedTarget) {
                     PeachBranchRuntime.arm(armedPlayer, armedTarget);
                 }

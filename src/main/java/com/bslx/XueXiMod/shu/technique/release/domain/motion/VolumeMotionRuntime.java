@@ -12,6 +12,7 @@ import com.bslx.XueXiMod.shu.technique.release.domain.DomainDefinition;
 import com.bslx.XueXiMod.shu.technique.release.domain.AxisBoxGeometry;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
 import com.bslx.XueXiMod.status.WetnessTiers;
+import com.bslx.XueXiMod.worldinteraction.WorldWater;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -187,6 +188,9 @@ private static void matchMounts(List<DomainInstance> snapshot) {
         double current = bounds.maxY - bounds.minY;
         double scale = host.captureColumnScale(dry, current);
         boolean lift = VortexWaterRuntime.formsTornado(host);
+        if (!lift) {
+            lift = VortexWaterRuntime.commitResidue(host);
+        }
         boolean shortened = false;
         if (lift && host.hostLevel() != null && host.hostLevel().getServer() != null) {
             shortened = host.capRemainingLife(host.hostLevel().getServer().getTickCount(),
@@ -322,7 +326,7 @@ private static void matchMounts(List<DomainInstance> snapshot) {
         }
         boolean exitOpen = atCeiling && blocksClear(root, union.move(0.0D, 0.6D, 0.0D));
         if (inside) {
-            boolean tornado = VortexWaterRuntime.formsTornado(host);
+            boolean tornado = host.liftedColumn();
             int now = serverTick(host);
             if (tornado && (VortexWaterRuntime.staysGrounded(root, union, bodyRadius, column)
                     || VortexWaterRuntime.immune(root, now) || (!held && VortexWaterRuntime.liftFull(host)))) {
@@ -555,6 +559,9 @@ private static void matchMounts(List<DomainInstance> snapshot) {
         if (VortexWaterRuntime.formsTornado(host)) {
             return SpecialBalance.number(balanceId, BalanceKeys.LIFTED_OCCUPIED_VOLUME_LIMIT, 48.0D);
         }
+        if (host.liftedColumn()) {
+            return SpecialBalance.number(balanceId, BalanceKeys.LIFTED_OCCUPIED_VOLUME_LIMIT, 48.0D);
+        }
         return SpecialBalance.number(balanceId, BalanceKeys.OCCUPIED_VOLUME_LIMIT, 12.0D);
     }
 
@@ -588,7 +595,9 @@ private static void matchMounts(List<DomainInstance> snapshot) {
     }
 
     private static boolean waterCell(ServerLevel level, BlockPos cell) {
-        return level.isLoaded(cell) && level.getFluidState(cell).is(FluidTags.WATER);
+        return level.isLoaded(cell)
+                && level.getFluidState(cell).is(FluidTags.WATER)
+                && !WorldWater.produced(level, cell);
     }
 
     private static boolean inWater(Entity entity) {

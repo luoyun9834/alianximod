@@ -98,6 +98,7 @@ public class SkillUsePacket {
     private static final ThreadLocal<Boolean> ANNOUNCE = ThreadLocal.withInitial(() -> Boolean.TRUE);
     private static final ThreadLocal<Boolean> CHARGE_RELEASE = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static final ThreadLocal<Boolean> CHARGE_PERMIT = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> HOLD_REPEAT = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private final int slotIndex;
     private final int holdGesture;
@@ -206,6 +207,17 @@ public class SkillUsePacket {
         } finally {
             ANNOUNCE.set(previous);
             CHARGE_RELEASE.set(previousCharge);
+        }
+    }
+
+    /** 按住续发的后续拍。新按下的第一拍不走这里，避免吞掉必须重新按的升温或引导。 */
+    static boolean offerFromHold(ServerPlayer player, int slotIndex, boolean announce) {
+        boolean previousHold = HOLD_REPEAT.get();
+        HOLD_REPEAT.set(Boolean.TRUE);
+        try {
+            return offer(player, slotIndex, announce);
+        } finally {
+            HOLD_REPEAT.set(previousHold);
         }
     }
 
@@ -405,7 +417,7 @@ public class SkillUsePacket {
             DebugLog.log("释放时刻 开始=" + timing.startedTick() + " 末段=" + timing.finishedTick() + " 重放=" + timing.replayTick());
             return;
         }
-        DebugLog.log("双重释放已接受，冷却等到这一发结束");
+        DebugLog.log("延迟释放已接受，冷却等到这一发结束");
     }
 
     private CastTiming castPeachToggle(ServerPlayer player) {
@@ -557,41 +569,44 @@ public class SkillUsePacket {
         float weaponBonus = (float) Math.max(0, weaponDamage - 1.0);
         boolean openedHere = DaojueCastPose.currentMark() == 0;
         int daojueMark = openedHere ? DaojueCastPose.open(player) : DaojueCastPose.currentMark();
+        CastStepCommit stepCommit = null;
+        DomainOpening trackedOpening = null;
+        boolean progressHanded = false;
         try {
         if (routesPeachToggle(skill)) {
             return castPeachToggle(player);
         }
-        List<List<Integer>> captureSteps = ChainSteps.list(skill);
-        String captureSignature = ChainSteps.signature(skill);
-        int captureCursor = captureSteps.isEmpty() ? 0
-                : ChainProgress.current(player, weapon, slot, captureSignature, captureSteps.size());
-        Skill captureSkill = captureSteps.isEmpty() ? skill : ChainSteps.slice(skill, captureSteps.get(captureCursor));
-        CastTiming captureTiming = routeCapture(player, skill, weapon, slot,
-                cooldownReduction, attributeDamageBonus, weaponBonus, captureSteps, captureCursor);
-        if (captureTiming != null) {
-            if (captureTiming.accepted() && !captureSteps.isEmpty()) {
-                ChainProgress.advance(player, weapon, slot, captureSignature, captureSteps.size());
-            }
-            return captureTiming;
-        }
-        BatchReleasePlan batchPlan = BatchReleaseCompiler.compile(captureSkill, cooldownReduction);
-        if (batchPlan != null) {
-            if (batchPlan.refusalKey() != null) {
-                player.displayClientMessage(Component.translatable(batchPlan.refusalKey()), true);
+        Skill rawSkill = skill;
+        if (StaffItem.holds(weapon)) {
+            String rawFault = StaffSkills.rawEntryFault(weapon);
+            if (rawFault != null || !StaffSkills.matchesSkill(weapon, rawSkill)) {
+                HoldRepeat.drop(player, slot);
+                tell(player, rawFault != null ? rawFault : ActorCaptureTexts.CHAIN_MISMATCH);
                 return CastTiming.rejected();
             }
-            return BatchCastSession.open(player, weapon, slot, skill, batchPlan, weaponBonus, attributeDamageBonus);
         }
-        BindingLayout bindingLayout = BindingLayout.compile(captureSkill);
+        ActorCaptureInspection captureInspection = ActorCaptureCompiler.inspect(rawSkill);
+        if (captureInspection.status() == ActorCaptureStatus.REFUSED) {
+            HoldRepeat.drop(player, slot);
+            tell(player, captureInspection.playerText());
+            return CastTiming.rejected();
+        }
+        BindingLayout bindingLayout = BindingLayout.compile(rawSkill);
         if (bindingLayout.failed()) {
             List<StructureFault> layoutFaults = bindingLayout.faults();
             String faultText = layoutFaults.isEmpty() ? "领域绑定后面没有可绑定的攻击" : layoutFaults.get(0).message();
             tell(player, "§c" + faultText);
             return CastTiming.rejected();
         }
-        skill = bindingLayout.projectedSkill();
+        String captureConflict = CastStepSelector.captureConflict(rawSkill, bindingLayout,
+                captureInspection.status() == ActorCaptureStatus.PLAN ? captureInspection.plan() : null);
+        if (captureConflict != null) {
+            tell(player, "§c" + captureConflict);
+            return CastTiming.rejected();
+        }
+        Skill projectedSkill = bindingLayout.projectedSkill();
 
-        List<Technique> assembled = skill.getTechniques();
+        List<Technique> assembled = projectedSkill.getTechniques();
         String heldSwordRefusal = HeldSwordGate.refusal(weapon, assembled);
         if (heldSwordRefusal != null) {
             if (Boolean.TRUE.equals(ANNOUNCE.get())) {
@@ -600,72 +615,64 @@ public class SkillUsePacket {
             return CastTiming.rejected();
         }
         CastSource castSource = WaterBeatBridge.capture(player, slot);
-
-        Skill offeredSkill = captureSkill;
-        CompiledCastPlan castPlan = CastPlanCache.lookup(player.getServer(), offeredSkill);
-        boolean plannedStepped = false;
-        int plannedCooldown = 0;
-        String plannedSignature = "";
-        int plannedCount = 0;
-        Skill plannedSkill = offeredSkill;
-        CompiledCastPlan.Slice selectedSlice = null;
-        List<Integer> chosenStepIndexes = null;
-        if (castPlan != null && castPlan.stepCount() > 0) {
-            String signatureText = castPlan.progressSignature();
-            int availableSteps = castPlan.stepCount();
-            int cursor = ChainProgress.current(player, weapon, slot, signatureText, availableSteps);
-            CompiledCastPlan.Slice candidate = castPlan.slice(cursor);
-            if (candidate != null) {
-                List<Integer> selectedIndexes = castPlan.stepIndexes(cursor);
-                chosenStepIndexes = selectedIndexes;
-                selectedSlice = candidate;
-                plannedStepped = true;
-                plannedCount = availableSteps;
-                plannedSignature = signatureText;
-                plannedCooldown = ChainSteps.cooldown(offeredSkill, selectedIndexes, cooldownReduction);
-                plannedSkill = castPlan.sliceSkill(offeredSkill, cursor);
-            }
-        } else if (castPlan != null) {
-            selectedSlice = castPlan.slice(-1);
+        boolean peachMixed = slot == 0 && !StaffItem.holds(weapon)
+                && com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.readsMixedChain(player);
+        String laneName = ChainSteps.progressLane(StaffItem.holds(weapon), peachMixed);
+        CompiledCastPlan castPlan = CastPlanCache.lookup(player.getServer(), projectedSkill);
+        CastStepChoice stepChoice = CastStepSelector.choose(player, weapon, slot, rawSkill, projectedSkill,
+                bindingLayout, castPlan, laneName, Boolean.TRUE.equals(HOLD_REPEAT.get()));
+        if (stepChoice.kind() == CastStepChoice.COOLING || stepChoice.kind() == CastStepChoice.WAIT_PRESS) {
+            return CastTiming.held();
         }
+        CastStepSelection selection = stepChoice.selection();
+        DomainCooldownClaim cooldownClaim = DomainCooldownClaim.reserve(player, stepChoice.hosts(), cooldownReduction);
+        if (cooldownClaim.denied()) {
+            return CastTiming.held();
+        }
+        trackedOpening = new DomainOpening(bindingLayout, selection.projectedIndexes(), UUID.randomUUID(), cooldownClaim);
+        stepCommit = new CastStepCommit(player, weapon, slot, selection);
+        final CastStepCommit frozenCommit = stepCommit;
+        skill = selection.executionSkill();
+        if (selection.captureStep()) {
+            CastTiming captureTiming = routeCapture(player, rawSkill, weapon, slot, cooldownReduction,
+                    attributeDamageBonus, weaponBonus, List.of(selection.originalIndexes()), 0);
+            if (captureTiming == null) {
+                tell(player, ActorCaptureTexts.CHAIN_MISMATCH);
+                return CastTiming.rejected();
+            }
+            if (captureTiming.accepted() && selection.stepCount() > 0) {
+                frozenCommit.allowCursor();
+                frozenCommit.commitSuccess(player, weapon);
+            }
+            return captureTiming;
+        }
+        BatchReleasePlan batchPlan = BatchReleaseCompiler.compile(skill, cooldownReduction);
+        if (batchPlan != null) {
+            if (batchPlan.refusalKey() != null) {
+                player.displayClientMessage(Component.translatable(batchPlan.refusalKey()), true);
+                return CastTiming.rejected();
+            }
+            CastTiming batchTiming = BatchCastSession.open(player, weapon, slot, skill, batchPlan, weaponBonus,
+                    attributeDamageBonus, frozenCommit);
+            if (batchTiming.settlesLater()) {
+                progressHanded = true;
+            }
+            return batchTiming;
+        }
+
         final boolean stepped;
         final int stepCooldown;
         final String stepSignature;
         final int stepCount;
         final CastPlanContext planContext;
-        if (selectedSlice == null) {
-            List<List<Integer>> chainSteps = ChainSteps.list(offeredSkill);
-            boolean fallbackStepped = !chainSteps.isEmpty();
-            int fallbackCount = chainSteps.size();
-            String fallbackSignature = "";
-            int fallbackCooldown = 0;
-            Skill fallbackSkill = offeredSkill;
-            if (fallbackStepped) {
-                fallbackSignature = ChainSteps.signature(fallbackSkill);
-                int cursor = ChainProgress.current(player, weapon, slot, fallbackSignature, fallbackCount);
-                List<Integer> selectedIndexes = chainSteps.get(cursor);
-                chosenStepIndexes = selectedIndexes;
-                fallbackCooldown = ChainSteps.cooldown(fallbackSkill, selectedIndexes, cooldownReduction);
-                fallbackSkill = ChainSteps.slice(fallbackSkill, selectedIndexes);
-            }
-            skill = fallbackSkill;
-            stepped = fallbackStepped;
-            stepCount = fallbackCount;
-            stepSignature = fallbackSignature;
-            stepCooldown = fallbackCooldown;
-            planContext = null;
-        } else {
-            skill = plannedSkill;
-            stepped = plannedStepped;
-            stepCount = plannedCount;
-            stepSignature = plannedSignature;
-            stepCooldown = plannedCooldown;
-            planContext = new CastPlanContext(skill, selectedSlice);
-        }
-        if (chosenStepIndexes == null) {
-            chosenStepIndexes = identityIndexes(offeredSkill.getTechniques().size());
-        }
-        final DomainOpening domainOpening = new DomainOpening(bindingLayout, chosenStepIndexes, UUID.randomUUID());
+        stepped = selection.stepCount() > 0;
+        stepCount = selection.stepCount();
+        stepSignature = selection.signature();
+        stepCooldown = stepped
+                ? ChainSteps.cooldown(projectedSkill, selection.projectedIndexes(), cooldownReduction)
+                : 0;
+        planContext = selection.planContext();
+        final DomainOpening domainOpening = trackedOpening;
         final int frozenStepCooldown = stepCooldown;
 
         List<Technique> techniques = skill.getTechniques();
@@ -723,7 +730,10 @@ public class SkillUsePacket {
                 return CastTiming.rejected();
             }
             CastTiming dualTiming = CastExecutionSession.open(player, weapon, slot, castSource, skill, techniques, segments, dualPlan, weaponBonus,
-                    stepSignature, stepCount, planContext, domainOpening);
+                    stepSignature, stepCount, planContext, domainOpening, frozenCommit);
+            if (dualTiming.settlesLater()) {
+                progressHanded = true;
+            }
             return dualTiming;
         }
 
@@ -876,7 +886,8 @@ public class SkillUsePacket {
                         com.bslx.XueXiMod.status.wood.vine.VineMarkSpectrum.clearPending(player);
                     }
                     if (stepped && stepCount > 1) {
-                        ChainProgress.advance(player, weapon, slot, stepSignature, stepCount);
+                        frozenCommit.allowCursor();
+                        frozenCommit.commitSuccess(player, weapon);
                         tell(player, "§c这段当前不适用，松开后重新按");
                     } else {
                         tell(player, SelfStatusCommit.playerText());
@@ -898,7 +909,8 @@ public class SkillUsePacket {
                     return CastTiming.rejected();
                 }
                 if (stepped) {
-                    ChainProgress.advance(player, weapon, slot, stepSignature, stepCount);
+                    frozenCommit.allowCursor();
+                    frozenCommit.commitSuccess(player, weapon);
                 }
                 if (roseArmed && pressReceipt != null) {
                     pressReceipt.retainShare(Math.max(0, cost));
@@ -1050,7 +1062,7 @@ public class SkillUsePacket {
                         segment.actionIndex(), domainOpening.releaseIdentity(), false, null, null);
                 try {
                     domainPlaced = DomainWave.open(player, action, actionDef.domain(), domainCopies, domainSnapshot,
-                            chainInput, boundPlan, boundClaim, domainHeld, domainContext);
+                            chainInput, boundPlan, boundClaim, domainHeld, domainContext, domainOpening::notePlaced);
                 } finally {
                     DomainWave.release(domainHeld);
                 }
@@ -1201,7 +1213,7 @@ public class SkillUsePacket {
                                     settleConditionalParent(player, weapon, slot, stepped, openedTick, frozenStepCooldown,
                                             capturedLastStart.get(), capturedTail.get(), cooldownReduction, replaySkill, techniques,
                                             frozenSignature, stepCount, conditionalCommitted, succeededConditionalScaled,
-                                            ordinarySucceeded, succeededConditionalIds, enchantApplied, recordedUsage, parentSettled, true);
+                                            ordinarySucceeded, succeededConditionalIds, enchantApplied, recordedUsage, parentSettled, true, frozenCommit);
                                 }
                             } finally {
                                 if (pendingConditional.get() <= 0) {
@@ -1435,12 +1447,13 @@ public class SkillUsePacket {
         if (conditionalChain) {
             if (pendingConditional.get() > 0) {
                 handedOff.set(true);
+                progressHanded = true;
                 return CastTiming.deferred(openedTick, List.of());
             }
             int settledReplay = settleConditionalParent(player, weapon, slot, stepped, openedTick, frozenStepCooldown,
                     lastStartTick, tailTechnique, cooldownReduction, replaySkill, techniques, frozenSignature, stepCount,
                     conditionalCommitted, succeededConditionalScaled, ordinarySucceeded, succeededConditionalIds,
-                    enchantApplied, recordedUsage, parentSettled, false);
+                    enchantApplied, recordedUsage, parentSettled, false, frozenCommit);
             if (settledReplay < 0) {
                 return CastTiming.insufficient();
             }
@@ -1449,7 +1462,8 @@ public class SkillUsePacket {
 
         int replayTick = conditionalReplayTick(stepped, openedTick, stepCooldown, lastStartTick, tailTechnique, cooldownReduction);
         if (stepped) {
-            ChainProgress.advance(player, weapon, slot, stepSignature, stepCount);
+            frozenCommit.allowCursor();
+            frozenCommit.commitSuccess(player, weapon);
         }
         return CastTiming.accepted(openedTick, lastStartTick, replayTick, techniques);
         }
@@ -1463,11 +1477,12 @@ public class SkillUsePacket {
             capturedTail.set(tailTechnique);
             if (pendingConditional.get() > 0) {
                 handedOff.set(true);
+                progressHanded = true;
             } else {
                 settleConditionalParent(player, weapon, slot, stepped, openedTick, frozenStepCooldown,
                         lastStartTick, tailTechnique, cooldownReduction, replaySkill, techniques, frozenSignature, stepCount,
                         conditionalCommitted, succeededConditionalScaled, ordinarySucceeded, succeededConditionalIds,
-                        enchantApplied, recordedUsage, parentSettled, true);
+                        enchantApplied, recordedUsage, parentSettled, true, frozenCommit);
             }
             throw failure;
         } finally {
@@ -1482,6 +1497,12 @@ public class SkillUsePacket {
         } finally {
             if (openedHere) {
                 DaojueCastPose.close(daojueMark);
+            }
+            if (trackedOpening != null) {
+                trackedOpening.finishSynchronously();
+            }
+            if (!progressHanded && stepCommit != null && stepCommit.open()) {
+                stepCommit.cancel();
             }
         }
     }
@@ -1617,7 +1638,8 @@ public class SkillUsePacket {
                                                AtomicInteger conditionalCommitted, AtomicInteger succeededConditionalScaled,
                                                List<Technique> ordinarySucceeded, Set<String> succeededConditionalIds,
                                                AtomicBoolean enchantApplied, Set<String> recordedUsage,
-                                               AtomicBoolean parentSettled, boolean markCooldown) {
+                                               AtomicBoolean parentSettled, boolean markCooldown,
+                                               CastStepCommit stepCommit) {
         if (!parentSettled.compareAndSet(false, true)) {
             return -1;
         }
@@ -1649,7 +1671,10 @@ public class SkillUsePacket {
             CastCooldown.mark(player, weapon, slot, replayTick);
         }
         if (stepped) {
-            ChainProgress.advance(player, weapon, slot, stepSignature, stepCount);
+            if (stepCommit != null) {
+                stepCommit.allowCursor();
+                stepCommit.commitSuccess(player, weapon);
+            }
         }
         return replayTick;
     }
@@ -1742,13 +1767,4 @@ public class SkillUsePacket {
                 SkillUsePacket::decode,
                 SkillUsePacket::handle);
     }
-
-    private static List<Integer> identityIndexes(int techniqueCount) {
-        List<Integer> indexes = new ArrayList<>(Math.max(0, techniqueCount));
-        for (int techniqueIndex = 0; techniqueIndex < techniqueCount; techniqueIndex++) {
-            indexes.add(techniqueIndex);
-        }
-        return indexes;
-    }
-
 }

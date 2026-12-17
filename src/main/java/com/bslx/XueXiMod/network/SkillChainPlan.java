@@ -651,7 +651,8 @@ final class SkillChainPlan {
                     boolean domainPlaced;
                     try {
                         domainPlaced = DomainWave.open(player, memberTechnique, memberDefinition.domain(), memberCopies,
-                                domainSnapshot, chainInput, boundPlan, boundClaim, domainHeld, domainContext);
+                                domainSnapshot, chainInput, boundPlan, boundClaim, domainHeld, domainContext,
+                                domainOpening == null ? null : domainOpening::notePlaced);
                     } finally {
                         DomainWave.release(domainHeld);
                     }
@@ -668,20 +669,33 @@ final class SkillChainPlan {
                 }
                 if (!placedNow) {
                     final int scheduledOrdinal = attackOrdinal;
+                    if (domainOpening != null) {
+                        domainOpening.expectDelayedPlacement();
+                    }
                     ChainScheduler.schedule(player.getServer(), sequenceTick, () -> {
                         if (sequenceStop.stopped(scheduledOrdinal)) {
                             sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
+                            if (domainOpening != null) {
+                                domainOpening.abandonDelayed();
+                            }
                             DomainWave.release(domainHeld);
                             return;
                         }
                         try {
                             if (!castContinues(player, domainLevel, domainEpoch)) {
+                                if (domainOpening != null) {
+                                    domainOpening.abandonDelayed();
+                                }
                                 sequenceStop.halt(player, receipt, scheduledOrdinal, memberShare, techniques,
                                         segments, plan, planContext, released);
                                 return;
                             }
                             boolean opened = DomainWave.open(player, memberTechnique, memberDefinition.domain(), memberCopies,
-                                    domainSnapshot, chainInput, boundPlan, boundClaim, domainHeld, domainContext);
+                                    domainSnapshot, chainInput, boundPlan, boundClaim, domainHeld, domainContext,
+                                    domainOpening == null ? null : domainOpening::notePlaced);
+                            if (domainOpening != null && !domainOpening.settled()) {
+                                domainOpening.abandonDelayed();
+                            }
                             if (!opened) {
                                 sequenceStop.refundOnce(player, receipt, scheduledOrdinal, memberShare);
                             }
@@ -1893,4 +1907,3 @@ final class SkillChainPlan {
         return SkillSegmentRunner.scanRoles(techniques, actionIndex).spaceLock;
     }
 }
-

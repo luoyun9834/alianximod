@@ -257,9 +257,11 @@ public final class DomainSpawnInheritanceCheck {
         Skill spark = skill(ShuAttribute.NONE, ModTechniques.FIRE_SPARK);
         EnchantBonus own = EnchantBonus.resolve(spark, List.of(), ModTechniques.FIRE_SPARK.getBaseDamage(), 1);
         EnchantmentSnapshot fire = effectSnapshot("magic_ignite", ShuAttribute.NONE, 0f, 0, 0, 0f, 0, 0);
-        EnchantmentSnapshot wood = effectSnapshot("vine_mark", ShuAttribute.NONE, 0f, 0, 0, 0f, 0, 0);
+        EnchantmentSnapshot wood = EnchantmentSnapshot.marked(UUID.randomUUID(), "vine_mark");
+        List<String> woodTypes = DomainSpawnInheritance.inheritable(wood);
+        check(woodTypes.equals(List.of("vine_mark")), "vine_mark is eligible for domain inheritance");
         EnchantBonus fireMerged = DomainSpawnInheritance.merge(own, fire, List.of("magic_ignite"));
-        EnchantBonus woodMerged = DomainSpawnInheritance.merge(own, wood, List.of("vine_mark"));
+        EnchantBonus woodMerged = DomainSpawnInheritance.merge(own, wood, woodTypes);
         check(fireMerged.burnSeconds == own.burnSeconds + 5 && fireMerged.seedPoints == own.seedPoints + 2
                         && fireMerged.addedDamage == 2f && fireMerged.attackDamage == own.attackDamage,
                 "legacy fire resolve adds configured burn, legacy seeds, and added damage");
@@ -269,12 +271,15 @@ public final class DomainSpawnInheritanceCheck {
                         skill(ShuAttribute.NONE, TechniqueManager.getById("magic_ignite")), List.of(0))
                         && fireContact.contactDamage > 0f && fireContact.burnSeconds == 5,
                 "legacy fire contact damage and configured burn both transfer");
-        check(woodMerged.controlTicks == 0, "legacy control resolve transfers the no legacy wood control");
-        EnchantmentSnapshot woodContact = bare.inherit(wood, List.of("vine_mark"));
-        check(woodContact.controlTicks == 0 && woodContact.contactDamage == EnchantmentSnapshot.damageOf(
-                        skill(ShuAttribute.NONE, TechniqueManager.getById("vine_mark")), List.of(0))
-                        && woodContact.contactDamage > 0f,
-                "legacy control and contact damage both follow the shared snapshot read");
+        check(woodMerged.controlTicks == 0, "vine_mark adds no legacy control to the attack bonus");
+        EnchantmentSnapshot woodContact = bare.inherit(wood, woodTypes);
+        check(woodContact.basicTypeIds().equals(List.of("vine_mark")), "contact inherits vine_mark exactly once");
+        check(woodContact.sourceEmbryos().equals(List.of(ShuAttribute.NONE)), "contact keeps the vine_mark embryo");
+        check(woodContact.controlTicks == 0, "vine_mark adds no legacy contact control");
+        check(woodContact.contactDamage == 0f, "vine_mark adds no legacy direct contact damage");
+        check(woodContact.contactDamage == EnchantmentSnapshot.damageOf(
+                        skill(ShuAttribute.NONE, TechniqueManager.getById("vine_mark")), List.of(0)),
+                "vine_mark inherited damage agrees with the shared snapshot calculation");
         EnchantmentSnapshot future = effectSnapshot("check_future_enchant", ShuAttribute.NONE, 0f, 0, 0, 0f, 0, 0);
         EnchantmentSnapshot futureContact = bare.inherit(future, List.of("check_future_enchant"));
         check(futureContact.contactDamage == EnchantmentSnapshot.damageOf(

@@ -11,6 +11,7 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.TechniqueHits;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
+import com.bslx.XueXiMod.shu.technique.release.water.stillness.WaterStillnessRuntime;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
 import net.minecraft.core.particles.ParticleTypes;
@@ -57,6 +58,7 @@ public class MovementDashEffect implements TechniqueEffect {
 
         player.setDeltaMovement(look.scale(speed));
         player.hurtMarked = true;
+        WaterStillnessRuntime.interruptActiveMovement(player);
         if (attempt != null) {
             attempt.reportAccepted();
         }

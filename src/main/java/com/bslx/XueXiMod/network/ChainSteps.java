@@ -146,6 +146,39 @@ final class ChainSteps {
         return builder.toString();
     }
 
+    /**
+     * 完整原装配的进度身份。保留被绑定消费的格子，不随执行切片改变。
+     * 通道区分法杖、普通剑技和灼灼混合链。
+     */
+    static String assemblySignature(Skill skill, String progressLane) {
+        String laneName = progressLane == null || progressLane.isBlank() ? "sword" : progressLane;
+        StringBuilder builder = new StringBuilder(laneName).append('\n');
+        if (skill == null) {
+            return builder.append("empty").toString();
+        }
+        builder.append(skill.getType() == null ? "NONE" : skill.getType().name()).append('\n');
+        builder.append(skill.routesBySegment() ? '1' : '0').append('\n');
+        List<Technique> techniques = skill.getTechniques();
+        int techniqueCount = techniques == null ? 0 : techniques.size();
+        for (int techniqueIndex = 0; techniqueIndex < techniqueCount; techniqueIndex++) {
+            if (techniqueIndex > 0) {
+                builder.append('|');
+            }
+            Technique technique = techniques.get(techniqueIndex);
+            builder.append(technique == null || technique.getId() == null ? "missing" : technique.getId());
+            builder.append('#').append(skill.getEmbryo(techniqueIndex).getId());
+            builder.append('@').append(skill.assemblySlot(techniqueIndex));
+        }
+        return builder.toString();
+    }
+
+    static String progressLane(boolean staffCarrier, boolean peachMixed) {
+        if (staffCarrier) {
+            return "staff";
+        }
+        return peachMixed ? "peach" : "sword";
+    }
+
     /** 完整原链上的捕获计划。没有可执行计划时仍按普通步拆开。 */
     private static CapturedStructurePlan capturedPlan(Skill skill) {
         ActorCaptureInspection inspection = ActorCaptureCompiler.inspect(skill);
@@ -182,18 +215,23 @@ final class ChainSteps {
      * 多重步只加计费下标，再加前导动作和它前面的附魔。空展开只留这组动作冷却。
      */
     static int cooldown(Skill skill, List<Integer> indexes, double cooldownReduction) {
-        int total = 0;
+        int ordinaryTicks = 0;
+        int independentGap = 0;
         for (int index : billedIndexes(skill, indexes)) {
             Technique technique = skill.getTechniques().get(index);
+            if (IndependentCooldownRules.techniqueId(technique) != null) {
+                independentGap += CastCooldown.carrierGap(technique, cooldownReduction);
+                continue;
+            }
             if (technique.isEnchantment()) {
-                total += enchantCooldown(skill, index, technique);
+                ordinaryTicks += enchantCooldown(skill, index, technique);
             } else {
                 List<Integer> attached = enchantIndexes(indexes, index);
-                total += DomainSpawnInheritance.displayedAttackCooldown(technique,
+                ordinaryTicks += DomainSpawnInheritance.displayedAttackCooldown(technique,
                         DomainSpawnInheritance.matchedByOwn(technique.getAttribute(), skill, attached), null);
             }
         }
-        return SkillSegmentMath.scaleCooldown(total, cooldownReduction);
+        return SkillSegmentMath.scaleCooldown(ordinaryTicks, cooldownReduction) + independentGap;
     }
 
     private static List<Integer> billedIndexes(Skill skill, List<Integer> indexes) {

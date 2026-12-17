@@ -22,6 +22,8 @@ import com.bslx.XueXiMod.shu.technique.release.batch.HitClock;
 import com.bslx.XueXiMod.shu.technique.release.batch.ImpactPartition;
 import com.bslx.XueXiMod.shu.technique.release.batch.OcclusionSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
+import com.bslx.XueXiMod.shu.technique.release.bind.ReleaseExecutionContext;
+import com.bslx.XueXiMod.shu.technique.release.bind.ReleaseInputMode;
 import com.bslx.XueXiMod.shu.technique.release.castpose.DaojueCastPose;
 import com.bslx.XueXiMod.shu.technique.release.momentum.HeavyWater;
 import com.bslx.XueXiMod.shu.technique.release.payload.HitPayloads;
@@ -30,6 +32,7 @@ import com.bslx.XueXiMod.shu.technique.release.water.ArcBandDraft;
 import com.bslx.XueXiMod.shu.technique.release.water.ArcBandSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.water.ArcVec;
 import com.bslx.XueXiMod.shu.technique.release.water.RadialCopyPlane;
+import com.bslx.XueXiMod.worldinteraction.WorldSources;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -175,6 +178,10 @@ public final class TechniqueHitSpec {
     public double childRadius;
     public boolean childInstance;
     public int branchOrdinal;
+    /** 一次施放里的独立成员。复制份共用它。-1 表示还没有写上。 */
+    public int worldMemberOrdinal = -1;
+    /** 生成当时已确认的玩家直接施放。命中时不再回看调用栈。 */
+    public boolean worldManual = true;
     public UUID rootCastId;
     public HitClock hitClock;
     public BatchFollow batchFollow;
@@ -308,6 +315,7 @@ public final class TechniqueHitSpec {
                 spec.settleEnchantments = frame.enchantments;
                 spec.settleTally = frame.tally;
                 spec.settleCopyIndex = frame.copyIndex;
+                spec.worldMemberOrdinal = frame.worldMemberOrdinal;
                 spec.trainingDirectAmount = com.bslx.XueXiMod.training.TrainingDamage.directAmount(frame.damage);
                 com.bslx.XueXiMod.shu.technique.release.TechniqueHits.HitAttribution attribution =
                         com.bslx.XueXiMod.shu.technique.release.TechniqueHits.attribution();
@@ -526,6 +534,7 @@ public final class TechniqueHitSpec {
             }
             PublicationAttempt attempt = PublicationAttempt.current();
             boolean automaticSource = placedFrame != null && placedFrame.automaticSource();
+            spec.worldManual = manualAtSpawn(automaticSource);
             if ((automaticSource && attempt == null)
                     || (attempt != null && !attempt.allowsPublication())
                     || (automaticSource && !LaunchAim.spawnAllowed(placedFrame, level))) {
@@ -536,6 +545,7 @@ public final class TechniqueHitSpec {
             }
             attachAutomaticAim(placedFrame, spec, heldOrigin, heldFacing);
             BirthLayout.apply(spec);
+            spec.worldMemberOrdinal = publishedMemberOrdinal(placedFrame);
             applyParallelHeading(spec);
             applyExplicitDropTilt(level, caster, placedFrame, spec, spawnIndex);
             TechniqueHitEntity entity = new TechniqueHitEntity(ReleaseEntities.TECHNIQUE_HIT.get(), level);
@@ -808,6 +818,14 @@ public final class TechniqueHitSpec {
         placedFrame.copyCount = Math.max(1, birthSlot.spreadCount);
     }
 
+    /** 发布钩子之前写上成员序号。垂丝和飞弹读的是同一份。 */
+    private static int publishedMemberOrdinal(CastFrame placedFrame) {
+        BirthLayout.Slot birth = BirthLayout.current();
+        int frameOrdinal = placedFrame == null ? -1 : placedFrame.worldMemberOrdinal;
+        int birthOrdinal = birth == null ? -1 : birth.memberOrdinal;
+        return WorldSources.publishedOrdinal(frameOrdinal, birthOrdinal, birth != null);
+    }
+
     /** 平行只换方向。生成点保留，垂落、喷涌、跟随和追踪都不再叠加。 */
     private static void applyParallelHeading(TechniqueHitSpec spec) {
         if (spec == null || !spec.parallelThisCast) {
@@ -950,5 +968,21 @@ public final class TechniqueHitSpec {
         spec.sourceDirection = aim.direction();
         spec.localTargetId = aim.localTargetId();
         spec.automaticLifetime = true;
+    }
+
+    /** 生成时记下直接施放。自动、分身响应和被拒绝的发布都留假。 */
+    private static boolean manualAtSpawn(boolean automaticSource) {
+        if (automaticSource) {
+            return false;
+        }
+        ReleaseExecutionContext context = ReleaseExecutionContext.current();
+        if (context != null && context.mode() == ReleaseInputMode.DOMAIN_AUTOMATIC) {
+            return false;
+        }
+        if (com.bslx.XueXiMod.shu.technique.release.clone.core.CloneSourceScope.blocksResponse()) {
+            return false;
+        }
+        PublicationAttempt attempt = PublicationAttempt.current();
+        return attempt == null || attempt.allowsPublication();
     }
 }

@@ -16,6 +16,7 @@ import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceEnchantNumbers;
 import com.bslx.XueXiMod.shu.technique.enchant.resource.ResourceEnchantSlice;
 import com.bslx.XueXiMod.shu.technique.release.fire.FireLimits;
 import com.bslx.XueXiMod.shu.technique.release.fire.ResourceEffectKeys;
+import com.bslx.XueXiMod.shu.technique.release.IndependentCooldown;
 import com.bslx.XueXiMod.shu.technique.release.fire.SteamTuning;
 import com.bslx.XueXiMod.shu.technique.release.firecast.GroundFireFields;
 import com.bslx.XueXiMod.shu.technique.release.firecast.SurfaceContactField;
@@ -112,6 +113,18 @@ public final class EnchantmentDefinitions {
                         "幽冥产种基数。炉心产种倍率仍在其后乘一次。")
                 .integerParameter(SpecialBalance.PERIOD_TICKS, RawDefault.literal(ResourceEnchantNumbers.GLOOM_PERIOD_TICKS),
                         BalanceBound.positiveTicks(), BalanceUnit.TICKS, "幽冥产种周期。不乘全局冷却倍率。")
+                .integerParameter(BalanceKeys.CARRIER_GAP_TICKS,
+                        RawDefault.literal(IndependentCooldown.CARRIER_GAP_TICKS),
+                        BalanceBound.positiveTicks(), BalanceUnit.TICKS,
+                        "幽冥基础出手间隔。不乘全局冷却。法器缩减由施法侧处理。")
+                .integerParameter(BalanceKeys.MINIMUM_GAP_TICKS,
+                        RawDefault.literal(IndependentCooldown.MINIMUM_GAP_TICKS),
+                        BalanceBound.positiveTicks(), BalanceUnit.TICKS,
+                        "幽冥出手间隔下限。施法侧用它夹住缩减后的间隔。")
+                .integerParameter(BalanceKeys.LIFETIME_BUFFER_TICKS,
+                        RawDefault.literal(IndependentCooldown.LIFETIME_BUFFER_TICKS),
+                        BalanceBound.positiveTicks(), BalanceUnit.TICKS,
+                        "加在开域实际寿命外的缓冲刻。不改领域寿命，也不做减冷却。")
                 .build());
         registry.acceptSpecial(TechniqueBalanceSpec.builder(ResourceEffectKeys.SOW)
                 .integerParameter(BalanceKeys.SEED_COUNT, RawDefault.literal(ResourceEnchantNumbers.SOW_BASE),

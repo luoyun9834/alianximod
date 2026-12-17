@@ -63,6 +63,8 @@ import com.bslx.XueXiMod.npc.daozhang.DaozhangTypes;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.CooperativeRuntime;
 import com.bslx.XueXiMod.shu.technique.release.entity.ReleaseEntities;
 import com.bslx.XueXiMod.terrain.BatchTerrainBreakSwitch;
+import com.bslx.XueXiMod.worldinteraction.WorldRules;
+import com.bslx.XueXiMod.terrain.EarthRidgeTypes;
 import com.bslx.XueXiMod.terrain.MeteoriteWreckageTypes;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.gui.screens.MenuScreens;
@@ -128,6 +130,7 @@ public class XueXiMod {
                 BatchTerrainBreakSwitch.SPEC,
                 BatchTerrainBreakSwitch.CONFIG_FILE);
         context.registerConfig(ModConfig.Type.COMMON, DaozhangConfig.SPEC, "xueximod-daozhang.toml");
+        context.registerConfig(ModConfig.Type.SERVER, WorldRules.SPEC, WorldRules.CONFIG_FILE);
     }
 
     private void registerContent(IEventBus modEventBus) {
@@ -149,6 +152,7 @@ public class XueXiMod {
         CloneEntityTypes.register(modEventBus);
         modEventBus.addListener(XueXiMod::onCreateCloneAttributes);
         MeteoriteWreckageTypes.register(modEventBus);
+        EarthRidgeTypes.register(modEventBus);
         BatchCarrierTypes.register(modEventBus);
         DaozhangTypes.register(modEventBus);
         modEventBus.addListener(XueXiMod::onCreateDaozhangAttributes);

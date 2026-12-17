@@ -216,29 +216,44 @@ public final class WeepingSettlementCheck {
         String heat = Files.readString(Path.of(
                 "src/main/java/com/bslx/XueXiMod/shu/technique/effects/HeatBeamEffect.java"));
         check(effect.contains("WeepingSettings.HIT_INTERVAL"), "垂丝间隔读集中常量");
-        check(heat.contains("spec.hitInterval = 10"), "热光束仍是自己的间隔");
-        check(!heat.contains("persistentFlowSettlement"), "热光束效果不打开新模式");
+        check(exactLine(heat, "static final int HIT_INTERVAL").equals("static final int HIT_INTERVAL = 10;"),
+                "热光束自己的间隔是 10");
+        check(exactLine(heat, "spec.hitInterval").equals("spec.hitInterval = SpecialBalance.integer(\"heat_beam\", BalanceKeys.HIT_INTERVAL_TICKS, HIT_INTERVAL);"),
+                "热光束把自身间隔赋给实际命中间隔");
+        check(!heat.contains("WeepingSettings"), "热光束不读垂丝设置");
+        check(!heat.contains("persistentFlow"), "热光束效果不打开持续流");
 
         String settle = Files.readString(Path.of(
                 "src/main/java/com/bslx/XueXiMod/shu/technique/release/entity/TechniqueHitSettle.java"));
-        int tryAt = settle.indexOf("static void tryHit");
-        int settleAt = settle.indexOf("static void settle(");
-        int flowAt = settle.indexOf("private static void settleFlow");
-        int detonateAt = settle.indexOf("static void detonate");
-        check(tryAt >= 0 && settleAt > tryAt && flowAt > settleAt && detonateAt > flowAt, "结算方法还在");
-        String tryBody = settle.substring(tryAt, settleAt);
-        String oldBody = settle.substring(settleAt, flowAt);
-        String flowBody = settle.substring(flowAt, detonateAt);
+        int tryAt = settle.indexOf("static void tryHit(");
+        int settleAt = settle.indexOf("static HitVerdict settle(");
+        int flowAt = settle.indexOf("private static void settleFlow(");
+        check(tryAt >= 0 && settleAt > tryAt && flowAt > settleAt, "结算方法还在");
+        String tryBody = methodBody(settle, "static void tryHit(");
+        String oldBody = methodBody(settle, "static HitVerdict settle(");
+        String flowBody = methodBody(settle, "private static void settleFlow(");
         check(tryBody.contains("if (!hitEntity.persistentFlow)"), "新模式不走旧的提前施加");
         check(tryBody.contains("HitPayloads.apply"), "旧模式仍提前施加挂载");
         check(!tryBody.contains("lastHitTick.remove") && !tryBody.contains("hitOnce.clear"), "失败不清闸门");
-        check(oldBody.contains("hurtRoot") && oldBody.contains("setSecondsOnFire"), "旧结算仍清无敌帧路径并当场着火");
-        check(flowBody.contains("hurtConfirmed") && flowBody.contains("DomainAuraResolver.merge"), "新结算确认一次正伤");
-        check(!flowBody.contains("hurtRoot") && !flowBody.contains("HitPayloads.apply"), "新结算不走旧根伤和提前挂载");
+        String oldCompact = compact(oldBody);
+        check(oldCompact.contains("TechniqueHits.classifyRoot(target,caster,delivered,hitEntity.settleTide)")
+                        && oldCompact.contains("target.setSecondsOnFire(burnSeconds)"),
+                "旧结算仍走根归账并当场着火");
+        String flowCompact = compact(flowBody);
+        check(flowCompact.contains("DomainAuraResolver.merge(hitEntity.settleDamage,caster,"
+                        + "AttackEnchantmentContext.Kind.ROOT_TECHNIQUE)")
+                        && flowCompact.contains("TechniqueHits.classifyConfirmed(target,caster,delivered,"
+                        + "TechniqueHits.Landing.RESPECT_INVULNERABILITY,hitEntity.settleTide)"),
+                "新结算确认一次正伤并尊重无敌帧");
+        check(!flowBody.contains("hurtRoot") && !flowBody.contains("classifyRoot")
+                        && !flowBody.contains("BYPASS_INVULNERABILITY") && !flowBody.contains("HitPayloads.apply"),
+                "新结算不走旧根伤和提前挂载");
 
         String hits = Files.readString(Path.of(
                 "src/main/java/com/bslx/XueXiMod/shu/technique/release/TechniqueHits.java"));
-        check(hits.contains("BYPASS_INVULNERABILITY"), "旧根伤仍绕过无敌帧");
+        String rootBody = methodBody(hits, "public static HitVerdict classifyRoot(LivingEntity target, ServerPlayer player, float amount, TideMarkSuccess tide)");
+        check(compact(rootBody).contains("returnclassifyHit(target,player,mergedAmount,Landing.BYPASS_INVULNERABILITY,tide);"),
+                "旧根伤仍绕过无敌帧");
         int confirmedAt = hits.indexOf("boolean hurtConfirmed");
         int readAt = hits.indexOf("private static float readLastHurt");
         check(confirmedAt >= 0 && readAt > confirmedAt, "确认伤害方法还在");
@@ -251,7 +266,19 @@ public final class WeepingSettlementCheck {
         String batch = Files.readString(Path.of(
                 "src/main/java/com/bslx/XueXiMod/shu/technique/release/ReleaseBatch.java"));
         check(batch.contains("FlowRoundLedger.FLUSH_DELAY"), "汇总仍用 6 拍窗口");
-        check(batch.contains("hurtRoot") && batch.contains("hurtConfirmed"), "新旧汇总都还在");
+        String flushBody = methodBody(batch, "private void flush()");
+        int flowBranchAt = flushBody.indexOf("if (flowPayload != null)");
+        int oldBranchAt = flushBody.indexOf("} else if (this.respectLanding)");
+        check(flowBranchAt >= 0 && oldBranchAt > flowBranchAt, "汇总仍分成持续流和旧路径");
+        String flowBranch = compact(flushBody.substring(flowBranchAt, oldBranchAt));
+        String oldBranch = compact(flushBody.substring(oldBranchAt));
+        check(flowBranch.contains("TechniqueHits.classifyConfirmed(target,player,delivered,"
+                        + "TechniqueHits.Landing.RESPECT_INVULNERABILITY,tide)")
+                        && !flowBranch.contains("BYPASS_INVULNERABILITY")
+                        && !flowBranch.contains("TechniqueHits.classifyRoot"),
+                "持续流汇总尊重无敌帧");
+        check(oldBranch.contains("TechniqueHits.classifyRoot(target,player,delivered,tide)"),
+                "旧汇总仍走根归账");
         check(batch.contains("originTick") && !batch.contains("hitOnce"), "账本不清理旧的一生一次");
 
         String entity = Files.readString(Path.of(
@@ -279,13 +306,91 @@ public final class WeepingSettlementCheck {
 
         String pricing = Files.readString(Path.of(
                 "src/main/java/com/bslx/XueXiMod/network/SkillSegmentMath.java"));
-        int costAt = pricing.indexOf("private static int manaCostOf");
-        int nextAt = pricing.indexOf("static boolean sharesDualRelease");
-        check(costAt >= 0 && nextAt > costAt, "找到实际扣费");
-        String costBody = pricing.substring(costAt, nextAt);
+        String costBody = methodBody(pricing, "static int manaCostOf(Technique technique)");
         int explicitAt = costBody.indexOf("explicitManaCost()");
         int fallbackAt = costBody.indexOf("technique.manaCost()");
         check(explicitAt >= 0 && fallbackAt > explicitAt, "扣费先看显式魔力，再回落到旧推导");
+    }
+
+    private static String methodBody(String source, String signature) {
+        int signatureAt = source.indexOf(signature);
+        check(signatureAt >= 0, "找不到方法 " + signature);
+        int open = source.indexOf('{', signatureAt);
+        check(open > signatureAt, "找不到方法体 " + signature);
+        int depth = 0;
+        boolean lineComment = false;
+        boolean blockComment = false;
+        boolean text = false;
+        char quote = 0;
+        for (int index = open; index < source.length(); index++) {
+            char current = source.charAt(index);
+            char next = index + 1 < source.length() ? source.charAt(index + 1) : '\0';
+            if (lineComment) {
+                if (current == '\n') {
+                    lineComment = false;
+                }
+                continue;
+            }
+            if (blockComment) {
+                if (current == '*' && next == '/') {
+                    blockComment = false;
+                    index++;
+                }
+                continue;
+            }
+            if (text) {
+                if (current == '\\') {
+                    index++;
+                    continue;
+                }
+                if (current == quote) {
+                    text = false;
+                }
+                continue;
+            }
+            if (current == '/' && next == '/') {
+                lineComment = true;
+                index++;
+                continue;
+            }
+            if (current == '/' && next == '*') {
+                blockComment = true;
+                index++;
+                continue;
+            }
+            if (current == '"' || current == '\'') {
+                text = true;
+                quote = current;
+                continue;
+            }
+            if (current == '{') {
+                depth++;
+            } else if (current == '}') {
+                depth--;
+                if (depth == 0) {
+                    return source.substring(open + 1, index);
+                }
+            }
+        }
+        throw new IllegalStateException("方法体未结束 " + signature);
+    }
+
+    private static String compact(String source) {
+        return source.replaceAll("\\s+", "");
+    }
+
+    private static String exactLine(String source, String prefix) {
+        String found = null;
+        for (String line : source.split("\\R", -1)) {
+            String trimmed = line.trim();
+            if (!trimmed.startsWith(prefix)) {
+                continue;
+            }
+            check(found == null, "语句不唯一 " + prefix);
+            found = trimmed;
+        }
+        check(found != null, "找不到语句 " + prefix);
+        return found;
     }
 
     private static void check(boolean condition, String label) {

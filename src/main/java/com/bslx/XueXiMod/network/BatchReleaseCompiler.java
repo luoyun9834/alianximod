@@ -398,6 +398,7 @@ public final class BatchReleaseCompiler {
                                            double cooldownReduction) {
         int instances = 0;
         int rawCooldown = 0;
+        int independentGap = 0;
         BirthClearance groupClearance = BirthClearance.empty();
         boolean needsSurface = false;
         List<Technique> fired = new ArrayList<>();
@@ -424,11 +425,21 @@ public final class BatchReleaseCompiler {
             instances = nextInstances;
             Technique host = techniques.get(branch.hostIndex);
             fired.add(host);
-            rawCooldown += SkillSegmentMath.configuredBaseCooldown(host);
+            CooldownQuote hostQuote = addCooldown(host, rawCooldown, independentGap, cooldownReduction);
+            if (hostQuote == null) {
+                return BatchReleasePlan.refused("gui.xueximod.batch.quote_overflow");
+            }
+            rawCooldown = hostQuote.ordinary();
+            independentGap = hostQuote.gap();
             if (branch.child != null) {
                 fired.add(techniques.get(branch.child.segment.actionIndex()));
-                rawCooldown += SkillSegmentMath.configuredBaseCooldown(
-                        techniques.get(branch.child.segment.actionIndex()));
+                Technique childHost = techniques.get(branch.child.segment.actionIndex());
+                CooldownQuote childQuote = addCooldown(childHost, rawCooldown, independentGap, cooldownReduction);
+                if (childQuote == null) {
+                    return BatchReleasePlan.refused("gui.xueximod.batch.quote_overflow");
+                }
+                rawCooldown = childQuote.ordinary();
+                independentGap = childQuote.gap();
             }
             if (branch.surface) {
                 needsSurface = true;
@@ -481,7 +492,16 @@ public final class BatchReleaseCompiler {
                 }
             }
         }
-        int scaled = SkillSegmentMath.scaleCooldown(Math.max(rawCooldown, 1), cooldownReduction);
+        int scaledOrdinary = rawCooldown <= 0
+                ? 0
+                : SkillSegmentMath.scaleCooldown(rawCooldown, cooldownReduction);
+        Integer scaledQuote = exactAdd(scaledOrdinary, independentGap);
+        if (scaledQuote == null) {
+            return BatchReleasePlan.refused("gui.xueximod.batch.quote_overflow");
+        }
+        int scaled = rawCooldown <= 0 && independentGap <= 0
+                ? SkillSegmentMath.scaleCooldown(1, cooldownReduction)
+                : scaledQuote;
         return BatchReleasePlan.ready(needsSurface, groupClearance.horizontalRadius(), groupClearance.verticalHalf(),
                 reserved, scaled, List.copyOf(parents), List.copyOf(fired),
                 ChainModifierPlan.compile(techniques, skill == null ? List.of() : skill.assemblySlots(),
@@ -495,6 +515,25 @@ public final class BatchReleaseCompiler {
         } catch (ArithmeticException overflow) {
             return null;
         }
+    }
+
+    /** 独立宿主只记已经缩过的短间隔，普通宿主仍进入后面的一次缩减。 */
+    private static CooldownQuote addCooldown(Technique host, int ordinaryTicks, int independentGap, double cooldownReduction) {
+        if (IndependentCooldownRules.techniqueId(host) != null) {
+            Integer nextGap = exactAdd(independentGap, CastCooldown.carrierGap(host, cooldownReduction));
+            if (nextGap == null) {
+                return null;
+            }
+            return new CooldownQuote(ordinaryTicks, nextGap);
+        }
+        Integer nextOrdinary = exactAdd(ordinaryTicks, SkillSegmentMath.configuredBaseCooldown(host));
+        if (nextOrdinary == null) {
+            return null;
+        }
+        return new CooldownQuote(nextOrdinary, independentGap);
+    }
+
+    private record CooldownQuote(int ordinary, int gap) {
     }
 
     private static Integer exactMultiply(int left, int right) {

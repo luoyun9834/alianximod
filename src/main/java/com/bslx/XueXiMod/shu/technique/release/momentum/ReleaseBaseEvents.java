@@ -75,7 +75,7 @@ public final class ReleaseBaseEvents {
         }
         float fieldRatio = FieldZones.unloadRatio(player);
         boolean bypassGuard = event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY);
-        boolean prioritySkipped = GuardSkipMark.skips(player, event.getSource());
+        boolean prioritySkipped = GuardSkipMark.skips(event);
         boolean ringAoe = RingAoeBypass.matches(event.getSource())
                 && RingAoeBypass.bypassesGuard(GuardStates.typeKey(player));
         float guardRatio = bypassGuard || ringAoe || prioritySkipped ? 0f : GuardStates.unloadRatio(player);
@@ -135,10 +135,6 @@ public final class ReleaseBaseEvents {
         boolean prisonPressure = PrisonPressure.matches(event.getSource());
         if (!prisonPressure) {
             com.bslx.XueXiMod.shu.technique.enchant.TideMarkDamageScope.observe(event);
-        }
-        if (com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark.skips(
-                event.getEntity(), event.getSource())) {
-            com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark.clear();
         }
         if (event.isCanceled() || event.getAmount() <= 0f) {
             return;

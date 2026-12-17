@@ -1,6 +1,7 @@
 package com.bslx.XueXiMod.network;
 
 import com.bslx.XueXiMod.player.PlayerShuData;
+import com.bslx.XueXiMod.worldinteraction.WorldInsights;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.TechniqueManager;
 import net.minecraft.network.FriendlyByteBuf;
@@ -38,6 +39,8 @@ public class ShuSyncPacket {
     private final Map<String, Integer> usageCounts;
     private final Set<String> learnedIds;
     private final Set<String> permitIds;
+    private final Set<String> comprehendedInsights;
+    private final Set<String> activeInsights;
 
     public ShuSyncPacket(PlayerShuData data) {
         this.swordLevel = data.getSwordLevel();
@@ -49,10 +52,13 @@ public class ShuSyncPacket {
         this.usageCounts = new HashMap<>(data.getAllUsageCounts());
         this.learnedIds = new HashSet<>(data.getLearnedTechniqueIds());
         this.permitIds = new HashSet<>(data.getDomainPermitIds());
+        this.comprehendedInsights = new HashSet<>(data.comprehendedInsights());
+        this.activeInsights = new HashSet<>(data.activeInsights());
     }
 
     private ShuSyncPacket(int swordLevel, int magicLevel, int swordUsage, int magicUsage, int magic, int magicUpperBound,
-                          Map<String, Integer> usageCounts, Set<String> learnedIds, Set<String> permitIds) {
+                          Map<String, Integer> usageCounts, Set<String> learnedIds, Set<String> permitIds,
+                          Set<String> comprehendedInsights, Set<String> activeInsights) {
         this.swordLevel = swordLevel;
         this.magicLevel = magicLevel;
         this.swordUsage = swordUsage;
@@ -62,6 +68,8 @@ public class ShuSyncPacket {
         this.usageCounts = usageCounts;
         this.learnedIds = learnedIds;
         this.permitIds = permitIds;
+        this.comprehendedInsights = comprehendedInsights;
+        this.activeInsights = activeInsights;
     }
 
     /** 这份玩家数据编成术数据负载后的字节数。超过客户端上限就不能先保存。 */
@@ -100,6 +108,8 @@ public class ShuSyncPacket {
         for (String techniqueId : permitIds) {
             buf.writeUtf(techniqueId);
         }
+        writeInsights(buf, comprehendedInsights);
+        writeInsights(buf, activeInsights);
     }
 
     public static ShuSyncPacket decode(FriendlyByteBuf buf) {
@@ -111,44 +121,61 @@ public class ShuSyncPacket {
         int magicUpperBound = buf.readInt();
 
         int learnedCount = buf.readInt();
-        int learnedLimit = countLimit(buf, STRING_LENGTH_PREFIX, 2);
+        int learnedLimit = countLimit(buf, STRING_LENGTH_PREFIX, 4);
         if (learnedCount < 0 || learnedCount > learnedLimit) {
             throw new io.netty.handler.codec.DecoderException("learnedCount 无效: " + learnedCount);
         }
         Set<String> learnedIds = new HashSet<>();
         for (int learnedIndex = 0; learnedIndex < learnedCount; learnedIndex++) {
-            learnedIds.add(readBoundedText(buf, 2));
+            learnedIds.add(readBoundedText(buf, 4));
         }
 
         int usageCount = buf.readInt();
-        int usageLimit = countLimit(buf, STRING_LENGTH_PREFIX + USAGE_VALUE_BYTES, 1);
+        int usageLimit = countLimit(buf, STRING_LENGTH_PREFIX + USAGE_VALUE_BYTES, 3);
         if (usageCount < 0 || usageCount > usageLimit) {
             throw new io.netty.handler.codec.DecoderException("usageCount 无效: " + usageCount);
         }
         Map<String, Integer> usageCounts = new HashMap<>();
         for (int usageIndex = 0; usageIndex < usageCount; usageIndex++) {
-            String techniqueId = readBoundedText(buf, 1);
-            if (buf.readableBytes() < USAGE_VALUE_BYTES + SECTION_COUNT_BYTES) {
+            String techniqueId = readBoundedText(buf, 3);
+            if (buf.readableBytes() < USAGE_VALUE_BYTES + SECTION_COUNT_BYTES * 3) {
                 throw new io.netty.handler.codec.DecoderException("usageCount 被截断: " + usageCount);
             }
             usageCounts.put(techniqueId, buf.readInt());
         }
 
         int permitCount = buf.readInt();
-        int permitLimit = countLimit(buf, STRING_LENGTH_PREFIX, 0);
+        int permitLimit = countLimit(buf, STRING_LENGTH_PREFIX, 2);
         if (permitCount < 0 || permitCount > permitLimit) {
             throw new io.netty.handler.codec.DecoderException("permitCount 无效: " + permitCount);
         }
         Set<String> permitIds = new HashSet<>();
         for (int permitIndex = 0; permitIndex < permitCount; permitIndex++) {
-            permitIds.add(readBoundedText(buf, 0));
+            permitIds.add(readBoundedText(buf, 2));
         }
+        Set<String> comprehendedInsights = readInsights(buf, 1);
+        Set<String> activeInsights = readInsights(buf, 0);
         if (buf.isReadable()) {
             throw new io.netty.handler.codec.DecoderException("术数据同步包超出已解析字段");
         }
 
         return new ShuSyncPacket(swordLevel, magicLevel, swordUsage, magicUsage, magic, magicUpperBound,
-                usageCounts, learnedIds, permitIds);
+                usageCounts, learnedIds, permitIds, comprehendedInsights, activeInsights);
+    }
+
+    public boolean matches(ShuSyncPacket other) {
+        return other != null
+                && swordLevel == other.swordLevel
+                && magicLevel == other.magicLevel
+                && swordUsage == other.swordUsage
+                && magicUsage == other.magicUsage
+                && magic == other.magic
+                && magicUpperBound == other.magicUpperBound
+                && usageCounts.equals(other.usageCounts)
+                && learnedIds.equals(other.learnedIds)
+                && permitIds.equals(other.permitIds)
+                && comprehendedInsights.equals(other.comprehendedInsights)
+                && activeInsights.equals(other.activeInsights);
     }
 
     public void handle(Supplier<NetworkEvent.Context> contextSupplier) {
@@ -156,7 +183,7 @@ public class ShuSyncPacket {
             // 在客户端存储同步数据
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
                 ClientShuCache.update(swordLevel, magicLevel, swordUsage, magicUsage, magic, magicUpperBound,
-                        usageCounts, learnedIds, permitIds);
+                        usageCounts, learnedIds, permitIds, comprehendedInsights, activeInsights);
             });
         });
         contextSupplier.get().setPacketHandled(true);
@@ -222,6 +249,32 @@ public class ShuSyncPacket {
         throw new io.netty.handler.codec.DecoderException("术式编号长度无效");
     }
 
+    private static void writeInsights(FriendlyByteBuf buf, Set<String> insightIds) {
+        buf.writeInt(insightIds.size());
+        for (String insightId : insightIds) {
+            buf.writeUtf(insightId);
+        }
+    }
+
+    private static Set<String> readInsights(FriendlyByteBuf buf, int followingSections) {
+        if (buf.readableBytes() < SECTION_COUNT_BYTES * (followingSections + 1)) {
+            throw new io.netty.handler.codec.DecoderException("insightCount 被截断");
+        }
+        int count = buf.readInt();
+        int limit = countLimit(buf, STRING_LENGTH_PREFIX, followingSections);
+        if (count < 0 || count > limit) {
+            throw new io.netty.handler.codec.DecoderException("insightCount 无效: " + count);
+        }
+        Set<String> insightIds = new HashSet<>();
+        for (int index = 0; index < count; index++) {
+            String insightId = readBoundedText(buf, followingSections);
+            if (WorldInsights.known(insightId)) {
+                insightIds.add(insightId);
+            }
+        }
+        return insightIds;
+    }
+
     public static class Registration implements NetworkPacket {
         @Override
         public void register(SimpleChannel channel, int packetId) {
@@ -243,9 +296,12 @@ public class ShuSyncPacket {
         private static final Map<String, Integer> usageCounts = new HashMap<>();
         private static final Set<String> learnedIds = new HashSet<>();
         private static Set<String> permitIds = Set.of();
+        private static Set<String> comprehendedInsights = Set.of();
+        private static Set<String> activeInsights = Set.of();
 
         public static void update(int swordLevel, int magicLevel, int swordUsage, int magicUsage, int magic, int magicUpperBound,
-                                  Map<String, Integer> usageCounts, Set<String> learnedIds, Set<String> permitIds) {
+                                  Map<String, Integer> usageCounts, Set<String> learnedIds, Set<String> permitIds,
+                                  Set<String> comprehendedInsights, Set<String> activeInsights) {
             ClientShuCache.swordLevel = swordLevel;
             ClientShuCache.magicLevel = magicLevel;
             ClientShuCache.swordUsage = swordUsage;
@@ -257,6 +313,8 @@ public class ShuSyncPacket {
             ClientShuCache.learnedIds.clear();
             ClientShuCache.learnedIds.addAll(learnedIds);
             ClientShuCache.permitIds = Set.copyOf(permitIds);
+            ClientShuCache.comprehendedInsights = Set.copyOf(comprehendedInsights);
+            ClientShuCache.activeInsights = Set.copyOf(activeInsights);
         }
 
         public static int getSwordLevel() { return swordLevel; }
@@ -271,6 +329,10 @@ public class ShuSyncPacket {
         public static Map<String, Integer> getUsageCounts() { return usageCounts; }
         public static Set<String> getPermitIds() { return permitIds; }
         public static boolean hasPermit(String techniqueId) { return permitIds.contains(techniqueId); }
+        public static boolean hasInsight(String insightId) { return comprehendedInsights.contains(insightId); }
+        public static boolean insightActive(String insightId) { return activeInsights.contains(insightId); }
+        public static Set<String> comprehendedInsights() { return comprehendedInsights; }
+        public static Set<String> activeInsights() { return activeInsights; }
 
         /**
          * 检查术是否已解锁（客户端版本）

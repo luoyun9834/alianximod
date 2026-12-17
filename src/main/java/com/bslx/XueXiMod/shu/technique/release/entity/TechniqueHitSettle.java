@@ -14,6 +14,8 @@ import com.bslx.XueXiMod.shu.technique.release.fire.ElementDamageScope;
 import com.bslx.XueXiMod.shu.technique.release.cooperative.ObliqueSlashFpCue;
 import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.shu.technique.release.batch.ContactSweep;
+import com.bslx.XueXiMod.worldinteraction.WorldContacts;
+import com.bslx.XueXiMod.worldinteraction.ContactOcclusion;
 import com.bslx.XueXiMod.shu.technique.release.batch.HitVerdict;
 import com.bslx.XueXiMod.shu.technique.release.chain.PiercingQuota;
 import com.bslx.XueXiMod.shu.technique.release.domain.AttackEnchantmentContext;
@@ -51,6 +53,11 @@ final class TechniqueHitSettle {
         return hitEntity.casterUuid() == null || !hitEntity.casterUuid().equals(entity.getUUID());
     }
 
+    /** 几何遮挡用的可命中范围。不含间隔、共享钟和伤害账。 */
+    static boolean geometricTarget(TechniqueHitEntity hitEntity, LivingEntity entity) {
+        return canHit(hitEntity, entity) && acceptsTarget(hitEntity, entity);
+    }
+
     /**
      * 共享钟或本实体账本挡住时直接返回。持续接触按间隔记账，否则每个目标只进一次。
      * 爆裂命中只触发回调并移除；普通命中才进入伤害结算。
@@ -64,6 +71,7 @@ final class TechniqueHitSettle {
         if (!acceptsTarget(hitEntity, target)) {
             return;
         }
+        noteGeometry(hitEntity, target);
         if (hitEntity.hitClock != null
                 && hitEntity.hitClock.occupied(target.getUUID(), level.getGameTime(), hitEntity.hitInterval)) {
             return;
@@ -290,6 +298,7 @@ final class TechniqueHitSettle {
             if (contact.blockHit() != null && contact.blockHit().getDirection() != null) {
                 hitEntity.rememberContact(contact.point(), outwardFace(contact.blockHit().getDirection()));
             }
+            WorldContacts.releaseAlong(hitEntity, level, fromPoint, hitEntity.position(), contact.blockHit());
             expireTerrain(hitEntity, level, contact.point());
             return true;
         }
@@ -305,6 +314,8 @@ final class TechniqueHitSettle {
             hitEntity.rejectedTargets.add(target.getUUID());
             return sweepEarliest(hitEntity, level);
         }
+        Vec3 seenPoint = contact.point() == null ? target.getBoundingBox().getCenter() : contact.point();
+        hitEntity.noteOcclusionDistance(fromPoint.distanceToSqr(seenPoint));
         if (quota != null && quota.acceptedCount() > 0 && !hitEntity.hitOnce.contains(target.getUUID())
                 && quota.stopped()) {
             onExpire(hitEntity, level);
@@ -414,6 +425,21 @@ final class TechniqueHitSettle {
         return hitEntity.occlusion == null || hitEntity.occlusion.allows(target.getUUID());
     }
 
+    /** 合法几何先记距离。共享钟、间隔、一次性账本和待结算都还没看。 */
+    private static void noteGeometry(TechniqueHitEntity hitEntity, LivingEntity target) {
+        if (hitEntity == null || target == null || target.getBoundingBox() == null) {
+            return;
+        }
+        Vec3 from = hitEntity.previousPosition() != null ? hitEntity.previousPosition() : hitEntity.position();
+        Vec3 to = hitEntity.position();
+        AABB box = target.getBoundingBox();
+        double distance = ContactOcclusion.segmentHitSqr(from, to, box, 0.0D, 0.0D);
+        if (distance == Double.POSITIVE_INFINITY) {
+            distance = ContactOcclusion.closestSqr(from, box);
+        }
+        hitEntity.noteOcclusionDistance(distance);
+    }
+
     /** 有共享账本时只记录捕获的附带效果。没有账本才当场确认伤害，正伤被接受后才施加。 */
     private static void settleFlow(TechniqueHitEntity hitEntity, LivingEntity target) {
         long settleStart = PerformanceRecorder.begin();
@@ -510,6 +536,7 @@ final class TechniqueHitSettle {
                 && carrierVerdict.continues()) {
             hitEntity.batchFollow.onVerdict(carrierVerdict, sweepPoint, hitEntity.forward(), null);
         }
+        WorldContacts.dispatchAfterTerrain(hitEntity, level);
         onExpire(hitEntity, level);
     }
 

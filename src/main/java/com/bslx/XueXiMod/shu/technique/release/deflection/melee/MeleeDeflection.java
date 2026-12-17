@@ -79,14 +79,16 @@ public final class MeleeDeflection {
      */
     public static GuardSkipMark.Hold handoff(Entity attacker, Entity target) {
         Pending pending = matching(attacker, target);
-        if (pending == null || pending.claimHold == null || pending.claimHanded) {
+        if (pending == null || pending.claimReservation == null || pending.claimHanded) {
             return null;
         }
-        if (!GuardSkipMark.handoff(pending.claimHold)) {
+        GuardSkipMark.Hold handed = GuardSkipMark.handoff(pending.claimReservation, target, pending.source);
+        if (handed == null) {
             return null;
         }
         pending.claimHanded = true;
-        return pending.claimHold;
+        pending.claimReservation = handed;
+        return handed;
     }
 
     /**
@@ -234,7 +236,8 @@ public final class MeleeDeflection {
         }
         if (PriorityStrikeClaims.claim(new IncomingStrikeOffer(victim, attacker, token.pending.source,
                 token.pending.rawDamage, IncomingStrikeOffer.Kind.MELEE, false))) {
-            token.pending.claimHold = GuardSkipMark.reserve(victim, token.pending.source, -1.0F);
+            GuardSkipMark.stage(victim, token.pending.source, -1.0F);
+            token.pending.claimReservation = GuardSkipMark.stagedReservation();
             return;
         }
         if (!(attacker.level() instanceof ServerLevel serverLevel) || serverLevel.isClientSide()) {
@@ -321,8 +324,10 @@ public final class MeleeDeflection {
             return;
         }
         if (pending.booking == null) {
-            GuardSkipMark.release(pending.claimHold);
-            pending.claimHold = null;
+            if (!pending.claimHanded) {
+                GuardSkipMark.release(pending.claimReservation);
+                pending.claimReservation = null;
+            }
             pending.closed = true;
             pending.retired = true;
             removeFrame(pending);
@@ -373,7 +378,7 @@ public final class MeleeDeflection {
         private DeflectionService.Transaction booking;
         private DeflectionHost host;
         private Vec3 incoming;
-        private GuardSkipMark.Hold claimHold;
+        private GuardSkipMark.Hold claimReservation;
         private boolean claimHanded;
         private boolean closed;
         private boolean retired;

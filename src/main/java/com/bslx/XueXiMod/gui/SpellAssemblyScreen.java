@@ -1,6 +1,10 @@
 package com.bslx.XueXiMod.gui;
 
 import com.bslx.XueXiMod.XueXiMod;
+import com.bslx.XueXiMod.client.CastCooldownClient;
+import com.bslx.XueXiMod.client.CastCooldownDisplay;
+import com.bslx.XueXiMod.client.CastCooldownEvents;
+import com.bslx.XueXiMod.gui.RetiredAssembly;
 import com.bslx.XueXiMod.item.SkillStoneItem;
 import com.bslx.XueXiMod.network.BoundSkillSyncPacket;
 import com.bslx.XueXiMod.network.HeldSwordGate;
@@ -84,6 +88,9 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
         this.actionButton = Button.builder(Component.literal("取回"), pressed -> {
             if (this.minecraft != null && this.minecraft.gameMode != null) {
                 int buttonId = this.menu.peachMixed() ? PeachMixedChain.SLOTS : this.selectedGear;
+                if (this.menu.historicalReady(this.selectedGear)) {
+                    buttonId = this.selectedGear;
+                }
                 this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, buttonId);
             }
         }).bounds(0, 0, 52, 16).build();
@@ -133,6 +140,23 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
             drawCorners(graphics, this.leftPos + selected.x, this.topPos + selected.y, 16, GREEN);
         }
         renderHoverCard(graphics, mouseX, mouseY);
+    }
+
+    /** 前景坐标已经平移到面板左上角，只覆盖当前主手链上的独立冷却格。 */
+    public void paintCooldownMasks(GuiGraphics graphics) {
+        int logicalSlot = this.menu.swordChains() ? this.currentChain : 0;
+        CastCooldownDisplay.Assembly cooldowns = CastCooldownClient.assembly(logicalSlot, this.menu.staff(), this.menu.peachMixed());
+        for (int assemblySlot : cooldowns.originalSlots()) {
+            int gearIndex = cooldowns.gearIndex(assemblySlot);
+            if (gearIndex < 0 || gearIndex >= this.menu.gearSlotCount()) {
+                continue;
+            }
+            Slot slot = gearSlot(gearIndex);
+            SkillStoneData stone = slot.hasItem() ? SkillStoneItem.getData(slot.getItem()) : null;
+            if (stone != null) {
+                CastCooldownEvents.paint(graphics, slot.x, slot.y, 16, cooldowns.gearCell(assemblySlot, stone.getTechnique()));
+            }
+        }
     }
 
     @Override
@@ -205,7 +229,9 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
             return;
         }
         boolean retrieve = !this.menu.peachMixed() && this.menu.retrievalReady(this.selectedGear);
-        boolean release = this.menu.peachMixed();
+        boolean historical = this.menu.historicalReady(this.selectedGear);
+        boolean release = this.menu.peachMixed() && !historical;
+        retrieve = retrieve || historical;
         this.actionButton.visible = retrieve || release;
         this.actionButton.active = retrieve || release;
         this.actionButton.setMessage(Component.literal(release ? "解除" : "取回"));
@@ -234,7 +260,13 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
         graphics.drawString(this.font, "背包", left + SpellAssemblyMenu.DRAWER_X + 12, top + SpellAssemblyMenu.DRAWER_Y + 3, TEXT, false);
         drawDetail(graphics, left, top);
         graphics.drawString(this.font, "左键 拿起移位    Shift + 左键 退回收纳", left + 28, top + 250, MUTED, false);
-        if (this.actionButton != null && this.actionButton.visible && !this.menu.peachMixed()) {
+        if (this.actionButton != null && this.actionButton.visible && this.menu.historicalReady(this.selectedGear)) {
+            graphics.drawString(this.font, Component.translatable("gui.xueximod.assembly.retrieve_hint"),
+                    left + 28, top + 262, 0xFFFFCC88, false);
+        }
+        if (this.actionButton != null && this.actionButton.visible && !this.menu.peachMixed()
+                && this.menu.retrievalReady(this.selectedGear)
+                && !this.menu.historicalReady(this.selectedGear)) {
             graphics.drawString(this.font, HeldSwordGate.STAFF_HINT, left + 28, top + 262, 0xFFFFCC88, false);
         }
     }
@@ -251,6 +283,10 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
                 graphics.drawString(this.font, "当前剑技  " + this.font.plainSubstrByWidth(name, 150), left + 22, top + 44, TEXT, false);
                 drawCount(graphics, filled(this.currentChain * Skill.CHAIN_LIMIT, Skill.CHAIN_LIMIT), Skill.CHAIN_LIMIT, left, top);
             }
+            if (retiredVisible(this.currentChain)) {
+                graphics.drawString(this.font, Component.translatable(RetiredAssembly.RETRIEVE_FIRST),
+                        left + 22, top + 56, 0xFFFFCC88, false);
+            }
             for (int chain = 0; chain < CHAIN_KEYS.length; chain++) {
                 Slot slot = gearSlot(chain * Skill.CHAIN_LIMIT);
                 int color = chain == this.currentChain ? TEXT : MUTED;
@@ -259,6 +295,10 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
             return;
         }
         graphics.drawString(this.font, this.menu.peachMixed() ? "当前混合链" : "当前施法链", left + 22, top + 44, TEXT, false);
+        if (this.menu.peachMixed() && retiredVisible(-1)) {
+            graphics.drawString(this.font, Component.translatable(RetiredAssembly.RETRIEVE_FIRST),
+                    left + 22, top + 56, 0xFFFFCC88, false);
+        }
         drawCount(graphics, filled(0, this.menu.gearSlotCount()), this.menu.gearSlotCount(), left, top);
         if (this.menu.gearRows() > 1) {
             graphics.drawString(this.font, "阅读顺序", left + 236, top + 66, BLUE, false);
@@ -273,6 +313,18 @@ public class SpellAssemblyScreen extends AbstractContainerScreen<SpellAssemblyMe
     private void drawCount(GuiGraphics graphics, int filled, int capacity, int left, int top) {
         String count = filled + " / " + capacity + " 格";
         graphics.drawString(this.font, count, left + 300 - this.font.width(count), top + 44, BLUE, false);
+    }
+
+    private boolean retiredVisible(int chain) {
+        int start = chain < 0 ? 0 : chain * Skill.CHAIN_LIMIT;
+        int end = chain < 0 ? this.menu.gearSlotCount() : Math.min(this.menu.gearSlotCount(), start + Skill.CHAIN_LIMIT);
+        for (int index = start; index < end; index++) {
+            SkillStoneData data = SkillStoneItem.getData(gearSlot(index).getItem());
+            if (data != null && RetiredAssembly.retired(data.getTechnique())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void drawGearNumbers(GuiGraphics graphics, int left, int top) {

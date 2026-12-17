@@ -85,6 +85,10 @@ import java.util.function.Consumer;
 import com.bslx.XueXiMod.shu.technique.release.sword.SwordLightProfile;
 import com.bslx.XueXiMod.visual.sword.FlyingEdgeV2Layout;
 import com.bslx.XueXiMod.visual.sword.CondensedEdgeV8Layout;
+import com.bslx.XueXiMod.worldinteraction.WorldContacts;
+import com.bslx.XueXiMod.worldinteraction.HeatPlans;
+import com.bslx.XueXiMod.worldinteraction.WorldSources;
+import com.bslx.XueXiMod.worldinteraction.ContactOcclusion;
 
 /**
  * 命中实体。生成规格在 {@link #applySpec} 装配；每 tick 先运动，再按命中盒或最早扫掠交给结算。
@@ -207,6 +211,13 @@ public class TechniqueHitEntity extends Entity {
     boolean childInstance;
     boolean rootHeld;
     int branchOrdinal;
+    int worldMemberOrdinal = -1;
+    boolean worldManual = true;
+    boolean worldContactSpent;
+    long worldContactBeat = Long.MIN_VALUE;
+    private HeatPlans.Focus beamFocus;
+    private double geometricOcclusionSqr = Double.POSITIVE_INFINITY;
+    private BlockHitResult deferredSupport;
     int bodyScaledBase;
     int legacyFixedPoints;
     @Nullable
@@ -228,6 +239,7 @@ public class TechniqueHitEntity extends Entity {
     private boolean automaticLifetime;
     /** 宿主组尚未整组成功时不结算伤害。旧路径保持关闭。 */
     private boolean pendingActivation;
+    private Runnable pendingHeatRing;
     @Nullable
     /** 弧带冻结后的几何。有它时不再走普通运动和命中盒。 */
     private ArcBandSnapshot arcSnapshot;
@@ -509,6 +521,7 @@ public class TechniqueHitEntity extends Entity {
             return;
         }
         this.previousPosition = this.position();
+        this.geometricOcclusionSqr = Double.POSITIVE_INFINITY;
         if (this.age == Integer.MAX_VALUE) {
             if (!this.sharedResponseWindow) {
                 TechniqueHitSettle.expireLifetime(this, level);
@@ -608,24 +621,8 @@ public class TechniqueHitEntity extends Entity {
                 com.bslx.XueXiMod.shu.technique.release.water.consume.ConsumableHit.finish(this.getCaster());
             }
         }
-        boolean clipTerrain = this.burstOnImpact || (this.retainFlightAfterEntity && this.flightHeld);
-        if (clipTerrain && !this.isRemoved() && this.previousPosition != null) {
-            long clipStart = PerformanceRecorder.begin();
-            BlockHitResult blockHit;
-            try {
-                blockHit = level.clip(new ClipContext(
-                        this.previousPosition, this.position(),
-                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
-            } finally {
-                PerformanceRecorder.end(PerfMetric.BLOCK_CLIP, clipStart);
-            }
-            if (blockHit.getType() == HitResult.Type.BLOCK) {
-                if (blockHit.getDirection() != null) {
-                    this.rememberContact(blockHit.getLocation(), outwardBlockFace(blockHit.getDirection()));
-                }
-                TechniqueHitSettle.expireTerrain(this, level, blockHit.getLocation());
-                return;
-            }
+        if (this.centered && !this.isRemoved()) {
+            this.previousPosition = this.position();
         }
         int lifeTicks = this.lifetime();
         boolean lifeEnded;
@@ -634,6 +631,49 @@ public class TechniqueHitEntity extends Entity {
         } else {
             int expiryTick = ReleaseInput.expiryTick(0, lifeTicks);
             lifeEnded = ReleaseInput.hasExpired(this.age, expiryTick);
+        }
+        double traveled = this.previousPosition == null || this.position() == null
+                ? Double.POSITIVE_INFINITY : this.previousPosition.distanceToSqr(this.position());
+        boolean stationary = this.declaresWorldContact() && !this.beam
+                && WorldContacts.stationaryShape(false, traveled, this.length(), this.width(), this.height());
+        if (stationary && !lifeEnded && !this.isRemoved()) {
+            WorldContacts.sampleStationary(this, level, false);
+        } else if (!this.isRemoved()) {
+            if (this.beam && !lifeEnded) {
+                this.touchBeam(level);
+            }
+            boolean mainClip = !stationary && (this.burstOnImpact || (this.retainFlightAfterEntity && this.flightHeld));
+            boolean contactClip = !stationary && this.declaresWorldContact() && this.worldContactOpen()
+                    && !this.beam && !this.centered;
+            if ((mainClip || contactClip) && this.previousPosition != null) {
+                boolean contactReady = !contactClip || ContactOcclusion.loadedBetween(
+                        this.previousPosition, this.position(), level::isLoaded);
+                if (mainClip || contactReady) {
+                    long clipStart = PerformanceRecorder.begin();
+                    BlockHitResult blockHit;
+                    try {
+                        blockHit = level.clip(new ClipContext(
+                                this.previousPosition, this.position(),
+                                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
+                    } finally {
+                        PerformanceRecorder.end(PerfMetric.BLOCK_CLIP, clipStart);
+                    }
+                    if (blockHit.getType() == HitResult.Type.BLOCK) {
+                        if (mainClip && blockHit.getDirection() != null) {
+                            this.rememberContact(blockHit.getLocation(), outwardBlockFace(blockHit.getDirection()));
+                        }
+                        if (contactReady) {
+                            WorldContacts.releaseAlong(this, level, this.previousPosition, this.position(), blockHit);
+                        }
+                        if (mainClip) {
+                            TechniqueHitSettle.expireTerrain(this, level, blockHit.getLocation());
+                            return;
+                        }
+                    } else if (contactReady) {
+                        WorldContacts.releaseAlong(this, level, this.previousPosition, this.position(), null);
+                    }
+                }
+            }
         }
         if (lifeEnded && !(this.retainFlightAfterEntity && this.flightHeld)) {
             if (!this.sharedResponseWindow) {
@@ -661,6 +701,15 @@ public class TechniqueHitEntity extends Entity {
         this.pendingActivation = true;
     }
 
+    /** 未完整提交的宿主组会直接丢弃，不允许静默体提前留下热地。 */
+    public void onRingActivation(Runnable sweep) {
+        if (pendingActivation) {
+            pendingHeatRing = sweep;
+        } else if (!isRemoved()) {
+            sweep.run();
+        }
+    }
+
     /** 解除暂挂。弧带补上出生时刻，静止贴图也在这里记出生。 */
     public void releaseActivation() {
         this.pendingActivation = false;
@@ -671,6 +720,9 @@ public class TechniqueHitEntity extends Entity {
             }
         }
         this.stampStillBirth();
+        Runnable sweep = pendingHeatRing;
+        pendingHeatRing = null;
+        if (sweep != null && !isRemoved()) sweep.run();
     }
 
     /** 本地快照或同步串任一存在都算弧带。 */
@@ -877,6 +929,8 @@ public class TechniqueHitEntity extends Entity {
         this.resourceCommit = spec.resourceCommit;
         this.childInstance = spec.childInstance;
         this.branchOrdinal = spec.branchOrdinal;
+        this.worldMemberOrdinal = spec.worldMemberOrdinal;
+        this.worldManual = spec.worldManual;
         this.bodyScaledBase = spec.bodyScaledBase;
         this.legacyFixedPoints = spec.legacyFixedPoints;
         this.resourceLoad = spec.resourceLoad == null ? ResourceEnchantLoad.EMPTY : spec.resourceLoad;
@@ -1473,6 +1527,169 @@ public class TechniqueHitEntity extends Entity {
 
     public String getTechniqueId() {
         return this.entityData.get(DATA_TECHNIQUE_ID);
+    }
+
+    /** 独立施放成员。没有发布序号时保持 -1，由接触来源退回这一发。 */
+    public int worldMemberOrdinal() {
+        return this.worldMemberOrdinal;
+    }
+
+    /** 生成当时留下的直接施放标记。自动轮和分身响应为假。 */
+    public boolean worldManual() {
+        return this.worldManual;
+    }
+
+    /** 成员来源优先取训练根，没有时用资源释放根。字段仍不公开。 */
+    public UUID sourceCastId() {
+        return this.trainingCastId != null ? this.trainingCastId : this.rootCastId;
+    }
+
+    /** 是否带着继承来的种火。本体产种点数仍交给原判断。 */
+    public boolean inheritedSeedSow() {
+        return WorldSources.seeded(this.resourceLoad, this.settleSeedPoints, this.bodyScaledBase);
+    }
+
+    private boolean declaresWorldContact() {
+        ReleaseDefinition definition = ReleaseRegistry.get(this.getTechniqueId());
+        return definition != null && definition.volumeContact();
+    }
+
+    /** 这一发已经完成一次真实地形接触。复制体各自记录，不改伤害账。 */
+    public boolean worldContactSpent() {
+        return this.worldContactSpent;
+    }
+
+    /** 记下这一发已经触地。重复碰撞不再派发。 */
+    public void spendWorldContact() {
+        this.worldContactSpent = true;
+        if (this.level() instanceof ServerLevel level) {
+            this.worldContactBeat = level.getGameTime();
+        }
+    }
+
+    /** 持续光束按自己的命中节拍重新允许触地。一次性弹丸保持一次。 */
+    public boolean worldContactOpen() {
+        boolean levelKnown = this.level() instanceof ServerLevel;
+        long elapsed = levelKnown ? ((ServerLevel) this.level()).getGameTime() - this.worldContactBeat : 0L;
+        return ContactOcclusion.contactOpen(this.worldContactSpent, this.beam, this.hitInterval, levelKnown, elapsed);
+    }
+
+    /** 普通金针和分裂火球碰到活物后不再补后面的矿或水。光束和贯穿不关死。 */
+    public boolean sealsBehindEntity() {
+        return ContactOcclusion.sealsBehindEntity(this.beam, this.centered, this.persistentFlow, this.hitInterval,
+                this.pierceQuota != null || this.retainAfterEntityHit, this.retainFlightAfterEntity);
+    }
+
+    /** 这一拍已经打中活物。静止体据此不再起垄。 */
+    public boolean struckLiving() {
+        return !this.hitOnce.isEmpty();
+    }
+
+    /** 只量这一拍已经打中的活物。更早的命中不挡后面的新路径。 */
+    public double nearestEntityDistanceSqr(Vec3 from) {
+        return ContactOcclusion.occlusionSqr(this.geometricOcclusionSqr, this.damageTimeSqr());
+    }
+
+    /** 间隔和账本之前记下的交会。未声明触地的术式不记。 */
+    public void noteOcclusionDistance(double distanceSqr) {
+        if (!this.declaresWorldContact() || !Double.isFinite(distanceSqr) || distanceSqr < 0.0D) {
+            return;
+        }
+        if (distanceSqr < this.geometricOcclusionSqr) {
+            this.geometricOcclusionSqr = distanceSqr;
+        }
+    }
+
+    /**
+     * 再按当前线段量一次可命中实体。光束和同距的墙都走这里。
+     * 返回值只保留几何，伤害时间戳不能把空几何补成遮挡。
+     */
+    public double measureOcclusion(ServerLevel level, Vec3 from, Vec3 to) {
+        if (this.declaresWorldContact() && level != null && from != null && to != null) {
+            this.noteOcclusionDistance(this.segmentOcclusion(level, from, to));
+        }
+        return ContactOcclusion.occlusionSqr(this.geometricOcclusionSqr, this.damageTimeSqr());
+    }
+
+    private double segmentOcclusion(ServerLevel level, Vec3 from, Vec3 to) {
+        AABB broad = this.hitbox == null ? new AABB(from, to).inflate(1.0D) : this.hitbox.broadPhase(this);
+        List<LivingEntity> targets = LivingCandidateQueries.entityQuery(level, broad,
+                entity -> TechniqueHitSettle.geometricTarget(this, entity));
+        double across = this.beam || this.sizedSweep ? Math.max(this.width(), 0.0D) * 0.5D : 0.05D;
+        double up = this.beam || this.sizedSweep ? Math.max(this.height(), 0.0D) * 0.5D : 0.05D;
+        double best = Double.POSITIVE_INFINITY;
+        for (LivingEntity target : targets) {
+            if (target == null) {
+                continue;
+            }
+            double distance = ContactOcclusion.segmentHitSqr(from, to, target.getBoundingBox(), across, up);
+            if (distance < best) {
+                best = distance;
+            }
+        }
+        return best;
+    }
+
+    /** 旧的伤害信号。只交给纯规则丢弃，不能单独当距离。 */
+    private double damageTimeSqr() {
+        if (!(this.level() instanceof ServerLevel level)) {
+            return Double.POSITIVE_INFINITY;
+        }
+        long now = level.getGameTime();
+        for (Long tick : this.lastHitTick.values()) {
+            if (tick != null && tick.longValue() == now) {
+                return 0.0D;
+            }
+        }
+        if (this.hitInterval <= 0 && !this.hitOnce.isEmpty()) {
+            return 0.0D;
+        }
+        return Double.POSITIVE_INFINITY;
+    }
+
+    /** 只留下原承托顶面，供改地后的有限复核。 */
+    public void keepDeferredSupport(BlockHitResult hit) {
+        if (WorldContacts.supportingTop(hit)) {
+            this.deferredSupport = hit;
+        }
+    }
+
+    public BlockHitResult deferredSupport() {
+        return this.deferredSupport;
+    }
+
+    public void clearDeferredSupport() {
+        this.deferredSupport = null;
+    }
+
+    /** 光束按当前长度裁剪。水和实心谁先谁算，不再用到期伪造。 */
+    private void touchBeam(ServerLevel level) {
+        ReleaseDefinition definition = ReleaseRegistry.get(this.getTechniqueId());
+        if (definition == null || !definition.volumeContact()
+                || (!this.worldContactOpen() && (beamFocus == null || !beamFocus.tracking()))) {
+            return;
+        }
+        if (definition.heatFocus() && beamFocus == null) {
+            beamFocus = new HeatPlans.Focus(this.lifetime());
+        }
+        if (this.position() == null || this.forward == null || this.forward.lengthSqr() < 1.0E-8D
+                || !Double.isFinite(this.length()) || this.length() <= 0.0D) {
+            if (beamFocus != null) beamFocus.reset();
+            return;
+        }
+        Vec3 start = this.position();
+        Vec3 end = start.add(this.forward.normalize().scale(Math.max(this.length(), 0.0D)));
+        if (definition.heatFocus()) {
+            WorldContacts.focusBeam(this, level, start, end, beamFocus, this.hitInterval);
+            return;
+        }
+        if (!ContactOcclusion.loadedBetween(start, end, level::isLoaded)) {
+            return;
+        }
+        BlockHitResult blockHit = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, this));
+        BlockHitResult solid = blockHit.getType() == HitResult.Type.BLOCK ? blockHit : null;
+        WorldContacts.releaseAlong(this, level, start, end, solid);
     }
 
     public int getVisual() {

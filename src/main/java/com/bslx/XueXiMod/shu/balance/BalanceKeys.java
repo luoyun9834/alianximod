@@ -13,6 +13,9 @@ public final class BalanceKeys {
     public static final String COOLDOWN_MULTIPLIER = "cooldownMultiplier";
     public static final String MANA_COST = "manaCost";
     public static final String COOLDOWN_TICKS = "cooldownTicks";
+    public static final String CARRIER_GAP_TICKS = "carrierGapTicks";
+    public static final String MINIMUM_GAP_TICKS = "minimumGapTicks";
+    public static final String LIFETIME_BUFFER_TICKS = "lifetimeBufferTicks";
 
     public static final String LIFETIME_TICKS = "lifetimeTicks";
     public static final String MOTION_SPEED = "motionSpeed";

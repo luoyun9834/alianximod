@@ -129,7 +129,7 @@ public final class PlayerAnimTempoCutCheck {
     private static void serverEntryStaysOffOldPackets() throws Exception {
         String network = Files.readString(Path.of("src/main/java/com/bslx/XueXiMod/network/ModNetwork.java"));
         String skillUse = Files.readString(Path.of("src/main/java/com/bslx/XueXiMod/network/SkillUsePacket.java"));
-        check(network.contains("PROTOCOL_VERSION = \"24\""), "协议版本已递增");
+        check(network.contains("PROTOCOL_VERSION = \"25\""), "协议版本已递增");
         check(network.contains("PlayerAnimSyncS2CPacket.register(CHANNEL, 43)"), "新指令走现有通道");
         check(!skillUse.contains("PlayerAnimServer") && !skillUse.contains("PlayerAnimSyncS2CPacket"),
                 "旧释放包没有双播新动作");

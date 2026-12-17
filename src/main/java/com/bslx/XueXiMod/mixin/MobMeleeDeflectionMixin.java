@@ -31,11 +31,11 @@ public abstract class MobMeleeDeflectionMixin {
         GuardSkipMark.Hold claimFrame = null;
         try {
             MeleeDeflection.noteRawDamage(attacker, target, amount, source);
-            claimFrame = MeleeDeflection.handoff(attacker, target);
             if (MeleeDeflection.cancelCommitted(attacker, target)
                     || SwordGuardEffect.parryActualMelee(attacker, target)) {
                 return false;
             }
+            claimFrame = MeleeDeflection.handoff(attacker, target);
             return target.hurt(source, amount);
         } finally {
             GuardSkipMark.release(claimFrame);

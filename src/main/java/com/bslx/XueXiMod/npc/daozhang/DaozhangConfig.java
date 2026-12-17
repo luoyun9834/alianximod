@@ -123,6 +123,19 @@ public final class DaozhangConfig {
             .comment("潮印兑现时交给水线的水势。")
             .defineInRange("daozhang.tideMomentum", 2.0D, 0.0D, 1000.0D);
 
+    public static final ForgeConfigSpec.IntValue HEALTH_STEP = growth("healthStep", 2, 1, 20, "每次固本增加的生命点");
+    public static final ForgeConfigSpec.IntValue MORTAL_MANA = growth("mortalMana", 40, 1, 1000, "凡胎每次拓海法力");
+    public static final ForgeConfigSpec.IntValue MYSTIC_MANA = growth("mysticMana", 60, 1, 1000, "通玄每次拓海法力");
+    public static final ForgeConfigSpec.IntValue ADVANCED_MANA = growth("advancedMana", 90, 1, 1000, "化境每次拓海法力");
+    public static final ForgeConfigSpec.IntValue BASE_REGEN = growth("baseRegen", 5, 0, 100, "基础法力每秒回复");
+    public static final ForgeConfigSpec.IntValue REGEN_STEP = growth("regenStep", 1, 0, 100, "每完成一阶拓海增加的每秒回复");
+    public static final ForgeConfigSpec.IntValue REST_DELAY = growth("restTicks", 100, 1, 1200, "调息等待刻数");
+    public static final ForgeConfigSpec.IntValue REST_PERCENT = growth("restPercent", 3, 0, 100, "每秒额外回复人物上限的百分数");
+
+    private static ForgeConfigSpec.IntValue growth(String key, int value, int lowerBound, int upperBound, String unit) {
+        return BUILDER.comment(unit).defineInRange("daozhang.growth." + key, value, lowerBound, upperBound);
+    }
+
     public static final ForgeConfigSpec SPEC = buildSpec();
 
     private DaozhangConfig() {

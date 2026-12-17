@@ -28,6 +28,7 @@ import com.bslx.XueXiMod.shu.technique.release.capture.CaptureCarrierCheck;
 import com.bslx.XueXiMod.shu.technique.release.capture.CaptureCarrierDecision;
 import com.bslx.XueXiMod.shu.technique.release.capture.CaptureReactions;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.network.FriendlyByteBuf;
 import com.bslx.XueXiMod.skill.Skill;
 import com.bslx.XueXiMod.skill.SkillType;
@@ -44,6 +45,7 @@ import net.minecraft.world.InteractionHand;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 玩家打开装配界面时的菜单。负责术式收纳、伞槽或四条剑技槽的摆放、过滤和写回。
@@ -76,6 +78,9 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
     private final int boundHotbar;
     private final ItemStack boundStaff;
     private final boolean[] preservedChain = new boolean[4];
+    private final boolean[] retrievalFrozen = new boolean[4];
+    private boolean peachRetrievalFrozen;
+    private boolean staffRetrievalFrozen;
     private boolean staffLocked;
     private boolean peachMixed;
     private boolean suppress;
@@ -365,35 +370,60 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                 }
                 return;
             }
-            List<StaffSkills.Entry> entries = StaffSkills.entries(boundStaff);
-            for (int entryIndex = 0; entryIndex < entries.size() && entryIndex < gearSlots; entryIndex++) {
-                int sourceSlot = entries.get(entryIndex).assemblySlot;
-                if (sourceSlot < 0 || sourceSlot >= gearSlots) {
-                    sourceSlot = entryIndex;
+            if (StaffSkills.holdsRetired(boundStaff)) {
+                fillRetiredStaff();
+            } else if (!placeStaff(StaffSkills.slottedEntries(boundStaff))) {
+                for (int gearIndex = 0; gearIndex < gearSlots; gearIndex++) {
+                    gear.setItem(gearIndex, ItemStack.EMPTY);
                 }
-                gear.setItem(sourceSlot, stone(entries.get(entryIndex).techniqueId, entries.get(entryIndex).embryo));
+                staffRetrievalFrozen = true;
             }
         } else if (player instanceof ServerPlayer serverPlayer) {
             if (peachMixed) {
                 fillPeach(serverPlayer);
             } else for (int slot = 0; slot < 4; slot++) {
-                Skill skill = PlayerBoundSkills.get(serverPlayer, slot);
-                if (skill == null) {
+                CompoundTag raw = rawBoundSkill(serverPlayer, slot);
+                if (raw == null) {
                     continue;
                 }
-                List<Technique> techniques = skill.getTechniques();
-                List<ShuAttribute> embryos = skill.getEmbryos();
+                ListTag techniques = raw.getList("Techniques", net.minecraft.nbt.Tag.TAG_COMPOUND);
                 if (techniques.size() > Skill.CHAIN_LIMIT) {
                     preservedChain[slot] = true;
                     continue;
                 }
-                for (int techniqueIndex = 0; techniqueIndex < techniques.size() && techniqueIndex < Skill.CHAIN_LIMIT; techniqueIndex++) {
-                    ShuAttribute embryo = techniqueIndex < embryos.size() ? embryos.get(techniqueIndex) : ShuAttribute.NONE;
-                    int sourceSlot = skill.assemblySlot(techniqueIndex);
-                    if (sourceSlot < 0 || sourceSlot >= Skill.CHAIN_LIMIT) {
-                        sourceSlot = techniqueIndex;
+                RetiredAssembly.Retrieval retrieval = swordRetrieval(raw);
+                if (retrieval == null) {
+                    clearChain(slot);
+                    retrievalFrozen[slot] = true;
+                    continue;
+                }
+                boolean retiredVisible = false;
+                boolean collision = false;
+                for (int sourceSlot = 0; sourceSlot < Skill.CHAIN_LIMIT; sourceSlot++) {
+                    int source = retrieval.source(sourceSlot);
+                    if (source < 0) {
+                        continue;
                     }
-                    gear.setItem(slot * Skill.CHAIN_LIMIT + sourceSlot, stone(techniques.get(techniqueIndex).getId(), embryo));
+                    CompoundTag entry = retrieval.stored().getCompound(source);
+                    Technique listed = TechniqueManager.getById(entry.getString("Id"));
+                    boolean retired = RetiredAssembly.retired(listed);
+                    if (listed == null || (!retired && !TechniqueAccess.allowsPlayerUse(listed))) {
+                        collision = true;
+                        break;
+                    }
+                    if (!gear.getItem(slot * Skill.CHAIN_LIMIT + sourceSlot).isEmpty()) {
+                        collision = true;
+                        break;
+                    }
+                    gear.setItem(slot * Skill.CHAIN_LIMIT + sourceSlot,
+                            stone(listed.getId(), ShuAttribute.fromId(entry.getString("Embryo"))));
+                    retiredVisible |= retired;
+                }
+                if (collision || (retiredVisible && !safeSwordRetrieval(serverPlayer, slot))) {
+                    clearChain(slot);
+                    retrievalFrozen[slot] = true;
+                } else if (retiredVisible) {
+                    retrievalFrozen[slot] = true;
                 }
             }
         }
@@ -401,10 +431,16 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
     }
 
     private void fillPeach(ServerPlayer serverPlayer) {
-        Skill skill = PeachMixedChain.read(serverPlayer);
+        CompoundTag root = serverPlayer.getPersistentData().getCompound("xueximod_peach_mixed_chain");
+        if (PeachMixedChain.storedRetired(root) && PeachMixedChain.retrieval(root) == null) {
+            peachRetrievalFrozen = true;
+            return;
+        }
+        Skill skill = PeachMixedChain.visible(root);
         if (skill == null) {
             return;
         }
+        boolean retiredVisible = false;
         List<Technique> techniques = skill.getTechniques();
         List<ShuAttribute> embryos = skill.getEmbryos();
         for (int index = 0; index < techniques.size() && index < PeachMixedChain.SLOTS; index++) {
@@ -412,9 +448,101 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             if (slot < 0 || slot >= PeachMixedChain.SLOTS) {
                 slot = index;
             }
+            if (!gear.getItem(slot).isEmpty()) {
+                clearPeach();
+                peachRetrievalFrozen = true;
+                return;
+            }
             ShuAttribute embryo = index < embryos.size() ? embryos.get(index) : ShuAttribute.NONE;
             gear.setItem(slot, stone(techniques.get(index).getId(), embryo));
+            retiredVisible |= RetiredAssembly.retired(techniques.get(index));
         }
+        if (retiredVisible) {
+            peachRetrievalFrozen = true;
+        }
+        if (retiredVisible && PeachMixedChain.retrieval(root) == null) {
+            clearPeach();
+            peachRetrievalFrozen = true;
+        }
+    }
+
+    private void clearChain(int chain) {
+        for (int slotIndex = 0; slotIndex < Skill.CHAIN_LIMIT; slotIndex++) {
+            gear.setItem(chain * Skill.CHAIN_LIMIT + slotIndex, ItemStack.EMPTY);
+        }
+    }
+
+    private void clearPeach() {
+        for (int slot = 0; slot < PeachMixedChain.SLOTS; slot++) {
+            gear.setItem(slot, ItemStack.EMPTY);
+        }
+    }
+
+    /** 退役石按原始格显示。槽位重复或越界时不显示，也不允许改写。 */
+    private void fillRetiredStaff() {
+        List<StaffSkills.Entry> entries = StaffSkills.slottedEntries(boundStaff);
+        boolean unsafe = false;
+        for (StaffSkills.Entry entry : entries) {
+            Technique listed = TechniqueManager.getById(entry.techniqueId);
+            boolean retired = RetiredAssembly.retired(listed);
+            if (listed == null || (!retired && !TechniqueAccess.allowsPlayerUse(listed))) {
+                continue;
+            }
+            int sourceSlot = entry.assemblySlot;
+            if (sourceSlot < 0 || sourceSlot >= gearSlots || !gear.getItem(sourceSlot).isEmpty()) {
+                unsafe = true;
+                break;
+            }
+            gear.setItem(sourceSlot, stone(entry.techniqueId, entry.embryo));
+        }
+        if (unsafe) {
+            for (int gearIndex = 0; gearIndex < gearSlots; gearIndex++) {
+                gear.setItem(gearIndex, ItemStack.EMPTY);
+            }
+        }
+        staffRetrievalFrozen = true;
+    }
+
+    /** 按保存的装配格放上。重复或越界时返回失败，调用方清空并冻结写入。 */
+    private boolean placeStaff(List<StaffSkills.Entry> entries) {
+        for (StaffSkills.Entry entry : entries) {
+            int sourceSlot = entry.assemblySlot;
+            ItemStack icon = stone(entry.techniqueId, entry.embryo);
+            if (sourceSlot < 0 || sourceSlot >= gearSlots || icon.isEmpty() || !gear.getItem(sourceSlot).isEmpty()) {
+                return false;
+            }
+            gear.setItem(sourceSlot, icon);
+        }
+        return true;
+    }
+
+    private boolean safeSwordRetrieval(ServerPlayer serverPlayer, int chain) {
+        CompoundTag stored = rawBoundSkill(serverPlayer, chain);
+        return stored != null && swordRetrieval(stored) != null && visibleMatchesStored(stored, visibleStones(chain));
+    }
+
+    private static boolean visibleMatchesStored(CompoundTag stored, List<RetiredAssembly.Stone> visible) {
+        RetiredAssembly.Retrieval retrieval = swordRetrieval(stored);
+        if (retrieval == null || visible == null) {
+            return false;
+        }
+        Set<Integer> seen = new java.util.HashSet<>();
+        for (int slot = 0; slot < visible.size(); slot++) {
+            RetiredAssembly.Stone stone = visible.get(slot);
+            if (stone == null) {
+                continue;
+            }
+            int source = retrieval.source(slot);
+            if (source < 0 || !seen.add(source)) {
+                return false;
+            }
+            CompoundTag entry = retrieval.stored().getCompound(source);
+            if (!stone.id().equals(entry.getString("Id"))
+                    || stone.embryo() != ShuAttribute.fromId(entry.getString("Embryo"))) {
+                return false;
+            }
+        }
+        return seen.size() == retrieval.sources().size();
     }
 
     /** 先备好整份候选。伞一次替换；剑技四条都通过后才写入。跳过术法和被保留的长链。 */
@@ -429,6 +557,10 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             if (!boundStaffIntact()) {
                 serverPlayer.closeContainer();
                 return true;
+            }
+            if (staffRetrievalFrozen || StaffSkills.holdsRetired(boundStaff)) {
+                serverPlayer.displayClientMessage(Component.translatable(RetiredAssembly.RETRIEVE_FIRST), true);
+                return false;
             }
             List<StaffSkills.Entry> candidate = candidateReplacing(ItemStack.EMPTY, -1);
             boolean related = StaffSkills.captureEdit(boundStaff)
@@ -447,7 +579,7 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             Skill[] prepared = new Skill[4];
             boolean[] replace = new boolean[4];
             for (int slot = 0; slot < 4; slot++) {
-                if (preservedChain[slot]) {
+                if (preservedChain[slot] || retrievalFrozen[slot]) {
                     continue;
                 }
                 List<Technique> techniques = new ArrayList<>();
@@ -459,6 +591,12 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                         continue;
                     }
                     if (data.getTechnique().getType() == TechniqueType.MAGIC) {
+                        continue;
+                    }
+                    if (RetiredAssembly.retired(data.getTechnique())) {
+                        return false;
+                    }
+                    if (!TechniqueAccess.allowsPlayerUse(data.getTechnique())) {
                         continue;
                     }
                     techniques.add(data.getTechnique());
@@ -499,6 +637,11 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
     }
 
     private boolean writePeach(ServerPlayer serverPlayer) {
+        CompoundTag root = serverPlayer.getPersistentData().getCompound("xueximod_peach_mixed_chain");
+        if (peachRetrievalFrozen || PeachMixedChain.storedRetired(root)) {
+            serverPlayer.displayClientMessage(Component.translatable(RetiredAssembly.RETRIEVE_FIRST), true);
+            return false;
+        }
         List<Technique> techniques = new ArrayList<>();
         List<ShuAttribute> embryos = new ArrayList<>();
         List<Integer> slots = new ArrayList<>();
@@ -550,6 +693,9 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
 
     /** 检查这枚术式石能否放进指定装配槽。能放则返回空。 */
     private String rejectReason(ItemStack stack, int gearIndex) {
+        if (retrievalBlocked(gearIndex)) {
+            return Component.translatable(RetiredAssembly.RETRIEVE_FIRST).getString();
+        }
         SkillStoneData data = SkillStoneItem.getData(stack);
         if (data == null || data.getTechnique() == null) {
             return "无法装配：这不是术式石";
@@ -687,6 +833,9 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
                 }
                 continue;
             }
+            if (!TechniqueAccess.allowsPlayerUse(data.getTechnique())) {
+                continue;
+            }
             ShuAttribute embryo = data.getEmbryoAttribute() == null ? ShuAttribute.NONE : data.getEmbryoAttribute();
             candidate.add(new StaffSkills.Entry(data.getSpellId(), embryo, gearCursor));
         }
@@ -791,10 +940,25 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
 
     /** 伞上这一格是否该用单独取回，而不是普通拖出。 */
     public boolean retrievalReady(int gearIndex) {
+        if (historicalRetrievalReady(gearIndex)) {
+            return true;
+        }
         if (!staff || gearIndex < 0 || gearIndex >= gearSlots || !boundStaffIntact()) {
             return false;
         }
         return requiresRetrieval(gear.getItem(gearIndex));
+    }
+
+    public boolean historicalReady(int gearIndex) {
+        return historicalRetrievalReady(gearIndex);
+    }
+
+    private boolean historicalRetrievalReady(int gearIndex) {
+        if (gearIndex < 0 || gearIndex >= gearSlots) {
+            return false;
+        }
+        RetiredAssembly.Stone shown = stoneOf(gear.getItem(gearIndex));
+        return shown != null && RetiredAssembly.retired(shown.id());
     }
 
     /** 装配槽需要单独取回时返回它的下标，否则为 -1。 */
@@ -813,10 +977,235 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
             serverPlayer.closeContainer();
             return true;
         }
-        if (!(clickingPlayer instanceof ServerPlayer serverPlayer) || !staff || buttonId < 0 || buttonId >= gearSlots) {
+        if (!(clickingPlayer instanceof ServerPlayer serverPlayer) || buttonId < 0 || buttonId >= gearSlots) {
             return false;
         }
-        return retrieveLocked(serverPlayer, buttonId);
+        RetiredAssembly.Stone shown = stoneOf(gear.getItem(buttonId));
+        if (shown != null && RetiredAssembly.retired(shown.id())) {
+            return retrieveHistorical(serverPlayer, buttonId);
+        }
+        return staff && retrieveLocked(serverPlayer, buttonId);
+    }
+
+    /** 历史退役石每次只取一颗。放不下、重复或槽位对不上时，原链不变。 */
+    private boolean retrieveHistorical(ServerPlayer serverPlayer, int gearIndex) {
+        if (gearIndex < 0 || gearIndex >= gearSlots) {
+            return false;
+        }
+        RetiredAssembly.Stone shown = stoneOf(gear.getItem(gearIndex));
+        if (shown == null || !RetiredAssembly.retired(shown.id())) {
+            return false;
+        }
+        if (peachMixed) {
+            return retrievePeach(serverPlayer, gearIndex, shown);
+        }
+        if (staff) {
+            return retrieveStaff(serverPlayer, gearIndex, shown);
+        }
+        return retrieveSword(serverPlayer, gearIndex, shown);
+    }
+
+    private boolean retrieveStaff(ServerPlayer serverPlayer, int gearIndex, RetiredAssembly.Stone shown) {
+        if (!boundStaffIntact()) {
+            return false;
+        }
+        ListTag raw = StaffSkills.rawTechniques(boundStaff);
+        ListTag next = RetiredAssembly.prepareRemoval(raw, StaffData.SLOT_CAP, gearIndex, shown,
+                visibleStaffStones(), "AssemblySlot", "AssemblySlot");
+        if (next == null) {
+            return false;
+        }
+        ItemStack moving = stone(shown.id(), shown.embryo());
+        if (!roomInInventory(serverPlayer, moving) && !roomInStorage(moving)) {
+            serverPlayer.displayClientMessage(Component.translatable(RetiredAssembly.NO_ROOM), true);
+            return false;
+        }
+        CompoundTag before = boundStaff.getTag() == null ? null : boundStaff.getTag().copy();
+        boolean previous = suppress;
+        suppress = true;
+        boolean committed = RetiredAssembly.commit(next, true,
+                () -> StaffSkills.replaceRawTechniques(boundStaff, next),
+                () -> giveEntire(serverPlayer, moving),
+                () -> boundStaff.setTag(before == null ? null : before.copy()));
+        suppress = previous;
+        if (!committed) {
+            return false;
+        }
+        suppress = true;
+        gear.setItem(gearIndex, ItemStack.EMPTY);
+        suppress = false;
+        if (!StaffSkills.holdsRetired(boundStaff)) {
+            staffRetrievalFrozen = false;
+        }
+        return true;
+    }
+
+    private List<RetiredAssembly.Stone> visibleStaffStones() {
+        List<RetiredAssembly.Stone> visible = new ArrayList<>();
+        for (int slot = 0; slot < gearSlots; slot++) {
+            visible.add(stoneOf(gear.getItem(slot)));
+        }
+        return visible;
+    }
+
+    private boolean retrieveSword(ServerPlayer serverPlayer, int gearIndex, RetiredAssembly.Stone shown) {
+        int chain = gearIndex / Skill.CHAIN_LIMIT;
+        int chainSlot = gearIndex % Skill.CHAIN_LIMIT;
+        CompoundTag original = rawBoundSkill(serverPlayer, chain);
+        if (original == null) {
+            return false;
+        }
+        ListTag stored = original.getList("Techniques", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        ListTag next = RetiredAssembly.prepareRemoval(stored, Skill.CHAIN_LIMIT, chainSlot, shown,
+                visibleStones(chain), "AssemblySlot", "AssemblySlot", "Slot");
+        CompoundTag saved = RetiredAssembly.withTechniques(original, next);
+        if (saved == null) {
+            return false;
+        }
+        ItemStack moving = stone(shown.id(), shown.embryo());
+        if (!roomInInventory(serverPlayer, moving) && !roomInStorage(moving)) {
+            serverPlayer.displayClientMessage(Component.translatable(RetiredAssembly.NO_ROOM), true);
+            return false;
+        }
+        CompoundTag persistent = serverPlayer.getPersistentData();
+        CompoundTag before = persistent.getCompound("xueximod_bound_skills").copy();
+        boolean previous = suppress;
+        suppress = true;
+        boolean committed = RetiredAssembly.commit(next, true,
+                () -> {
+                    storeBoundChain(serverPlayer, chain, saved);
+                    return true;
+                },
+                () -> giveEntire(serverPlayer, moving),
+                () -> persistent.put("xueximod_bound_skills", before.copy()));
+        suppress = previous;
+        if (!committed) {
+            return false;
+        }
+        suppress = true;
+        gear.setItem(gearIndex, ItemStack.EMPTY);
+        suppress = false;
+        if (!swordChainRetired(serverPlayer, chain)) {
+            retrievalFrozen[chain] = false;
+        }
+        if (serverPlayer.connection != null) {
+            BoundSkillSyncPacket.send(serverPlayer);
+        }
+        return true;
+    }
+
+    private static void storeBoundChain(ServerPlayer serverPlayer, int chain, CompoundTag saved) {
+        if (serverPlayer == null) {
+            return;
+        }
+        CompoundTag root = serverPlayer.getPersistentData();
+        CompoundTag bound = root.getCompound("xueximod_bound_skills");
+        bound.put("BoundSkill_" + chain, saved.copy());
+        root.put("xueximod_bound_skills", bound);
+    }
+
+    private boolean retrievePeach(ServerPlayer serverPlayer, int gearIndex, RetiredAssembly.Stone shown) {
+        CompoundTag root = serverPlayer.getPersistentData().getCompound("xueximod_peach_mixed_chain");
+        List<RetiredAssembly.Stone> visible = new ArrayList<>();
+        for (int slot = 0; slot < PeachMixedChain.SLOTS; slot++) {
+            visible.add(stoneOf(gear.getItem(slot)));
+        }
+        ListTag stored = root.getList("Entries", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        ListTag next = RetiredAssembly.prepareRemoval(stored, PeachMixedChain.SLOTS, gearIndex, shown, visible,
+                "Slot", "Slot");
+        RetiredAssembly.Retrieval retrieval = PeachMixedChain.retrieval(root);
+        int source = RetiredAssembly.removableIndex(retrieval, gearIndex, shown);
+        if (next == null || source < 0) {
+            return false;
+        }
+        ItemStack moving = stone(shown.id(), shown.embryo());
+        if (!roomInInventory(serverPlayer, moving) && !roomInStorage(moving)) {
+            serverPlayer.displayClientMessage(Component.translatable(RetiredAssembly.NO_ROOM), true);
+            return false;
+        }
+        CompoundTag before = root.copy();
+        boolean previous = suppress;
+        suppress = true;
+        boolean committed = RetiredAssembly.commit(next, true,
+                () -> PeachMixedChain.removeStored(serverPlayer, source),
+                () -> giveEntire(serverPlayer, moving),
+                () -> serverPlayer.getPersistentData().put("xueximod_peach_mixed_chain", before.copy()));
+        suppress = previous;
+        if (!committed) {
+            return false;
+        }
+        suppress = true;
+        gear.setItem(gearIndex, ItemStack.EMPTY);
+        suppress = false;
+        if (!PeachMixedChain.storedRetired(serverPlayer.getPersistentData().getCompound("xueximod_peach_mixed_chain"))) {
+            peachRetrievalFrozen = false;
+        }
+        return true;
+    }
+
+    private static boolean swordChainRetired(ServerPlayer serverPlayer, int chain) {
+        CompoundTag stored = rawBoundSkill(serverPlayer, chain);
+        RetiredAssembly.Retrieval retrieval = swordRetrieval(stored);
+        if (retrieval == null) {
+            return false;
+        }
+        for (int source : retrieval.sources().values()) {
+            if (RetiredAssembly.retired(retrieval.stored().getCompound(source).getString("Id"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<RetiredAssembly.Stone> visibleStones(int chain) {
+        List<RetiredAssembly.Stone> visible = new ArrayList<>();
+        for (int slotIndex = 0; slotIndex < Skill.CHAIN_LIMIT; slotIndex++) {
+            visible.add(stoneOf(gear.getItem(chain * Skill.CHAIN_LIMIT + slotIndex)));
+        }
+        return visible;
+    }
+
+    private static RetiredAssembly.Retrieval swordRetrieval(CompoundTag raw) {
+        if (raw == null) {
+            return null;
+        }
+        ListTag techniques = raw.getList("Techniques", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        return RetiredAssembly.matching(techniques, Skill.CHAIN_LIMIT, "AssemblySlot", "Slot");
+    }
+
+    private static CompoundTag rawBoundSkill(ServerPlayer serverPlayer, int chain) {
+        if (serverPlayer == null || chain < 0 || chain > 3) {
+            return null;
+        }
+        CompoundTag root = serverPlayer.getPersistentData();
+        if (!root.contains("xueximod_bound_skills")) {
+            return null;
+        }
+        CompoundTag bound = root.getCompound("xueximod_bound_skills");
+        String key = "BoundSkill_" + chain;
+        return bound.contains(key) ? bound.getCompound(key).copy() : null;
+    }
+
+    private static RetiredAssembly.Stone stoneOf(ItemStack stack) {
+        SkillStoneData data = SkillStoneItem.getData(stack);
+        if (data == null || data.getTechnique() == null) {
+            return null;
+        }
+        return new RetiredAssembly.Stone(data.getSpellId(), data.getEmbryoAttribute());
+    }
+
+    private boolean chainFrozen(int chain) {
+        return chain >= 0 && chain < retrievalFrozen.length && retrievalFrozen[chain];
+    }
+
+    private boolean retrievalBlocked(int gearIndex) {
+        if (staff) {
+            return staffRetrievalFrozen;
+        }
+        if (peachMixed) {
+            return peachRetrievalFrozen;
+        }
+        return chainFrozen(gearIndex / Skill.CHAIN_LIMIT);
     }
 
     /** 整份交出后才从伞和装配槽拿掉。放不下就保留原处。 */
@@ -835,11 +1224,25 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
         }
         ItemStack moving = stone.copy();
         moving.setCount(1);
-        if (!giveEntire(serverPlayer, moving)) {
+        ListTag next = RetiredAssembly.withoutIndex(StaffSkills.rawTechniques(boundStaff), listIndex);
+        if (next == null) {
+            return false;
+        }
+        if (!roomInInventory(serverPlayer, moving) && !roomInStorage(moving)) {
             serverPlayer.displayClientMessage(Component.literal("背包和术式收纳都已满，还留在伞上"), true);
             return false;
         }
-        StaffSkills.remove(boundStaff, listIndex);
+        CompoundTag before = boundStaff.getTag() == null ? null : boundStaff.getTag().copy();
+        boolean previous = suppress;
+        suppress = true;
+        boolean committed = RetiredAssembly.commit(next, true,
+                () -> StaffSkills.replaceRawTechniques(boundStaff, next),
+                () -> giveEntire(serverPlayer, moving),
+                () -> boundStaff.setTag(before == null ? null : before.copy()));
+        suppress = previous;
+        if (!committed) {
+            return false;
+        }
         suppress = true;
         gear.setItem(gearIndex, ItemStack.EMPTY);
         suppress = false;
@@ -894,58 +1297,59 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
     }
 
     private boolean giveEntire(ServerPlayer serverPlayer, ItemStack moving) {
+        boolean previous = suppress;
+        suppress = true;
+        try {
         if (roomInInventory(serverPlayer, moving)) {
+            ItemStack[] before = new ItemStack[36];
+            for (int slotIndex = 0; slotIndex < before.length; slotIndex++) {
+                before[slotIndex] = serverPlayer.getInventory().getItem(slotIndex).copy();
+            }
             ItemStack copy = moving.copy();
-            int originalCount = copy.getCount();
             serverPlayer.getInventory().add(copy);
             if (copy.isEmpty()) {
                 return true;
             }
-            if (copy.getCount() != originalCount) {
-                return false;
+            for (int slotIndex = 0; slotIndex < before.length; slotIndex++) {
+                serverPlayer.getInventory().setItem(slotIndex, before[slotIndex]);
             }
+            return false;
         }
         if (!roomInStorage(moving)) {
             return false;
         }
+        ItemStack[] before = new ItemStack[storage.getContainerSize()];
+        for (int slotIndex = 0; slotIndex < before.length; slotIndex++) {
+            before[slotIndex] = storage.getItem(slotIndex).copy();
+        }
         ItemStack leftover = storage.addItem(moving.copy());
         if (!leftover.isEmpty()) {
+            for (int slotIndex = 0; slotIndex < before.length; slotIndex++) {
+                storage.setItem(slotIndex, before[slotIndex]);
+            }
             return false;
         }
         PlayerSpellStorage.save(serverPlayer, storage);
         return true;
+        } finally {
+            suppress = previous;
+        }
     }
 
     private static boolean roomInInventory(ServerPlayer serverPlayer, ItemStack moving) {
-        int needed = moving.getCount();
+        List<ItemStack> slots = new ArrayList<>();
         for (int slotIndex = 0; slotIndex < 36; slotIndex++) {
-            ItemStack existing = serverPlayer.getInventory().getItem(slotIndex);
-            if (existing.isEmpty()) {
-                needed -= moving.getMaxStackSize();
-            } else if (ItemStack.isSameItemSameTags(existing, moving)) {
-                needed -= existing.getMaxStackSize() - existing.getCount();
-            }
-            if (needed <= 0) {
-                return true;
-            }
+            slots.add(serverPlayer.getInventory().getItem(slotIndex));
         }
-        return false;
+        return RetiredAssembly.canReceive(slots, moving);
     }
 
     private boolean roomInStorage(ItemStack moving) {
-        int needed = moving.getCount();
+        List<ItemStack> slots = new ArrayList<>();
         for (int slotIndex = 0; slotIndex < storage.getContainerSize(); slotIndex++) {
-            ItemStack existing = storage.getItem(slotIndex);
-            if (existing.isEmpty()) {
-                needed -= moving.getMaxStackSize();
-            } else if (ItemStack.isSameItemSameTags(existing, moving)) {
-                needed -= existing.getMaxStackSize() - existing.getCount();
-            }
-            if (needed <= 0) {
-                return true;
-            }
+            slots.add(storage.getItem(slotIndex));
         }
-        return false;
+        return RetiredAssembly.canReceive(slots, moving);
     }
 
     private int boundMenuSlot() {
@@ -995,7 +1399,7 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
         /** 溢出锁定、伞已换掉或这条剑技被保留时不能放入。 */
         @Override
         public boolean mayPlace(ItemStack stack) {
-            if (staffLocked || !boundStaffIntact() || preservedChain(gearIndex)) {
+            if (staffLocked || !boundStaffIntact() || preservedChain(gearIndex) || retrievalBlocked(gearIndex)) {
                 return false;
             }
             return rejectReason(stack, gearIndex) == null;
@@ -1004,7 +1408,11 @@ public class SpellAssemblyMenu extends AbstractContainerMenu {
         /** 被保留的剑技链和必须单独取回的伞槽不能直接拿起。 */
         @Override
         public boolean mayPickup(Player player) {
-            if (!boundStaffIntact() || preservedChain(gearIndex)) {
+            if (!boundStaffIntact() || preservedChain(gearIndex) || retrievalBlocked(gearIndex)) {
+                return false;
+            }
+            RetiredAssembly.Stone shown = stoneOf(getItem());
+            if (shown != null && RetiredAssembly.retired(shown.id())) {
                 return false;
             }
             return !staff || !requiresRetrieval(getItem());

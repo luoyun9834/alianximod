@@ -21,7 +21,10 @@ public final class BalanceLifecycle {
     private BalanceLifecycle() {
     }
 
-    /** 没有世界文件时从模板复制一份，再解析并绑定服务端。读失败时改用代码默认值，原文件不改。 */
+    /**
+     * 没有世界文件时从模板复制一份，再解析并绑定服务端。读失败时改用代码默认值，原文件不改。
+     * 幽冥旧自动生成基线只改这次读入的内存结果，同步出去的是改读后的覆盖值。客户端不再判一次。
+     */
     public static void loadWorld(MinecraftServer server) {
         try {
             BalanceDocuments.writeTemplateIfAbsent();
@@ -31,7 +34,11 @@ public final class BalanceLifecycle {
                 Files.copy(BalanceDocuments.templatePath(), worldFile);
             }
             String text = Files.readString(worldFile, StandardCharsets.UTF_8);
-            installParsed(BalanceSide.SERVER, BalanceDocuments.parse(text));
+            BalanceDocuments.Parsed parsed = BalanceDocuments.parse(text);
+            if (BalanceDocuments.reinterpretGloomLegacyBaseline(parsed)) {
+                LOGGER.warn("幽冥配置仍是旧自动生成的整段默认值，cooldownTicks 5 按现行基础冷却读作 400。原文件保持不动。要自选 5，请不要整段照搬这 9 把键。");
+            }
+            installParsed(BalanceSide.SERVER, parsed);
             BalanceService.bind(BalanceSide.SERVER);
         } catch (Exception failure) {
             LOGGER.error("平衡配置无法读取，改用代码默认值。世界文件保持原样。", failure);

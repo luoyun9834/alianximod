@@ -88,6 +88,7 @@ final class SkillSegmentMath {
             return false;
         }
         ChainCompatibility required = null;
+        boolean sawOrdinary = false;
         for (Technique technique : techniques) {
             if (technique == null || isRemovedRule(technique.getId())) continue;
             ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
@@ -97,7 +98,11 @@ final class SkillSegmentMath {
                 if (required != null) {
                     return true;
                 }
+                sawOrdinary = true;
                 continue;
+            }
+            if (sawOrdinary) {
+                return true;
             }
             if (required == null) {
                 required = compatibility;

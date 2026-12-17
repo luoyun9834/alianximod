@@ -2,6 +2,7 @@ package com.bslx.XueXiMod.player;
 
 import com.bslx.XueXiMod.combat.counter.ManaRestoreMath;
 import com.bslx.XueXiMod.item.StaffItem;
+import com.bslx.XueXiMod.npc.daozhang.DaozhangConfig;
 import com.bslx.XueXiMod.network.ModNetwork;
 import com.bslx.XueXiMod.network.ShuSyncPacket;
 import net.minecraft.network.chat.Component;
@@ -24,7 +25,12 @@ public final class MagicPool {
     private static final ConcurrentHashMap<UUID, Integer> REGEN_TICKS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<UUID, ManaPaymentReceipt> LAST_RECEIPT = new ConcurrentHashMap<>();
     private static final int REGEN_INTERVAL = 20;
-    private static final int REGEN_AMOUNT = 5;
+    private static final ConcurrentHashMap<UUID, Long> LAST_ACTIVITY = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<UUID, Integer> REST_REMAINDER = new ConcurrentHashMap<>();
+
+    public static void interruptRest(ServerPlayer player) {
+        LAST_ACTIVITY.put(player.getUUID(), player.level().getGameTime());
+    }
 
     private MagicPool() {
     }
@@ -90,6 +96,7 @@ public final class MagicPool {
             PlayerShuData.save(player, data);
             ModNetwork.sendToPlayer(player, new ShuSyncPacket(data));
         }
+        interruptRest(player);
         LAST_RECEIPT.put(player.getUUID(), ManaPaymentReceipt.committed(player.getUUID(), staffIdentity, takenStaff, takenPlayer));
         return true;
     }
@@ -156,6 +163,7 @@ public final class MagicPool {
             }
             return false;
         }
+        interruptRest(player);
         return true;
     }
 
@@ -208,17 +216,19 @@ public final class MagicPool {
         return (int) actual;
     }
 
-    /** 把玩家池和主手法杖存量合成一条客户端提示。上限是池上限加上法杖加成。 */
+    /** 人物与主手存量分列。 */
     public static void showBalance(ServerPlayer player) {
         PlayerShuData data = PlayerShuData.get(player);
         ItemStack main = player.getMainHandItem();
-        int current = data.getMagic() + StaffItem.storedMana(main);
-        int upperBound = Math.max(1, data.getMagicMax() + staffBonus(main));
-        player.displayClientMessage(Component.literal("法力：" + current + "/" + upperBound), true);
+        String staff = staffBonus(main) > 0 ? "  伞 " + StaffItem.storedMana(main) + "/" + staffBonus(main) : "";
+        player.displayClientMessage(Component.literal("法力 " + data.getMagic() + "/" + data.getMagicMax() + staff), true);
     }
 
     /** 每 {@link #REGEN_INTERVAL} 刻回复一次。先填玩家池，剩余再填主手法杖；法杖没有加成则不填。 */
     public static void tickRegen(ServerPlayer player) {
+        if (!player.isAlive() || player.isRemoved()) return;
+        long now = player.level().getGameTime();
+        long last = LAST_ACTIVITY.computeIfAbsent(player.getUUID(), playerUuid -> now);
         int ticks = REGEN_TICKS.merge(player.getUUID(), 1, Integer::sum);
         if (ticks < REGEN_INTERVAL) {
             return;
@@ -226,9 +236,16 @@ public final class MagicPool {
         REGEN_TICKS.put(player.getUUID(), 0);
 
         PlayerShuData data = PlayerShuData.get(player);
+        PermanentGrowth.reconcile(player, data);
         ItemStack main = player.getMainHandItem();
         int before = data.getMagic();
-        int amount = regenAmount(player);
+        int amount = regenAmount(player, data);
+        if (now - last >= DaozhangConfig.REST_DELAY.get()) {
+            long hundredths = (long) data.getMagicMax() * DaozhangConfig.REST_PERCENT.get()
+                    + REST_REMAINDER.getOrDefault(player.getUUID(), 0);
+            REST_REMAINDER.put(player.getUUID(), (int) (hundredths % 100));
+            amount = (int) Math.min(Integer.MAX_VALUE, amount + hundredths / 100);
+        }
 
         int playerMagic = Math.min(before, data.getMagicMax());
         int playerFill = Math.min(amount, Math.max(0, data.getMagicMax() - playerMagic));
@@ -252,6 +269,8 @@ public final class MagicPool {
 
     public static void forget(ServerPlayer player) {
         REGEN_TICKS.remove(player.getUUID());
+        LAST_ACTIVITY.remove(player.getUUID());
+        REST_REMAINDER.remove(player.getUUID());
     }
 
     private static int staffBonus(ItemStack main) {
@@ -259,12 +278,14 @@ public final class MagicPool {
     }
 
     /** 没拿法杖时用固定回复；拿着时再乘这根法杖的回复效率。 */
-    private static int regenAmount(ServerPlayer player) {
+    private static int regenAmount(ServerPlayer player, PlayerShuData data) {
+        int base = DaozhangConfig.BASE_REGEN.get()
+                + PermanentGrowth.tier(false, data.seaSteps()) * DaozhangConfig.REGEN_STEP.get();
         ItemStack main = player.getMainHandItem();
         if (!StaffItem.holds(main)) {
-            return REGEN_AMOUNT;
+            return base;
         }
         double efficiency = ((StaffItem) main.getItem()).data().magicRecoveryEfficiency();
-        return Math.max(0, (int) Math.round(REGEN_AMOUNT * (1.0 + efficiency)));
+        return Math.max(0, (int) Math.round(base * (1.0 + efficiency)));
     }
 }

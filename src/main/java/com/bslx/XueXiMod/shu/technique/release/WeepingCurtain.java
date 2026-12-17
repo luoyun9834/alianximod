@@ -1,9 +1,15 @@
 package com.bslx.XueXiMod.shu.technique.release;
 
+import com.bslx.XueXiMod.shu.technique.release.aim.LaunchAim;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
+import com.bslx.XueXiMod.shu.technique.release.momentum.NaturalWaterBorrow;
+import com.bslx.XueXiMod.worldinteraction.WorldSources;
+import com.bslx.XueXiMod.worldinteraction.WorldWater;
+import com.bslx.XueXiMod.worldinteraction.WaterAccumulation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -14,8 +20,12 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
@@ -46,6 +56,8 @@ public final class WeepingCurtain {
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<TechniqueHitEntity, Vec3> LIP_ANCHORS =
             Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<UUID, PublishedSource> PUBLISHED = new HashMap<>();
+    private static final Set<UUID> LANDED = new HashSet<>();
     private static volatile long notedCells;
     private static volatile boolean notedOverBudget;
 
@@ -90,7 +102,20 @@ public final class WeepingCurtain {
         if (level != null && splashes(entity.age(), clip, segment)) {
             Vec3 splashAt = footPoint(segment);
             level.sendParticles(ParticleTypes.SPLASH, splashAt.x, splashAt.y, splashAt.z, 6, 0.15, 0.05, 0.15, 0.02);
+            landOnce(entity, level, splashAt);
         }
+    }
+
+    /** 水帘实际发布时记下成员和是否手动。确认不了手动就不能造永久水。 */
+    public static void notePublished(TechniqueHitEntity entity) {
+        if (entity == null) {
+            return;
+        }
+        boolean domainAutomatic = LaunchAim.automatic(CastFrame.current());
+        UUID member = WorldSources.member(entity);
+        boolean manual = member != null && !domainAutomatic && WorldSources.manual(entity);
+        PUBLISHED.put(entity.getUUID(), new PublishedSource(member, manual));
+        NaturalWaterBorrow.afterManualCast(entity.getCaster(), entity, entity.getTechniqueId(), entity.forward());
     }
 
     /** 返回本拍 {@link #fit} 已经算好的水段。没有缓存时给有限空段，不再探地。 */
@@ -113,6 +138,18 @@ public final class WeepingCurtain {
         CACHED_SEGMENTS.remove(entity);
         PREVIOUS_SEGMENTS.remove(entity);
         LIP_ANCHORS.remove(entity);
+        UUID curtainId = entity.getUUID();
+        PUBLISHED.remove(curtainId);
+        LANDED.remove(curtainId);
+    }
+
+    /** 停服时清掉水帘来源和一次落地记录，避免下一局沿用。 */
+    public static void clearTransient() {
+        CACHED_SEGMENTS.clear();
+        PREVIOUS_SEGMENTS.clear();
+        LIP_ANCHORS.clear();
+        PUBLISHED.clear();
+        LANDED.clear();
     }
 
     /**
@@ -337,7 +374,11 @@ public final class WeepingCurtain {
             return FootClip.budgetStop(cellCount);
         }
         noteFootprint(prepared.cellCount(), false);
-        return clipBoxes(prepared, gatherTerrain(level, prepared.range()));
+        List<AABB> terrain = gatherTerrain(level, prepared.range());
+        if (terrain == null) {
+            return new FootClip(0.0D, false, false, false, prepared.cellCount());
+        }
+        return clipBoxes(prepared, terrain);
     }
 
     private static PreparedColumn prepare(Vec3 lip, Vec3 look, double across, double thick) {
@@ -438,12 +479,18 @@ public final class WeepingCurtain {
 
     private static List<AABB> gatherTerrain(ServerLevel level, BlockRange range) {
         List<AABB> gathered = new ArrayList<>();
+        if (level == null || range == null) {
+            return gathered;
+        }
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         CollisionContext emptyContext = CollisionContext.empty();
         for (int columnX = range.westEdge(); columnX <= range.eastEdge(); columnX++) {
             for (int layerY = range.lowEdge(); layerY <= range.highEdge(); layerY++) {
                 for (int columnZ = range.northEdge(); columnZ <= range.southEdge(); columnZ++) {
                     cursor.set(columnX, layerY, columnZ);
+                    if (!columnReady(level, cursor)) {
+                        return null;
+                    }
                     BlockState state = level.getBlockState(cursor);
                     if (state.isAir()) {
                         continue;
@@ -462,6 +509,11 @@ public final class WeepingCurtain {
             }
         }
         return gathered;
+    }
+
+    /** 这一格所在区块还没加载时停止整次采样。返回 null，不把缺块当成空气柱。 */
+    private static boolean columnReady(ServerLevel level, BlockPos cell) {
+        return !WaterAccumulation.abortTerrain(WorldWater.loaded(level, cell));
     }
 
     private static AABB columnBounds(Vec3 mouth, FlatFrame frame, double halfAcross, double halfThick, double dropLimit) {
@@ -598,6 +650,32 @@ public final class WeepingCurtain {
     private static void noteFootprint(long cellCount, boolean rejected) {
         notedCells = cellCount;
         notedOverBudget = rejected;
+    }
+
+    /** 只认这一次真实溅水。寿命结束不落地，宽帘也不按足迹逐格造水。 */
+    private static void landOnce(TechniqueHitEntity entity, ServerLevel level, Vec3 splashAt) {
+        if (entity == null || level == null || splashAt == null
+                || !Double.isFinite(splashAt.x) || !Double.isFinite(splashAt.y) || !Double.isFinite(splashAt.z)) {
+            return;
+        }
+        UUID curtainId = entity.getUUID();
+        if (!LANDED.add(curtainId)) {
+            return;
+        }
+        ServerPlayer owner = entity.getCaster();
+        PublishedSource source = PUBLISHED.get(curtainId);
+        UUID member = source == null ? WorldSources.member(entity) : source.member();
+        boolean manual = source != null && source.manual();
+        if (source == null) {
+            boolean domainAutomatic = LaunchAim.automatic(CastFrame.current());
+            manual = member != null && !domainAutomatic && WorldSources.manual(entity);
+        }
+        // 只把溅水点正下方交给落水处理。悬空层不能在这里再降一格。
+        BlockPos ground = BlockPos.containing(splashAt.x, splashAt.y - 1.0E-4D, splashAt.z);
+        WorldWater.land(level, owner, ground, member, manual);
+    }
+
+    private record PublishedSource(UUID member, boolean manual) {
     }
 
     /**

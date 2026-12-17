@@ -92,16 +92,53 @@ public class StaffSkills {
     public static List<Entry> slottedEntries(ItemStack stack) {
         List<Entry> result = new ArrayList<>();
         ListTag list = readTechniques(stack);
+        boolean explicitSlots = hasExplicitAssemblySlots(list);
         for (int entryIndex = 0; entryIndex < list.size(); entryIndex++) {
             CompoundTag entry = list.getCompound(entryIndex);
             String techniqueId = TechniqueIds.canonicalId(entry.getString("Id"));
             ShuAttribute embryo = entry.contains("Embryo")
                     ? ShuAttribute.fromId(entry.getString("Embryo"))
                     : null;
-            int assemblySlot = entry.contains("AssemblySlot") ? entry.getInt("AssemblySlot") : entryIndex;
+            int assemblySlot = explicitSlots && entry.contains("AssemblySlot", Tag.TAG_INT)
+                    ? entry.getInt("AssemblySlot")
+                    : entryIndex;
             result.add(new Entry(techniqueId, embryo, assemblySlot));
         }
         return result;
+    }
+
+    /** 原始术式列表。读取不迁移、不删除，供取回时核对未知字段。 */
+    public static ListTag rawTechniques(ItemStack stack) {
+        ListTag stored = readTechniques(stack);
+        ListTag copy = new ListTag();
+        for (int index = 0; index < stored.size(); index++) {
+            copy.add(stored.get(index).copy());
+        }
+        return copy;
+    }
+
+    /** 已确认整颗放进背包或收纳后，才用保留未知字段的列表替换。 */
+    public static boolean replaceRawTechniques(ItemStack stack, ListTag techniques) {
+        if (!StaffItem.holds(stack) || techniques == null || overflowHeld(stack)) {
+            return false;
+        }
+        CompoundTag root = stack.getOrCreateTag();
+        CompoundTag skills = root.getCompound(ROOT_KEY);
+        skills.put(TECHNIQUES_KEY, techniques.copy());
+        removeOldSlots(skills);
+        root.put(ROOT_KEY, skills);
+        return true;
+    }
+
+    /** 伞上还有玩家不能再装配的旧术式。整份替换必须拒绝，读取和逐条删除不受影响。 */
+    public static boolean holdsRetired(ItemStack stack) {
+        for (Entry entry : slottedEntries(stack)) {
+            Technique technique = TechniqueManager.getById(entry.techniqueId);
+            if (technique != null && !TechniqueAccess.allowsPlayerUse(technique)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean overflowHeld(ItemStack stack) {
@@ -197,6 +234,9 @@ public class StaffSkills {
     }
 
     public static boolean add(ItemStack stack, String techniqueId, ShuAttribute embryo) {
+        if (!allowsStoredWrite(techniqueId)) {
+            return false;
+        }
         if (!StaffItem.holds(stack) || overflowHeld(stack)) return false;
         int slotLimit = slotCount(stack);
         CompoundTag root = stack.getTag();
@@ -226,7 +266,11 @@ public class StaffSkills {
         if (embryo != null && embryo != ShuAttribute.NONE) {
             entry.putString("Embryo", embryo.getId());
         }
-            entry.putInt("AssemblySlot", readTechniques(stack).size());
+        int assemblySlot = nextAssemblySlot(list, slotLimit);
+        if (assemblySlot < 0) {
+            return false;
+        }
+        entry.putInt("AssemblySlot", assemblySlot);
         list.add(entry);
         return true;
     }
@@ -402,6 +446,9 @@ public class StaffSkills {
         if (overflowHeld(staff)) {
             return ReplaceResult.refused("伞的槽位溢出，没有改动");
         }
+        if (holdsRetired(staff)) {
+            return ReplaceResult.refused(TechniqueAccess.DENIAL_TEXT);
+        }
         int slotLimit = slotCount(staff);
         if (slotLimit <= 0 || slotLimit > StaffData.SLOT_CAP || candidate.size() > slotLimit) {
             return ReplaceResult.refused("伞的槽位不够，没有改动");
@@ -415,6 +462,9 @@ public class StaffSkills {
             String canonical = TechniqueIds.canonicalId(entry.techniqueId);
             if (canonical.isEmpty() || TechniqueManager.getById(canonical) == null) {
                 return ReplaceResult.refused(ActorCaptureTexts.UNKNOWN_ENTRY);
+            }
+            if (!allowsStoredWrite(canonical)) {
+                return ReplaceResult.refused(TechniqueAccess.DENIAL_TEXT);
             }
             CompoundTag stored = new CompoundTag();
             stored.putString("Id", canonical);
@@ -477,6 +527,44 @@ public class StaffSkills {
             return migrate(stack, root, skills);
         }
         return skills.getList(TECHNIQUES_KEY, 10);
+    }
+
+    private static boolean hasExplicitAssemblySlots(ListTag stored) {
+        if (stored == null || stored.isEmpty()) {
+            return false;
+        }
+        for (int index = 0; index < stored.size(); index++) {
+            Tag raw = stored.get(index);
+            if (!(raw instanceof CompoundTag entry) || !entry.contains("AssemblySlot", Tag.TAG_INT)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 显式格保留原值，只给新条目找空位。无格号列表仍按追加顺序。 */
+    private static int nextAssemblySlot(ListTag stored, int slotLimit) {
+        if (!hasExplicitAssemblySlots(stored)) {
+            return stored.size();
+        }
+        boolean[] used = new boolean[slotLimit];
+        for (int index = 0; index < stored.size(); index++) {
+            int slot = stored.getCompound(index).getInt("AssemblySlot");
+            if (slot >= 0 && slot < slotLimit) {
+                used[slot] = true;
+            }
+        }
+        for (int slot = 0; slot < slotLimit; slot++) {
+            if (!used[slot]) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    /** 玩家装配和旧装配包只能写入当前允许使用的术式。读取不调用这里。 */
+    private static boolean allowsStoredWrite(String techniqueId) {
+        return TechniqueAccess.allowsPlayerUse(TechniqueManager.getById(techniqueId));
     }
 
     private static CompoundTag skillsTag(ItemStack stack) {

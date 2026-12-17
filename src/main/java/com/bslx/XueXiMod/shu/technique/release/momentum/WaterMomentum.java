@@ -3,6 +3,7 @@ package com.bslx.XueXiMod.shu.technique.release.momentum;
 import com.bslx.XueXiMod.network.ModNetwork;
 import com.bslx.XueXiMod.network.WaterMomentumNotice;
 import com.bslx.XueXiMod.player.PlayerShuData;
+import com.bslx.XueXiMod.worldinteraction.WaterBorrowRules;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.ArrayList;
@@ -74,6 +75,9 @@ public final class WaterMomentum {
             return;
         }
         store(player, PlayerShuData.get(player).getWaterMomentum() - hold.amount);
+        if (WaterBorrowRules.restFromHold(true, true, hold.amount)) {
+            NaturalWaterBorrow.noteSpend(player);
+        }
     }
 
     /**
@@ -91,6 +95,9 @@ public final class WaterMomentum {
         HOLDS.remove(hold);
         if (hold.amount > 0f) {
             store(player, PlayerShuData.get(player).getWaterMomentum() - hold.amount);
+            if (WaterBorrowRules.restFromHold(true, true, hold.amount)) {
+                NaturalWaterBorrow.noteSpend(player);
+            }
         }
         return true;
     }
@@ -135,6 +142,9 @@ public final class WaterMomentum {
             return new Settlement(false, stored);
         }
         storeSettled(player, stored - safeCharge + safeRefund);
+        if (WaterBorrowRules.restFromSettlement(safeCharge, safeRefund, true)) {
+            NaturalWaterBorrow.noteSpend(player);
+        }
         return new Settlement(true, PlayerShuData.get(player).getWaterMomentum());
     }
 

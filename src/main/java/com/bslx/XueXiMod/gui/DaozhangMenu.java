@@ -2,6 +2,9 @@ package com.bslx.XueXiMod.gui;
 
 import com.bslx.XueXiMod.network.DaozhangSyncPacket;
 import com.bslx.XueXiMod.network.ModNetwork;
+import com.bslx.XueXiMod.player.PermanentGrowth;
+import com.bslx.XueXiMod.player.PermanentGrowth.Offer;
+import com.bslx.XueXiMod.player.PermanentGrowth.Status;
 import com.bslx.XueXiMod.network.DaozhangSessions;
 import com.bslx.XueXiMod.npc.daozhang.DaozhangAccess;
 import com.bslx.XueXiMod.npc.daozhang.DaozhangCourse;
@@ -30,6 +33,27 @@ public class DaozhangMenu extends AbstractContainerMenu {
     private List<DaozhangCourse> courses = List.of();
     private int revision;
     private int clientSequence;
+    private Offer body = new Offer(0, 0, Status.UNKNOWN);
+    private Offer sea = body;
+    private String result = "";
+
+    public Offer offer(boolean isBody) { return isBody ? body : sea; }
+    public String result() { return result; }
+
+    public void acceptGrowth(Offer body, Offer sea, String result) {
+        this.body = body;
+        this.sea = sea;
+        this.result = result;
+    }
+
+    public void grow(ServerPlayer player, boolean isBody, String quote) {
+        DaozhangEntity npc = bound(player);
+        if (npc == null || npc.relation(player.getUUID()) != DaozhangRelation.APPRENTICE) return;
+        boolean changed = PermanentGrowth.commit(player, isBody, quote);
+        result = changed ? (isBody ? "固本成功" : "拓海成功") : "未扣费，请核对当前条件";
+        refresh(player);
+        result = "";
+    }
 
     public DaozhangMenu(int containerId, Inventory inventory, FriendlyByteBuf buffer) {
         this(containerId, inventory, buffer.readUUID(), buffer.readUUID());
@@ -113,8 +137,12 @@ public class DaozhangMenu extends AbstractContainerMenu {
         this.relation = daozhang.relation(player.getUUID());
         this.courses = this.relation == DaozhangRelation.APPRENTICE
                 ? DaozhangStudyService.courses(player) : List.of();
+        if (this.relation == DaozhangRelation.APPRENTICE) {
+            body = PermanentGrowth.preview(player, true);
+            sea = PermanentGrowth.preview(player, false);
+        }
         ModNetwork.sendToPlayer(player, new DaozhangSyncPacket(
-                this.daozhangId, this.sessionNonce, this.relation, this.courses));
+                this.daozhangId, this.sessionNonce, this.relation, this.courses, body, sea, result));
     }
 
     @Override

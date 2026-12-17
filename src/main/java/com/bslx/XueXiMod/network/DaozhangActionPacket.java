@@ -14,7 +14,9 @@ public class DaozhangActionPacket {
     public enum Action {
         APPRENTICE,
         STUDY,
-        REFRESH
+        REFRESH,
+        BODY,
+        SEA
     }
 
     private final Action action;
@@ -71,6 +73,7 @@ public class DaozhangActionPacket {
                 case APPRENTICE -> menu.apprentice(player);
                 case STUDY -> menu.study(player, this.techniqueId);
                 case REFRESH -> menu.refresh(player);
+                case BODY, SEA -> menu.grow(player, this.action == Action.BODY, this.techniqueId);
             }
         });
         context.setPacketHandled(true);

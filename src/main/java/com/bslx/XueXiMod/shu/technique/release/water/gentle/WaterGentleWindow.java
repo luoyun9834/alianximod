@@ -72,7 +72,7 @@ public final class WaterGentleWindow {
             settleResidual(player, offer, kept);
             return true;
         }
-        GuardSkipMark.mark(player, offer.source(), kept);
+        GuardSkipMark.stage(player, offer.source(), kept);
         return true;
     }
 

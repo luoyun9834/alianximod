@@ -1,0 +1,6 @@
+{
+  "parent": "item/handheld",
+  "textures": {
+    "layer0": "xueximod:item/basic_staff_open"
+  }
+}

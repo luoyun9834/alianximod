@@ -32,18 +32,18 @@ import java.util.List;
  */
 public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> {
     private static final ResourceLocation ALTAR_GLOW = gui("altar_hub_glow_strip.png");
-    private static final ResourceLocation ALTAR_WIDGETS = gui("altar_widgets.png");
-    private static final ResourceLocation CONFIRM_BUTTONS = gui("confirm_button_states.png");
-    private static final ResourceLocation CORNER_BUTTONS = gui("corner_button_states.png");
-    private static final ResourceLocation INVENTORY_DRAWER = gui("inventory_drawer.png");
-    private static final ResourceLocation SCREEN_BORDER = gui("screen_border_9slice.png");
+    private static final ResourceLocation ALTAR_WIDGETS = gui("imprint_hub_widgets.png");
+    private static final ResourceLocation CONFIRM_BUTTONS = gui("imprint_confirm_states.png");
+    private static final ResourceLocation CORNER_BUTTONS = gui("jade/corner_button_states.png");
+    private static final ResourceLocation INVENTORY_DRAWER = gui("jade/inventory_drawer.png");
+    private static final ResourceLocation SCREEN_BORDER = gui("jade/screen_border_9slice.png");
 
-    private static final int STAR_BG = 0xFF070A12;
-    private static final int NEBULA = 0xFF171530;
-    private static final int TITLE_IDLE = 0xFFEDE0FF;
-    private static final int TITLE_READY = 0xFFFFF6FF;
-    private static final int TITLE_DISABLED = 0xFF828094;
-    private static final int CORNER_TEXT = 0xFFE4D8F4;
+    private static final int STAR_BG = 0xFF061416;
+    private static final int NEBULA = 0xFF123C39;
+    private static final int TITLE_IDLE = 0xFFF9EACB;
+    private static final int TITLE_READY = 0xFFFFF5DB;
+    private static final int TITLE_DISABLED = 0xFF8BAAA0;
+    private static final int CORNER_TEXT = 0xFFF9EACB;
     private static final double ZOOM_LOWER_BOUND = ImprintTreeGeometry.MINIMUM_ZOOM;
     private static final double ZOOM_UPPER_BOUND = ImprintTreeGeometry.MAXIMUM_ZOOM;
     private static final int ALTAR_WIDTH = 184;
@@ -55,6 +55,7 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
 
     private boolean inventoryOpen;
     private final ImprintTreeView tree = new ImprintTreeView(this);
+    private final InsightPanel insights = InsightPanel.forImprintDesk();
     String selectedTechniqueId;
     double zoom = 1.0;
     private double panX;
@@ -313,11 +314,14 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         }
         blitNine(guiGraphics, SCREEN_BORDER, 0, 0, width, height, 24, 24, 8);
         drawCornerButtons(guiGraphics, mouseX, mouseY);
-        if (hoveredNode >= 0 && hoveredSlot == null
+        insights.render(guiGraphics, font, width, height, mouseX, mouseY);
+        if (hoveredNode >= 0 && hoveredSlot == null && !insights.isOpen()
                 && !isOverDrawer(mouseX, mouseY) && !isOverCornerButtons(mouseX, mouseY)) {
             tree.drawTooltip(guiGraphics, font, hoveredNode);
         }
-        this.renderTooltip(guiGraphics, mouseX, mouseY);
+        if (!insights.isOpen()) {
+            this.renderTooltip(guiGraphics, mouseX, mouseY);
+        }
     }
 
     @Override
@@ -357,7 +361,7 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         starHeight = Math.max(1, height);
         stars.clear();
         java.util.Random random = new java.util.Random(20261113L);
-        int[] colors = {0xFF3A4866, 0xFF586A91, 0xFF869CC6, 0xFFC4D4F5, 0xFF8A62C4};
+        int[] colors = {0xFF254441, 0xFF35605B, 0xFF628D82, 0xFFAEC9A9, 0xFF957A4F};
         for (int index = 0; index < 210; index++) {
             stars.add(new Star(random.nextInt(starWidth), random.nextInt(starHeight),
                     (index % 5) + 1, colors[random.nextInt(colors.length)]));
@@ -439,7 +443,7 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         guiGraphics.pose().pushPose();
         guiGraphics.pose().translate(0.0F, 0.0F, 200.0F);
         guiGraphics.drawString(font, count, altarX + 120 - font.width(count), altarY + 83,
-                owned > 0 ? 0xFFE8C6FF : 0xFFFF8A8A, true);
+                owned > 0 ? 0xFF96EFCA : 0xFFFF9480, true);
         blit(guiGraphics, ALTAR_WIDGETS, altarX + 114, altarY + 84, 7, 7, owned > 0 ? 0 : 16, 16, 7, 7, 64, 32);
         guiGraphics.pose().popPose();
     }
@@ -473,6 +477,9 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
     }
 
     private void drawCornerButtons(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+        drawCornerButton(guiGraphics, width - 176, 8,
+                Component.translatable("gui.xueximod.insight.open").getString(),
+                contains(mouseX, mouseY, width - 176, 8, 52, 18) ? 18 : 0);
         drawCornerButton(guiGraphics, width - 118, 8, "\u5f52\u4f4d",
                 contains(mouseX, mouseY, width - 118, 8, 52, 18) ? 18 : 0);
         int inventoryV = inventoryOpen ? 36 : (contains(mouseX, mouseY, width - 60, 8, 52, 18) ? 18 : 0);
@@ -524,8 +531,13 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
     }
 
     private boolean isOverCornerButtons(double mouseX, double mouseY) {
-        return contains(mouseX, mouseY, width - 118, 8, 52, 18)
+        return contains(mouseX, mouseY, width - 176, 8, 52, 18)
+                || contains(mouseX, mouseY, width - 118, 8, 52, 18)
                 || contains(mouseX, mouseY, width - 60, 8, 52, 18);
+    }
+
+    private void openInsights() {
+        insights.open();
     }
 
     private boolean isOverConfirm(double mouseX, double mouseY) {
@@ -573,7 +585,14 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (insights.mouseClicked(mouseX, mouseY, button, width, height)) {
+            return true;
+        }
         if (button == 0 && isOverCornerButtons(mouseX, mouseY)) {
+            if (contains(mouseX, mouseY, width - 176, 8, 52, 18)) {
+                openInsights();
+                return true;
+            }
             if (contains(mouseX, mouseY, width - 118, 8, 52, 18)) {
                 panX = 0;
                 panY = 0;
@@ -608,6 +627,9 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (insights.isOpen()) {
+            return true;
+        }
         if (panning && menu.getCarried().isEmpty()) {
             panX += mouseX - lastDragX;
             panY += mouseY - lastDragY;
@@ -621,6 +643,9 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (insights.isOpen()) {
+            return true;
+        }
         if (panning) {
             panning = false;
             return true;
@@ -630,6 +655,9 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (insights.isOpen()) {
+            return true;
+        }
         if (isOverDrawer(mouseX, mouseY) || isOverCornerButtons(mouseX, mouseY)) {
             return super.mouseScrolled(mouseX, mouseY, delta);
         }
@@ -647,6 +675,31 @@ public class ImprintDeskScreen extends AbstractContainerScreen<ImprintDeskMenu> 
         panY = mouseY - (mouseY - viewHubY) * newZoom / oldZoom - hubCenterY;
         updateView();
         return true;
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (insights.isOpen() && keyCode == 256) {
+            insights.close();
+            return true;
+        }
+        if (insights.isOpen() && keyPressedHotbar(keyCode, scanCode)) {
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    private boolean keyPressedHotbar(int keyCode, int scanCode) {
+        if (this.minecraft == null) {
+            return false;
+        }
+        for (int slot = 0; slot < this.minecraft.options.keyHotbarSlots.length; slot++) {
+            if (this.minecraft.options.keyHotbarSlots[slot].matches(keyCode, scanCode)) {
+                return true;
+            }
+        }
+        return this.minecraft.options.keySwapOffhand.matches(keyCode, scanCode)
+                || this.minecraft.options.keyDrop.matches(keyCode, scanCode);
     }
 
     private record Star(int pixelX, int pixelY, int layer, int color) {

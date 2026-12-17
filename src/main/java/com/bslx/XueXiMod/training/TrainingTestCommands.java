@@ -3,10 +3,12 @@ package com.bslx.XueXiMod.training;
 import com.bslx.XueXiMod.item.ModItems;
 import com.bslx.XueXiMod.item.StaffItem;
 import com.bslx.XueXiMod.item.StaffSkills;
+import com.bslx.XueXiMod.network.BoundSkillSyncPacket;
 import com.bslx.XueXiMod.network.CastTiming;
 import com.bslx.XueXiMod.network.DaojueChargeSession;
 import com.bslx.XueXiMod.network.HoldRepeat;
 import com.bslx.XueXiMod.network.SkillUsePacket;
+import com.bslx.XueXiMod.player.PlayerBoundSkills;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.Technique;
@@ -44,6 +46,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -84,13 +87,22 @@ public final class TrainingTestCommands {
 
     public static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> branch() {
         com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> chain =
-                entryArgument(1);
+                entryArgument(1, false);
         com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> current = chain;
         for (int count = 2; count <= CHAIN_UPPER_BOUND; count++) {
             com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> next =
-                    entryArgument(count);
+                    entryArgument(count, false);
             current.then(next);
             current = next;
+        }
+        com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> swordChain =
+                entryArgument(1, true);
+        com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> swordCurrent = swordChain;
+        for (int count = 2; count <= CHAIN_UPPER_BOUND; count++) {
+            com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> next =
+                    entryArgument(count, true);
+            swordCurrent.then(next);
+            swordCurrent = next;
         }
         return Commands.literal("test")
                 .executes(TrainingTestCommands::prepare)
@@ -100,7 +112,10 @@ public final class TrainingTestCommands {
                         .then(Commands.argument("target", BlockPosArgument.blockPos())
                                 .executes(TrainingTestCommands::placeSpecified)))
                 .then(Commands.literal("staff").then(chain))
-                .then(Commands.literal("cast").executes(TrainingTestCommands::cast))
+                .then(Commands.literal("sword").then(swordChain))
+                .then(Commands.literal("cast")
+                        .executes(TrainingTestCommands::cast)
+                        .then(Commands.literal("free").executes(TrainingTestCommands::castFree)))
                 .then(Commands.literal("knockback")
                         .then(Commands.literal("on").executes(context -> setKnockback(context, true)))
                         .then(Commands.literal("off").executes(context -> setKnockback(context, false))))
@@ -108,14 +123,14 @@ public final class TrainingTestCommands {
     }
 
     private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String>
-    entryArgument(int count) {
+    entryArgument(int count, boolean swordCarrier) {
         String argumentName = count == 1 ? "entry" : "entry" + count;
         return Commands.argument(argumentName, StringArgumentType.word())
                 .suggests((context, builder) -> {
                     suggestEntries(builder);
                     return builder.buildFuture();
                 })
-                .executes(context -> replaceStaff(context, count));
+                .executes(context -> swordCarrier ? replaceSword(context, count) : replaceStaff(context, count));
     }
 
     private static void suggestEntries(com.mojang.brigadier.suggestion.SuggestionsBuilder builder) {
@@ -418,6 +433,50 @@ public final class TrainingTestCommands {
         return count;
     }
 
+    /** 绑定剑术/个人槽 1，并用干净木剑覆盖主手，供后台自动验收直放。 */
+    private static int replaceSword(CommandContext<CommandSourceStack> context, int count)
+            throws CommandSyntaxException {
+        ServerPlayer player = realPlayer(context.getSource());
+        if (player == null) {
+            fail(context.getSource(), "试炼命令只接存活的真实玩家");
+            return 0;
+        }
+        if (count < CHAIN_LOWER_BOUND || count > CHAIN_UPPER_BOUND) {
+            fail(context.getSource(), "测试剑槽只接受 1 到 32 条");
+            return 0;
+        }
+        List<StaffSkills.Entry> entries = new ArrayList<>();
+        for (int index = 1; index <= count; index++) {
+            String raw = StringArgumentType.getString(context, index == 1 ? "entry" : "entry" + index);
+            StaffSkills.Entry entry = parseEntry(raw);
+            if (entry == null) {
+                fail(context.getSource(), "无法识别条目：" + raw + "。剑槽未改");
+                return 0;
+            }
+            entries.add(entry);
+        }
+        String refusal = swordAssemblyRefusal(player, entries);
+        if (refusal != null) {
+            fail(context.getSource(), refusal + "剑槽未改");
+            return 0;
+        }
+        Skill skill = StaffSkills.skillFromEntries(entries);
+        if (skill == null || !TechniqueAccess.skillAllowed(skill)) {
+            fail(context.getSource(), "整链不能装配。剑槽未改");
+            return 0;
+        }
+        PlayerBoundSkills.set(player, 0, skill);
+        BoundSkillSyncPacket.send(player);
+        int selected = player.getInventory().selected;
+        ItemStack sword = new ItemStack(Items.WOODEN_SWORD);
+        player.getInventory().setItem(selected, sword);
+        player.getInventory().setChanged();
+        player.inventoryMenu.broadcastChanges();
+        player.containerMenu.broadcastChanges();
+        succeed(context.getSource(), "已绑定剑术槽 1 并用木剑覆盖主手，共 " + count + " 条");
+        return count;
+    }
+
     private static int cast(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         ServerPlayer player = realPlayer(context.getSource());
         if (player == null) {
@@ -429,9 +488,8 @@ public final class TrainingTestCommands {
             fail(context.getSource(), "没有有效的试炼傀儡锁定");
             return 0;
         }
-        ItemStack mainHand = player.getItemInHand(InteractionHand.MAIN_HAND);
-        if (mainHand.getItem() != ModItems.test_staff.get()) {
-            fail(context.getSource(), "主手不是测试法器");
+        if (!canTestCastCarrier(player)) {
+            fail(context.getSource(), "主手不是测试法器且剑术槽 1 未绑定");
             return 0;
         }
         if (HoldRepeat.held(player.getUUID(), 0) || DaojueChargeSession.holding(player)) {
@@ -454,6 +512,41 @@ public final class TrainingTestCommands {
         int tick = player.getServer().getTickCount();
         succeed(context.getSource(), "已开始施法，tick " + tick + "，靶 UUID " + target.getUUID());
         return 1;
+    }
+
+    /** 无锁靶直放：供御剑、列剑等自施或环境操纵类术式在当前视角下实测。 */
+    private static int castFree(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = realPlayer(context.getSource());
+        if (player == null) {
+            fail(context.getSource(), "试炼命令只接存活的真实玩家");
+            return 0;
+        }
+        if (!canTestCastCarrier(player)) {
+            fail(context.getSource(), "主手不是测试法器且剑术槽 1 未绑定");
+            return 0;
+        }
+        if (HoldRepeat.held(player.getUUID(), 0) || DaojueChargeSession.holding(player)) {
+            fail(context.getSource(), "按住施法尚未松开，这次没有施法");
+            return 0;
+        }
+        CastTiming timing = SkillUsePacket.offerOnce(player, 0);
+        if (timing == null || !timing.accepted()) {
+            fail(context.getSource(), timing != null && timing.lacksMana()
+                    ? "法力不足，这次没有开始施法"
+                    : "施法被现有流程拒绝，没有开始");
+            return 0;
+        }
+        int tick = player.getServer().getTickCount();
+        succeed(context.getSource(), "已开始无靶施法，tick " + tick);
+        return 1;
+    }
+
+    private static boolean canTestCastCarrier(ServerPlayer player) {
+        ItemStack mainHand = player.getItemInHand(InteractionHand.MAIN_HAND);
+        if (mainHand.getItem() == ModItems.test_staff.get()) {
+            return true;
+        }
+        return !StaffItem.holds(mainHand) && PlayerBoundSkills.get(player, 0) != null;
     }
 
     private static int setKnockback(CommandContext<CommandSourceStack> context, boolean enabled)
@@ -842,6 +935,47 @@ public final class TrainingTestCommands {
                     }
                 }
             }
+        }
+        return null;
+    }
+
+    private static String swordAssemblyRefusal(ServerPlayer player, List<StaffSkills.Entry> entries) {
+        if (entries.size() > CHAIN_UPPER_BOUND) {
+            return "超过测试剑槽 32 条上限。";
+        }
+        PlayerShuData learned = PlayerShuData.get(player);
+        List<Technique> techniques = new ArrayList<>();
+        int assemblyCost = 0;
+        for (StaffSkills.Entry entry : entries) {
+            Technique technique = TechniqueManager.getById(entry.techniqueId);
+            if (technique == null || !TechniqueAccess.allowsPlayerUse(technique)) {
+                return "条目不是可装配的注册术式。";
+            }
+            if (!learned.hasLearned(technique.getId()) || !learned.isUnlocked(technique)) {
+                return "还没有学会或解锁：" + technique.getName() + "。";
+            }
+            techniques.add(technique);
+            assemblyCost += technique.assemblyCost();
+        }
+        String mixed = com.bslx.XueXiMod.network.ChainAdmission.refusal(techniques);
+        if (mixed != null) {
+            return "无法装配：" + mixed + "。";
+        }
+        if (SwordMulticastGate.restrictsSwordChain(techniques)) {
+            return "这条链超过剑术多重上限。";
+        }
+        int swordLevel = Math.max(1, learned.getSwordLevel());
+        int capacity = 10 + (swordLevel - 1) * 5;
+        if (assemblyCost > capacity) {
+            return "超出当前剑术装配容量 " + capacity + "。";
+        }
+        Skill skill = StaffSkills.skillFromEntries(entries);
+        if (skill == null || !TechniqueAccess.skillAllowed(skill)) {
+            return "整链不能装配。";
+        }
+        CaptureCarrierCheck checked = ActorCaptureCarrierGate.inspect(skill, false, false);
+        if (checked.decision() == CaptureCarrierDecision.REFUSED) {
+            return (checked.playerText().isBlank() ? ActorCaptureTexts.STRUCTURE : checked.playerText()) + "。";
         }
         return null;
     }

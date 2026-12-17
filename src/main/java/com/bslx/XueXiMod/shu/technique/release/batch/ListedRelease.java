@@ -7,6 +7,7 @@ import com.bslx.XueXiMod.shu.balance.BalanceUnit;
 import com.bslx.XueXiMod.shu.balance.RawDefault;
 import com.bslx.XueXiMod.shu.technique.release.ChainRole;
 import com.bslx.XueXiMod.shu.technique.release.fire.FireLimits;
+import com.bslx.XueXiMod.shu.technique.release.IndependentCooldown;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseKind;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseTag;
@@ -39,6 +40,7 @@ public final class ListedRelease implements ReleaseDefinition {
     private final int assemblyCost;
     private final boolean earliestContact;
     private final DomainDefinition domain;
+    private final IndependentCooldown declaredIndependentCooldown;
 
     private ListedRelease(String releaseId, ReleaseKind kind, ReleaseTag tag, Trajectory trajectory, ChainRole role,
                           boolean moving, int lifetimeTicks, float speed, float thickness,
@@ -47,14 +49,15 @@ public final class ListedRelease implements ReleaseDefinition {
                           int bodySeedBase, int assemblyCost, boolean earliestContact) {
         this(releaseId, kind, tag, trajectory, role, moving, lifetimeTicks, speed, thickness,
                 horizontalRadius, verticalHalf, trajectoryMutable, acceptsPathOverride, acceptsTargetOverride,
-                batchQuote, bodySeedBase, assemblyCost, earliestContact, null);
+                batchQuote, bodySeedBase, assemblyCost, earliestContact, null, null);
     }
 
     private ListedRelease(String releaseId, ReleaseKind kind, ReleaseTag tag, Trajectory trajectory, ChainRole role,
                           boolean moving, int lifetimeTicks, float speed, float thickness,
                           double horizontalRadius, double verticalHalf, boolean trajectoryMutable,
                           boolean acceptsPathOverride, boolean acceptsTargetOverride, boolean batchQuote,
-                          int bodySeedBase, int assemblyCost, boolean earliestContact, DomainDefinition domain) {
+                          int bodySeedBase, int assemblyCost, boolean earliestContact, DomainDefinition domain,
+                          IndependentCooldown declaredIndependentCooldown) {
         this.releaseId = releaseId;
         this.kind = kind;
         this.tag = tag;
@@ -74,6 +77,7 @@ public final class ListedRelease implements ReleaseDefinition {
         this.assemblyCost = assemblyCost;
         this.earliestContact = earliestContact;
         this.domain = domain;
+        this.declaredIndependentCooldown = declaredIndependentCooldown;
     }
 
     public static ListedRelease meteorite() {
@@ -116,7 +120,7 @@ public final class ListedRelease implements ReleaseDefinition {
     public static ListedRelease gloomDomain(DomainDefinition domain) {
         return new ListedRelease("fire_nether_gloom", ReleaseKind.RULE, ReleaseTag.SUSTAINED, Trajectory.STRAIGHT,
                 ChainRole.ATTACK, false, 1, 0.0f, 0.0f, 0.0D, 0.0D, false, false, false, false, 0, -1, false,
-                domain);
+                domain, IndependentCooldown.gloom());
     }
 
     private static ListedRelease attack(String releaseId, Trajectory trajectory, boolean moving, int lifetimeTicks,
@@ -293,7 +297,32 @@ public final class ListedRelease implements ReleaseDefinition {
     }
 
     @Override
+    public boolean worldHeatContact() {
+        return heatRing() || "fire_spark".equals(releaseId) || "fire_meteorite".equals(releaseId);
+    }
+
+    @Override
+    public boolean heatRing() {
+        return BatchCarrierIds.SHOCK_RING.equals(releaseId);
+    }
+
+    @Override
+    public int worldContactTier() {
+        return heatRing() ? 2 : "fire_meteorite".equals(releaseId) ? 3 : 1;
+    }
+
+    @Override
+    public boolean worldContactAfterTerrain() {
+        return "fire_meteorite".equals(releaseId);
+    }
+
+    @Override
     public DomainDefinition domain() {
         return domain;
+    }
+
+    @Override
+    public IndependentCooldown independentCooldown() {
+        return declaredIndependentCooldown;
     }
 }

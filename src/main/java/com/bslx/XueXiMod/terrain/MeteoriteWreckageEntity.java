@@ -1,5 +1,6 @@
 package com.bslx.XueXiMod.terrain;
 
+import com.bslx.XueXiMod.worldinteraction.MetalEarthRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
@@ -29,6 +30,9 @@ public class MeteoriteWreckageEntity extends Entity {
     private boolean breakRequested;
     private boolean breakAlreadyDone;
     private float breakVolumeScale = 1.0F;
+    private boolean terrainManual;
+    private boolean preserveKnown;
+    private boolean preserveSelected;
     private boolean awaitingPlacement = true;
     private boolean placementCommitted;
     private boolean impactReady;
@@ -60,6 +64,19 @@ public class MeteoriteWreckageEntity extends Entity {
      */
     public static boolean spawnAfterSettlement(ServerLevel level, UUID ownerIdentifier, Vec3 spawnPosition,
                                                Vec3 initialMotion, boolean allowOnce, float volumeScale) {
+        return spawnAfterSettlement(level, ownerIdentifier, spawnPosition, initialMotion, allowOnce, volumeScale,
+                false, false, true);
+    }
+
+    /**
+     * 结算后的残骸。无改地资格时不生成。护脉意图随残骸保存，不在落地时重读术式。
+     */
+    public static boolean spawnAfterSettlement(ServerLevel level, UUID ownerIdentifier, Vec3 spawnPosition,
+                                               Vec3 initialMotion, boolean allowOnce, float volumeScale,
+                                               boolean preserveKnown, boolean preserveSelected, boolean terrainManual) {
+        if (!MetalEarthRules.maySpawnAlteringWreckage(terrainManual)) {
+            return false;
+        }
         if (level == null || ownerIdentifier == null || spawnPosition == null) {
             return false;
         }
@@ -77,6 +94,9 @@ public class MeteoriteWreckageEntity extends Entity {
         wreckage.breakAlreadyDone = false;
         wreckage.breakVolumeScale = frozenScale(volumeScale);
         wreckage.awaitingPlacement = true;
+        wreckage.terrainManual = terrainManual;
+        wreckage.preserveKnown = preserveKnown;
+        wreckage.preserveSelected = preserveKnown && preserveSelected;
         wreckage.placementCommitted = false;
         wreckage.impactReady = false;
         wreckage.setPos(spawnPosition.x, spawnPosition.y, spawnPosition.z);
@@ -207,6 +227,17 @@ public class MeteoriteWreckageEntity extends Entity {
         this.breakRequested = tag.getBoolean("BreakRequested");
         this.breakAlreadyDone = tag.getBoolean("BreakDone");
         this.breakVolumeScale = tag.contains("BreakScale") ? tag.getFloat("BreakScale") : 1.0F;
+        boolean manualPresent = tag.contains("TerrainManual");
+        boolean preservePresent = tag.contains("PreserveKnown");
+        MetalEarthRules.LoadedRemnant loaded = MetalEarthRules.loadRemnant(
+                manualPresent, tag.getBoolean("TerrainManual"),
+                preservePresent, preservePresent && tag.getBoolean("PreserveKnown"),
+                preservePresent && tag.getBoolean("PreserveSelected"),
+                tag.getBoolean("BreakRequested"));
+        this.terrainManual = loaded.keep();
+        this.preserveKnown = loaded.preserve() == MetalEarthRules.PreserveIntent.ON
+                || loaded.preserve() == MetalEarthRules.PreserveIntent.OFF;
+        this.preserveSelected = loaded.preserve() == MetalEarthRules.PreserveIntent.ON;
         this.placementCommitted = tag.getBoolean("PlacementCommitted");
         this.awaitingPlacement = tag.contains("AwaitingPlacement")
                 ? tag.getBoolean("AwaitingPlacement")
@@ -232,6 +263,9 @@ public class MeteoriteWreckageEntity extends Entity {
         tag.putBoolean("BreakRequested", this.breakRequested);
         tag.putBoolean("BreakDone", this.breakAlreadyDone);
         tag.putFloat("BreakScale", this.breakVolumeScale);
+        tag.putBoolean("TerrainManual", this.terrainManual);
+        tag.putBoolean("PreserveKnown", this.preserveKnown);
+        tag.putBoolean("PreserveSelected", this.preserveSelected);
         tag.putBoolean("AwaitingPlacement", this.awaitingPlacement);
         tag.putBoolean("PlacementCommitted", this.placementCommitted);
         tag.putBoolean("ImpactReady", this.impactReady);
@@ -266,7 +300,15 @@ public class MeteoriteWreckageEntity extends Entity {
             }
         }
         BlockPos impact = new BlockPos(this.impactX, this.impactY, this.impactZ);
-        if (this.breakRequested && !this.breakAlreadyDone) {
+        MetalEarthRules.MeteorLanding planned = MetalEarthRules.landing(
+                this.terrainManual, true, this.breakRequested && !this.breakAlreadyDone, false, false);
+        if (!planned.breaks() && !planned.places()) {
+            this.settleCooldown = RETRY_TICKS;
+            return;
+        }
+        MetalEarthRules.PreserveIntent preserve = MetalEarthRules.storedPreserve(
+                this.preserveKnown, this.preserveSelected);
+        if (planned.breaks()) {
             TerrainMutationService.BreakGroundResult breakResult = TerrainMutationService.breakExistingOnce(
                     serverLevel,
                     this.ownerIdentifier,
@@ -274,12 +316,13 @@ public class MeteoriteWreckageEntity extends Entity {
                     true,
                     false,
                     this.breakVolumeScale,
-                    this::markBreakExecuted);
+                    this::markBreakExecuted,
+                    preserve);
             if (breakResult == TerrainMutationService.BreakGroundResult.EXECUTED) {
                 com.bslx.XueXiMod.carrier.BatchTriggerVisuals.dust(serverLevel, Vec3.atCenterOf(impact));
             }
         }
-        if (!this.awaitingPlacement || this.placementCommitted) {
+        if (!planned.places() || !this.awaitingPlacement || this.placementCommitted) {
             return;
         }
         TerrainMutationService.PlaceOutcome outcome = TerrainMutationService.placeMeteorite(

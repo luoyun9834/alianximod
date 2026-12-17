@@ -113,11 +113,10 @@ public class ImprintDeskMenu extends AbstractContainerMenu {
     }
 
     private static PlayerShuData clientData() {
-        PlayerShuData data = new PlayerShuData();
-        for (String techniqueId : ShuSyncPacket.ClientShuCache.getLearnedIds()) {
-            data.learnTechnique(techniqueId);
-        }
-        return data;
+        return PlayerShuData.view(
+                ShuSyncPacket.ClientShuCache.getLearnedIds(),
+                ShuSyncPacket.ClientShuCache.comprehendedInsights(),
+                ShuSyncPacket.ClientShuCache.activeInsights());
     }
 
     public boolean imprint(Player imprintPlayer, String techniqueId) {

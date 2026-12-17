@@ -14,12 +14,13 @@ public class MagicHudOverlay {
             return;
         }
         ItemStack main = minecraft.player.getMainHandItem();
-        int current = ShuSyncPacket.ClientShuCache.getMagic() + StaffItem.storedMana(main);
+        int current = ShuSyncPacket.ClientShuCache.getMagic();
         int upperBound = ShuSyncPacket.ClientShuCache.getMagicMax();
-        if (StaffItem.holds(main)) {
-            upperBound += ((StaffItem) main.getItem()).data().maxManaBonus();
-        }
         upperBound = Math.max(1, upperBound);
-        ResourceBarLayout.drawMana(guiGraphics, gui.getFont(), current, upperBound, current + "/" + upperBound, 0xFFFFFF);
+        String text = current + "/" + upperBound;
+        if (StaffItem.holds(main)) {
+            text += "  伞 " + StaffItem.storedMana(main) + "/" + ((StaffItem) main.getItem()).data().maxManaBonus();
+        }
+        ResourceBarLayout.drawMana(guiGraphics, gui.getFont(), current, upperBound, text, 0xFFFFFF);
     }
 }

@@ -2,6 +2,7 @@ package com.bslx.XueXiMod.item;
 
 import com.bslx.XueXiMod.skill.Skill;
 import com.bslx.XueXiMod.skill.SkillType;
+import com.bslx.XueXiMod.shu.TechniqueAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
@@ -66,7 +67,7 @@ public class SkillBookItem extends Item {
         if (!(book.getItem() instanceof SkillBookItem bookItem)) return false;
 
         Skill skill = getSkill(book);
-        if (skill == null) return false;
+        if (!canBind(skill)) return false;
 
         // 检查类型兼容性
         if (bookItem.getSkillType() == SkillType.SWORD) {
@@ -82,6 +83,11 @@ public class SkillBookItem extends Item {
         tag.putBoolean("HasBoundSkills", true);
 
         return true;
+    }
+
+    /** 书上的整条技能否写成武器上的可执行链。含退役主动时整本拒绝，不改书本身的存档。 */
+    public static boolean canBind(Skill skill) {
+        return skill != null && TechniqueAccess.skillAllowed(skill);
     }
 
     /** 有技时在服务端列出名称、类型、组成和展示数值，并说明装配与释放尚未开放。 */

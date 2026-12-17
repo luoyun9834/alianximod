@@ -4,6 +4,8 @@ import com.bslx.XueXiMod.gui.DaozhangMenu;
 import com.bslx.XueXiMod.npc.daozhang.DaozhangCourse;
 import com.bslx.XueXiMod.npc.daozhang.DaozhangRelation;
 import com.bslx.XueXiMod.player.LearningGraph;
+import com.bslx.XueXiMod.player.PermanentGrowth.Offer;
+import com.bslx.XueXiMod.player.PermanentGrowth.Status;
 import com.bslx.XueXiMod.shu.ShuAttribute;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
@@ -26,7 +28,15 @@ public class DaozhangSyncPacket {
     private final DaozhangRelation relation;
     private final List<DaozhangCourse> courses;
 
-    public DaozhangSyncPacket(UUID daozhangId, UUID sessionNonce, DaozhangRelation relation, List<DaozhangCourse> courses) {
+    private final Offer body;
+    private final Offer sea;
+    private final String result;
+
+    public DaozhangSyncPacket(UUID daozhangId, UUID sessionNonce, DaozhangRelation relation,
+                              List<DaozhangCourse> courses, Offer body, Offer sea, String result) {
+        this.body = body;
+        this.sea = sea;
+        this.result = result;
         this.daozhangId = daozhangId;
         this.sessionNonce = sessionNonce;
         this.relation = relation == null ? DaozhangRelation.NEUTRAL : relation;
@@ -51,6 +61,16 @@ public class DaozhangSyncPacket {
             buffer.writeEnum(course.embryo());
             buffer.writeUtf(course.slipName(), 128);
         }
+        for (Offer offer : List.of(body, sea)) {
+            buffer.writeVarInt(offer.steps());
+            buffer.writeVarInt(offer.gain());
+            buffer.writeEnum(offer.status());
+        }
+        buffer.writeUtf(result, 128);
+    }
+
+    private static Offer readOffer(FriendlyByteBuf buffer) {
+        return new Offer(buffer.readVarInt(), buffer.readVarInt(), buffer.readEnum(Status.class));
     }
 
     public static DaozhangSyncPacket decode(FriendlyByteBuf buffer) {
@@ -73,7 +93,12 @@ public class DaozhangSyncPacket {
                     buffer.readEnum(ShuAttribute.class),
                     buffer.readUtf(128)));
         }
-        return new DaozhangSyncPacket(daozhangId, sessionNonce, relation, courses);
+        Offer unknown = new Offer(0, 0, Status.UNKNOWN);
+        if (!buffer.isReadable()) {
+            return new DaozhangSyncPacket(daozhangId, sessionNonce, relation, courses, unknown, unknown, "");
+        }
+        return new DaozhangSyncPacket(daozhangId, sessionNonce, relation, courses,
+                readOffer(buffer), readOffer(buffer), buffer.readUtf(128));
     }
 
     public void handle(Supplier<NetworkEvent.Context> supplier) {
@@ -85,7 +110,9 @@ public class DaozhangSyncPacket {
     private static void accept(DaozhangSyncPacket packet) {
         if (Minecraft.getInstance().player != null
                 && Minecraft.getInstance().player.containerMenu instanceof DaozhangMenu menu) {
-            menu.acceptSync(packet.daozhangId, packet.sessionNonce, packet.relation, packet.courses);
+            if (menu.acceptSync(packet.daozhangId, packet.sessionNonce, packet.relation, packet.courses)) {
+                menu.acceptGrowth(packet.body, packet.sea, packet.result);
+            }
         }
     }
 

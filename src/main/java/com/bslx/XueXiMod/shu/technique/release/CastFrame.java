@@ -17,6 +17,7 @@ public final class CastFrame {
     public EnchantmentResolution enchantments;
     public ReleaseBatch.Tally tally;
     public int copyIndex;
+    public int worldMemberOrdinal = -1;
     public Vec3 anchor;
     public Vec3 origin;
     public Vec3 look;

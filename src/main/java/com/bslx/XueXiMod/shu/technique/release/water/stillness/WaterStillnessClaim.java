@@ -29,12 +29,15 @@ public final class WaterStillnessClaim implements PriorityStrikeClaim {
 
     @Override
     public boolean available(IncomingStrikeOffer offer) {
-        return WaterStillnessRuntime.available(offer);
+        if (!WaterStillnessRuntime.available(offer) || !(offer.defender() instanceof ServerPlayer player)) {
+            return false;
+        }
+        return !WaterStillnessRuntime.movedPastRecordedAnchor(player);
     }
 
     @Override
     public boolean claim(IncomingStrikeOffer offer) {
-        if (!WaterStillnessRuntime.available(offer) || !(offer.defender() instanceof ServerPlayer player)) {
+        if (!available(offer) || !(offer.defender() instanceof ServerPlayer player)) {
             return false;
         }
         float rawDamage = offer.rawDamage();
@@ -45,13 +48,13 @@ public final class WaterStillnessClaim implements PriorityStrikeClaim {
                 return false;
             }
         }
-        if (!offer.settleNow()) {
-            GuardSkipMark.mark(player, offer.source(), 0.0F);
-        }
         if (offer.kind() == IncomingStrikeOffer.Kind.MELEE && WaterStillnessMath.heavyMelee(rawDamage)) {
             WaterStillnessRuntime.lag(offer.attacker());
         }
         WaterStillnessRuntime.feedback(player, offer);
+        if (!offer.settleNow()) {
+            GuardSkipMark.stage(player, offer.source(), 0.0F);
+        }
         return true;
     }
 }

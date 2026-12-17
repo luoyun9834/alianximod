@@ -33,9 +33,9 @@ import java.util.Set;
 
 final class ImprintTreeView {
     private static final ResourceLocation NODE_SHEET = ResourceLocation.fromNamespaceAndPath(
-            XueXiMod.MOD_ID, "textures/gui/imprint_desk/tree_nodes_sheet.png");
+            XueXiMod.MOD_ID, "textures/gui/imprint_desk/jade/tree_nodes_sheet.png");
     private static final ResourceLocation TOOLTIP_FRAME = ResourceLocation.fromNamespaceAndPath(
-            XueXiMod.MOD_ID, "textures/gui/imprint_desk/tooltip_frame_9slice.png");
+            XueXiMod.MOD_ID, "textures/gui/imprint_desk/jade/tooltip_frame_9slice.png");
     static final double MINIMUM_ZOOM = ImprintTreeGeometry.MINIMUM_ZOOM;
     static final ShuAttribute[] ELEMENT_ORDER = {
             ShuAttribute.WOOD, ShuAttribute.FIRE, ShuAttribute.WATER,
@@ -44,13 +44,13 @@ final class ImprintTreeView {
 
 
     private static final int[] LINE_COLORS = {
-            0xFF5CC64C, 0xFFF07E26, 0xFF3E9EF2, 0xFFB0733A, 0xFFDEB24C, 0xFF9474CE, 0xFFCC964A
+            0xFF71BF78, 0xFFED8157, 0xFF58B7D6, 0xFFC49470, 0xFFECCA64, 0xFF9DB7C9, 0xFF53C7AA
     };
-    private static final int LOCKED_LINE = 0xDC42465A;
-    private static final int NAME_LEARNED = 0xFFECEEF6;
-    private static final int NAME_STUDYABLE = 0xFFF0DCFF;
-    private static final int NAME_LOCKED = 0xFF7A7E92;
-    private static final int NAME_SELECTED = 0xFFFFE484;
+    private static final int LOCKED_LINE = 0xDC3B5452;
+    private static final int NAME_LEARNED = 0xFFF9EACB;
+    private static final int NAME_STUDYABLE = 0xFF96EFCA;
+    private static final int NAME_LOCKED = 0xFF8BAAA0;
+    private static final int NAME_SELECTED = 0xFFFFDA83;
 
     private final ImprintDeskScreen screen;
     private final List<TreeNode> nodes = new ArrayList<>();
@@ -62,6 +62,8 @@ final class ImprintTreeView {
     private int learningStamp = Integer.MIN_VALUE;
     private Set<String> learnedIds = Set.of();
     private Set<String> permitIds = Set.of();
+    private Set<String> comprehendedInsights = Set.of();
+    private Set<String> activeInsights = Set.of();
     private int swordLevel = Integer.MIN_VALUE;
     private int magicLevel = Integer.MIN_VALUE;
     private boolean structureReady;
@@ -133,22 +135,25 @@ final class ImprintTreeView {
     void refreshLearning() {
         Set<String> live = ShuSyncPacket.ClientShuCache.getLearnedIds();
         Set<String> permits = ShuSyncPacket.ClientShuCache.getPermitIds();
+        Set<String> comprehended = ShuSyncPacket.ClientShuCache.comprehendedInsights();
+        Set<String> active = ShuSyncPacket.ClientShuCache.activeInsights();
         int sword = ShuSyncPacket.ClientShuCache.getSwordLevel();
         int magic = ShuSyncPacket.ClientShuCache.getMagicLevel();
-        int stamp = live.hashCode() ^ permits.hashCode() ^ (sword * 31) ^ (magic * 131);
+        int stamp = live.hashCode() ^ permits.hashCode() ^ comprehended.hashCode() ^ active.hashCode()
+                ^ (sword * 31) ^ (magic * 131);
         if (stamp == learningStamp && swordLevel == sword && magicLevel == magic
-                && learnedIds.equals(live) && permitIds.equals(permits)) {
+                && learnedIds.equals(live) && permitIds.equals(permits)
+                && comprehendedInsights.equals(comprehended) && activeInsights.equals(active)) {
             return;
         }
         learnedIds = Set.copyOf(live);
         permitIds = permits;
+        comprehendedInsights = Set.copyOf(comprehended);
+        activeInsights = Set.copyOf(active);
         swordLevel = sword;
         magicLevel = magic;
         learningStamp = stamp;
-        PlayerShuData data = new PlayerShuData();
-        for (String techniqueId : learnedIds) {
-            data.learnTechnique(techniqueId);
-        }
+        PlayerShuData data = PlayerShuData.view(learnedIds, comprehendedInsights, activeInsights);
         for (TreeNode node : nodes) {
             boolean learned = learnedIds.contains(node.technique.getId());
             boolean unlocked = unlocked(node.technique);
@@ -259,7 +264,7 @@ final class ImprintTreeView {
             pieces = subtractNode(pieces, font, child);
         }
         for (double[] piece : pieces) {
-            segment(buffer, pose, piece[0], piece[1] + 1, piece[2], piece[3] + 1, 0xDC080910);
+            segment(buffer, pose, piece[0], piece[1] + 1, piece[2], piece[3] + 1, 0xDC030C10);
             segment(buffer, pose, piece[0], piece[1], piece[2], piece[3], color);
         }
     }
@@ -399,7 +404,7 @@ final class ImprintTreeView {
         }
         pixelX = Math.max(4, Math.min(pixelX, screen.width - width - 4));
         pixelY = Math.max(4, Math.min(pixelY, screen.height - height - 4));
-        graphics.fill(pixelX + 4, pixelY + 4, pixelX + width - 4, pixelY + height - 4, 0xF60E0B1A);
+        graphics.fill(pixelX + 4, pixelY + 4, pixelX + width - 4, pixelY + height - 4, 0xF60C2325);
         blitNine(graphics, pixelX, pixelY, width, height);
         for (int line = 0; line < tooltipLines.size(); line++) {
             graphics.drawString(font, tooltipLines.get(line), pixelX + 8, pixelY + 8 + line * 11, tooltipColors.get(line), false);
@@ -420,18 +425,18 @@ final class ImprintTreeView {
         tooltipSignature = signature;
         tooltipLines.clear();
         tooltipColors.clear();
-        tip(technique.getName(), 0xFFFFE284);
+        tip(technique.getName(), 0xFFFFDA83);
         tip(label(node.state) + "  " + attributeName(technique.getAttribute()) + " · "
-                + typeName(technique.getType()) + " · " + roleName(technique), 0xFFECEEF6);
-        tip(parentsOf(technique), 0xFFD8D4E6);
+                + typeName(technique.getType()) + " · " + roleName(technique), 0xFFF9EACB);
+        tip(parentsOf(technique), 0xFFC3D6C3);
         if (hiddenParent(technique)) {
-            tip(I18n.get("gui.xueximod.imprint.hidden_prerequisite"), 0xFFD8D4E6);
+            tip(I18n.get("gui.xueximod.imprint.hidden_prerequisite"), 0xFFC3D6C3);
         }
         tip(node.state == NodeState.LEARNED || node.state == NodeState.LEARNED_LOCKED
                 ? reactionOf(technique) : costOf(technique),
-                node.state == NodeState.STUDYABLE || node.state == NodeState.LOCKED ? 0xFFE8C6FF : 0xFF8AFFA6);
+                node.state == NodeState.STUDYABLE || node.state == NodeState.LOCKED ? 0xFF96EFCA : 0xFFB7F4C8);
         tip("伤害 " + number(displayedDamage)
-                + "  冷却 " + BalanceDisplay.cooldown(technique.getId(), technique.getBaseCooldown()) + "t", 0xFFD8D4E6);
+                + "  冷却 " + BalanceDisplay.cooldown(technique.getId(), technique.getBaseCooldown()) + "t", 0xFFC3D6C3);
     }
 
     private void tip(String text, int color) {
@@ -458,7 +463,8 @@ final class ImprintTreeView {
                 }
                 Technique value = TechniqueManager.getById(parents.get(parent));
                 text.append(value == null ? parents.get(parent) : value.getName());
-                met |= learnedIds.contains(parents.get(parent));
+                met |= learnedIds.contains(parents.get(parent))
+                        || comprehendedInsights.contains(parents.get(parent));
             }
             text.append(met ? "✓" : "×");
         }

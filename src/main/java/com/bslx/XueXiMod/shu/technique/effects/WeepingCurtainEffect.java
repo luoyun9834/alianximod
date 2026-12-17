@@ -12,10 +12,13 @@ import com.bslx.XueXiMod.shu.technique.release.WeepingCurtain;
 import com.bslx.XueXiMod.shu.technique.release.WeepingSettings;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
+import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
+import java.util.function.Consumer;
+import java.util.function.Consumer;
 
 /** 垂丝：一份一个盒子，沿着当前水帘移动。水花没有单独的命中体。 */
 public final class WeepingCurtainEffect implements TechniqueEffect {
@@ -49,6 +52,13 @@ public final class WeepingCurtainEffect implements TechniqueEffect {
         spec.visual = frame != null && frame.heavyWater ? 8 : 7;
         spec.lockThisCast = cast.lockThisCast();
         spec.dropThisCast = cast.dropThisCast();
+        Consumer<TechniqueHitEntity> earlierHook = spec.publishedHook;
+        spec.publishedHook = spawned -> {
+            if (earlierHook != null) {
+                earlierHook.accept(spawned);
+            }
+            WeepingCurtain.notePublished(spawned);
+        };
         if (frame != null && LaunchAim.automatic(frame) && !ruleAlreadyPlaced(frame)) {
             Vec3 look = frame.look != null ? frame.look : frame.execution.baseDirection();
             Vec3 ahead = horizontalFacing(look);

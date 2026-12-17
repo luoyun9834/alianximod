@@ -37,6 +37,7 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.Trajectory;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneCastGeometry;
+import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneSourceScope;
 import com.bslx.XueXiMod.shu.technique.query.LivingCandidateQueries;
 import com.bslx.XueXiMod.shu.balance.BalanceKeys;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
@@ -58,6 +59,7 @@ import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupReceipt;
 import com.bslx.XueXiMod.shu.technique.release.water.CastSource;
 import com.bslx.XueXiMod.shu.technique.release.payload.HitPayloads;
 import com.bslx.XueXiMod.training.TrainingDamage;
+import com.bslx.XueXiMod.worldinteraction.WorldSources;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -953,6 +955,20 @@ final class SkillSegmentRunner {
                 frame.heavyWater = heavySession.heavy();
                 frame.releaseGroup = heavySession.groupId();
             }
+            MemberCastView worldMember = boundMemberView.get();
+            com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout.Slot memberBirth =
+                    com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout.current();
+            boolean sourcePresent = actionIndex >= 0 && techniques != null
+                    && actionIndex < techniques.size() && techniques.get(actionIndex) != null;
+            frame.worldMemberOrdinal = WorldSources.rootMemberOrdinal(
+                    actionIndex,
+                    worldMember != null,
+                    worldMember == null ? -1 : worldMember.ordinal,
+                    memberBirth != null,
+                    memberBirth == null ? -1 : memberBirth.memberOrdinal,
+                    domainAutomatic,
+                    CloneSourceScope.blocksResponse(),
+                    sourcePresent);
             if (contactOrigin != null) {
                 frame.overrideGeometry = true;
                 frame.origin = position;

@@ -1,0 +1,126 @@
+{
+  "name": "umbrella/draw",
+  "version": 3,
+  "author": "XueXi Mod",
+  "emote": {
+    "beginTick": 0,
+    "endTick": 9,
+    "stopTick": 10,
+    "isLoop": false,
+    "returnTick": 0,
+    "degrees": true,
+    "easeBeforeKeyframe": false,
+    "moves": [
+      {
+        "tick": 0,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": 0,
+          "yaw": 0,
+          "roll": 0,
+          "bend": 0,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 1,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -83,
+          "yaw": 0,
+          "roll": -29,
+          "bend": -72,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 2,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -169,
+          "yaw": 0,
+          "roll": 0,
+          "bend": -118,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 3,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -144,
+          "yaw": 0,
+          "roll": -42,
+          "bend": -112,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 4,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -108,
+          "yaw": 0,
+          "roll": -65,
+          "bend": -106,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 5,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -87,
+          "yaw": 0,
+          "roll": -57,
+          "bend": -96,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 6,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -70,
+          "yaw": 0,
+          "roll": -40,
+          "bend": -77,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 7,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -56,
+          "yaw": 0,
+          "roll": -10,
+          "bend": -58,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 8,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -51,
+          "yaw": 0,
+          "roll": 0,
+          "bend": -58,
+          "axis": 0
+        }
+      },
+      {
+        "tick": 9,
+        "easing": "linear",
+        "rightArm": {
+          "pitch": -52,
+          "yaw": 0,
+          "roll": 0,
+          "bend": -58,
+          "axis": 0
+        }
+      }
+    ]
+  }
+}

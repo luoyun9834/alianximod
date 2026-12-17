@@ -339,7 +339,7 @@ final class AutomaticRound implements BoundReleases.Executor {
         ItemStack weaponCopy = context.weaponCopy();
         Vec3 origin = context.origin();
         Vec3 direction = context.baseDirection();
-        BirthLayout.Slot inheritedBirth = inheritedBirth(technique, inheritedLoad, context);
+        BirthLayout.Slot inheritedBirth = inheritedBirth(technique, inheritedLoad, context, member.memberOrdinal());
         if (inheritedBirth != null) {
             BirthLayout.install(inheritedBirth);
         }
@@ -446,7 +446,7 @@ final class AutomaticRound implements BoundReleases.Executor {
     }
 
     private static BirthLayout.Slot inheritedBirth(Technique technique, ResourceEnchantLoad inheritedLoad,
-                                                      ReleaseExecutionContext context) {
+                                                      ReleaseExecutionContext context, int memberOrdinal) {
         ResourceEnchantLoad ownLoad = inheritedLoad == null ? ResourceEnchantLoad.EMPTY : inheritedLoad;
         DomainInstance carriedDomain = DomainService.find(context.domainInstanceId());
         boolean carried = carriedDomain != null
@@ -462,6 +462,8 @@ final class AutomaticRound implements BoundReleases.Executor {
         BirthLayout.Slot slot = new BirthLayout.Slot();
         slot.rootCastId = rootCastId;
         slot.trainingCastId = TrainingDamage.castId();
+        slot.memberOrdinal = memberOrdinal;
+        slot.worldManual = false;
         slot.resourceCommit = true;
         slot.resourceLoad = ownLoad;
         slot.bodyScaledBase = definition == null ? 0 : definition.bodyScaledSeedBase();

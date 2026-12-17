@@ -2,6 +2,7 @@ package com.bslx.XueXiMod.carrier;
 
 import com.bslx.XueXiMod.terrain.MeteoriteWreckageEntity;
 import com.bslx.XueXiMod.terrain.TerrainMutationService;
+import com.bslx.XueXiMod.worldinteraction.MetalEarthRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ClipContext;
@@ -42,30 +43,46 @@ public final class BatchMeteorLanding {
         if (record.ownerIdentifier == null) {
             return;
         }
+        MetalEarthRules.MeteorLanding planned = MetalEarthRules.landing(
+                record.terrainManual, terrainImpact, record.breakGround, false, false);
+        if (!planned.breaks() && !planned.places() && !planned.delayedWreckage()) {
+            return;
+        }
+        MetalEarthRules.PreserveIntent preserve = MetalEarthRules.storedPreserve(
+                record.preserveKnown, record.preserveSelected);
         if (!terrainImpact) {
-            MeteoriteWreckageEntity.spawnAfterSettlement(level, record.ownerIdentifier, point, Vec3.ZERO,
-                    record.breakGround, record.breakVolumeScale);
+            if (planned.delayedWreckage()) {
+                MeteoriteWreckageEntity.spawnAfterSettlement(level, record.ownerIdentifier, point, Vec3.ZERO,
+                        planned.laterBreak(), record.breakVolumeScale,
+                        record.preserveKnown, record.preserveSelected, record.terrainManual);
+            }
             return;
         }
         BlockPos impactCell = BlockPos.containing(point);
         boolean marked = false;
-        if (record.breakGround) {
+        if (planned.breaks()) {
             boolean[] markHolder = new boolean[1];
             TerrainMutationService.BreakGroundResult breakResult = TerrainMutationService.breakExistingOnce(
                     level, record.ownerIdentifier, impactCell, true, false, record.breakVolumeScale,
-                    () -> markHolder[0] = true);
+                    () -> markHolder[0] = true, preserve);
             marked = markHolder[0];
             if (breakResult == TerrainMutationService.BreakGroundResult.EXECUTED) {
                 BatchTriggerVisuals.dust(level, Vec3.atCenterOf(impactCell));
             }
         }
-        TerrainMutationService.PlaceOutcome placeOutcome = TerrainMutationService.placeMeteorite(
-                level, record.ownerIdentifier, impactCell);
-        if (placeOutcome != null && placeOutcome.placeResult() == TerrainMutationService.PlaceResult.PLACED) {
-            return;
+        if (planned.places()) {
+            TerrainMutationService.PlaceOutcome placeOutcome = TerrainMutationService.placeMeteorite(
+                    level, record.ownerIdentifier, impactCell);
+            if (placeOutcome != null && placeOutcome.placeResult() == TerrainMutationService.PlaceResult.PLACED) {
+                return;
+            }
         }
-        boolean allowLaterBreak = record.breakGround && !marked;
-        MeteoriteWreckageEntity.spawnAfterSettlement(level, record.ownerIdentifier, point, Vec3.ZERO,
-                allowLaterBreak, record.breakVolumeScale);
+        MetalEarthRules.MeteorLanding retry = MetalEarthRules.landing(
+                record.terrainManual, true, record.breakGround, marked, false);
+        if (retry.delayedWreckage()) {
+            MeteoriteWreckageEntity.spawnAfterSettlement(level, record.ownerIdentifier, point, Vec3.ZERO,
+                    retry.laterBreak(), record.breakVolumeScale,
+                    record.preserveKnown, record.preserveSelected, record.terrainManual);
+        }
     }
 }

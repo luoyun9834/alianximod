@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "xueximod:ars_ore",
+    "xueximod:deeplate_ars_ore",
+    "xueximod:nether_ars_ore",
+    "xueximod:end_ars_ore"
+  ]
+}

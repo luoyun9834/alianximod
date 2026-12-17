@@ -15,7 +15,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * OpenShuGuiPacket（打开术管理）、ImprintPacket（刻印确认）
  */
 public class ModNetwork {
-    private static final String PROTOCOL_VERSION = "24";
+    private static final String PROTOCOL_VERSION = "28";
     public static final String PROTOCOL = PROTOCOL_VERSION;
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
@@ -81,5 +81,8 @@ public class ModNetwork {
         PeachSnapVisualPacket.register(CHANNEL, 45);
         PeachFirstPersonSwingPacket.register(CHANNEL, 42);
         PlayerAnimSyncS2CPacket.register(CHANNEL, 43);
+        InsightActionPacket.register(CHANNEL, 47);
+        CastCooldownSyncPacket.register(CHANNEL, 48);
+        UmbrellaVisual.register(CHANNEL, 49);
     }
 }

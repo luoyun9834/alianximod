@@ -7,163 +7,255 @@ import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import java.util.ArrayDeque;
 
 /**
- * 这一击已被优先承接改写后，跳过息澜、水环偏转和水环卸伤。
- * 近战可先预认领；只有真正进入当前 hurt 调用帧后，标记才对伤害事件可见。
- * 每次 hurt 调用都有自己的帧，按返回的令牌关闭，不撤外层。
+ * 优先承接后的这一击跳过息澜、水环偏转和水环卸伤。
+ * 还没进入 hurt 时只做预认领；玩家入口只遮住外层，真正的 LivingEntity.hurt 才生效。
+ * 每个调用按自己的令牌关闭，不按栈顶或伤害来源撤外层。
  */
 public final class GuardSkipMark {
-    private static final ThreadLocal<ArrayDeque<CallFrame>> CALLS = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<ArrayDeque<Frame>> CALLS = ThreadLocal.withInitial(ArrayDeque::new);
 
     private GuardSkipMark() {
     }
 
-    /** 近战在进入 hurt 之前预认领。这一帧里的反击看不到它。 */
-    public static Hold reserve(Entity victim, DamageSource source, float kept) {
-        return push(new Reservation(victim, source, kept));
+    /**
+     * 承接已经完成。当前正在未标记的真实 hurt 帧里时直接记上；
+     * 否则只压一层预认领，反击和其他回调都看不到。
+     */
+    public static void stage(Entity victim, DamageSource source, float kept) {
+        if (victim == null || source == null || !Float.isFinite(kept)) {
+            return;
+        }
+        Frame current = peek();
+        if (current instanceof Active active && active.mark == null) {
+            active.assign(victim, source, kept);
+            return;
+        }
+        CALLS.get().addLast(new Reservation(victim, source, kept));
     }
 
-    /** 把预认领交给即将发生的这一次 hurt。交接失败时原预认领仍在。 */
-    public static boolean handoff(Hold reservation) {
-        ArrayDeque<CallFrame> calls = CALLS.get();
-        if (!(reservation instanceof Reservation staged) || staged.released || calls.isEmpty()
-                || calls.peekLast() != staged) {
-            return false;
+    /** 这一次承接刚压上的预认领。已经直接记入真实帧时为空。 */
+    public static Hold stagedReservation() {
+        Frame current = peek();
+        if (current instanceof Reservation reservation && !reservation.isClosed()) {
+            return reservation;
+        }
+        return null;
+    }
+
+    /** 只把这一层预认领交给紧接着的 hurt。不是栈顶或来源不符就不动。 */
+    public static Hold handoff(Hold reservation, Entity victim, DamageSource source) {
+        ArrayDeque<Frame> calls = CALLS.get();
+        if (!(reservation instanceof Reservation staged) || staged.isClosed() || calls.peekLast() != staged
+                || !sameTarget(staged.mark, victim, source)) {
+            return null;
         }
         calls.removeLast();
-        calls.addLast(new Handoff(staged.markedVictim, staged.markedSource, staged.keptAmount));
-        return true;
+        staged.markClosed();
+        Handoff handed = new Handoff(staged.mark);
+        calls.addLast(handed);
+        return handed;
     }
 
-    /** 箭矢等立即结算只包住这一次 hurt。调用方必须释放返回的令牌。 */
+    /** 箭矢立即结算只包住紧接着的这一次 hurt。调用方释放返回的令牌。 */
     public static Hold open(Entity victim, DamageSource source, float kept) {
-        return push(new Armed(victim, source, kept));
+        Armed opened = new Armed(victim, source, kept);
+        CALLS.get().addLast(opened);
+        return opened;
     }
 
-    /** 每次真实 hurt 调用开始。没有交接时也开一帧，用来遮住外层。 */
+    /** ServerPlayer.hurt 的遮蔽帧。不消费预认领，也不让玩家入口提前返回看到外层。 */
+    public static Hold beginShield() {
+        Shield opened = new Shield();
+        CALLS.get().addLast(opened);
+        return opened;
+    }
+
+    /**
+     * LivingEntity.hurt 的真实帧。顶上已经是真实帧时另开空帧遮住外层；
+     * 只接过玩家遮蔽之上的交接或立即标记，不把外层真实帧当成这一次。
+     */
     public static Hold beginCall() {
-        ArrayDeque<CallFrame> calls = CALLS.get();
-        CallFrame waiting = calls.peekLast();
-        CallFrame opened = waiting instanceof Handoff handoff
-                ? new Active(handoff.markedVictim, handoff.markedSource, handoff.keptAmount, handoff)
-                : new Active(null, null, -1.0F, null);
+        ArrayDeque<Frame> calls = CALLS.get();
+        Frame current = calls.peekLast();
+        if (current instanceof Active) {
+            Active hidden = new Active(null);
+            calls.addLast(hidden);
+            return hidden;
+        }
+        Mark marker = markerForCall();
+        Active opened = new Active(marker);
         calls.addLast(opened);
         return opened;
     }
 
-    /** 伤害事件只能认当前调用帧里已经生效的标记。 */
+    /** 当前真实帧和这一次伤害事件对上时才绑定。 */
     public static boolean bind(LivingHurtEvent event) {
         Active active = currentActive();
-        if (event == null || active == null || active.event != null || active.bound
-                || !matches(active, event.getEntity(), event.getSource())) {
+        if (event == null || active == null || active.mark == null || active.event != null
+                || !sameTarget(active.mark, event.getEntity(), event.getSource())) {
             return false;
         }
         active.event = event;
-        active.bound = true;
         return true;
     }
 
-    /** 水环卸伤只跳过已经绑到这一个伤害事件的承接。 */
+    /** 水环卸伤只认已经绑到这一个伤害事件的承接。 */
     public static boolean skips(LivingHurtEvent event) {
         Active active = currentActive();
-        return event != null && active != null && active.event == event && active.bound;
+        return event != null && active != null && active.mark != null && active.event == event;
     }
 
     public static float keptDamage(Entity victim, DamageSource source) {
         Active active = currentActive();
-        return active != null && active.bound && matches(active, victim, source) ? active.keptAmount : -1.0F;
+        if (active == null || active.mark == null || !sameTarget(active.mark, victim, source)) {
+            return -1.0F;
+        }
+        return active.mark.kept;
     }
 
     public static boolean skips(Entity victim, DamageSource source) {
         Active active = currentActive();
-        return active != null && active.bound && matches(active, victim, source);
+        return active != null && active.mark != null && sameTarget(active.mark, victim, source);
     }
 
-    /** 这一个伤害事件不再使用承接资格。真正的帧留到 hurt 返回。 */
+    /** 这一次伤害事件的资格结束。真实帧留到 hurt 返回时由令牌回收。 */
     public static void retire(LivingHurtEvent event) {
         Active active = currentActive();
         if (active != null && event != null && active.event == event) {
-            active.bound = false;
+            active.mark = null;
+            active.event = null;
         }
     }
 
-    /** 只关闭返回的这一帧。重复关闭和不在栈顶的令牌都不动外层。 */
+    /** 只关闭返回的这一层。重复关闭不动；不在栈顶也只拿掉自己，不撤外层。 */
     public static void release(Hold hold) {
-        if (hold == null || hold.released) {
+        if (!(hold instanceof Frame frame) || frame.closed) {
             return;
         }
-        ArrayDeque<CallFrame> calls = CALLS.get();
-        if (calls.isEmpty() || calls.peekLast() != hold) {
-            return;
-        }
-        calls.removeLast();
-        hold.released = true;
+        frame.closed = true;
+        ArrayDeque<Frame> calls = CALLS.get();
+        calls.remove(frame);
         if (calls.isEmpty()) {
             CALLS.remove();
         }
     }
 
-    private static Hold push(CallFrame frame) {
-        CALLS.get().addLast(frame);
-        return frame;
+    private static Mark markerForCall() {
+        Frame[] frames = CALLS.get().toArray(new Frame[0]);
+        for (int frameIndex = frames.length - 1; frameIndex >= 0; frameIndex--) {
+            Frame frame = frames[frameIndex];
+            if (frame instanceof Shield) {
+                continue;
+            }
+            if (frame instanceof Handoff handoff) {
+                return handoff.mark;
+            }
+            if (frame instanceof Armed armed) {
+                return armed.mark;
+            }
+            return null;
+        }
+        return null;
     }
 
     private static Active currentActive() {
-        ArrayDeque<CallFrame> calls = CALLS.get();
-        CallFrame top = calls.peekLast();
-        return top instanceof Active active ? active : null;
+        Frame[] frames = CALLS.get().toArray(new Frame[0]);
+        for (int frameIndex = frames.length - 1; frameIndex >= 0; frameIndex--) {
+            Frame frame = frames[frameIndex];
+            if (frame instanceof Shield) {
+                return null;
+            }
+            if (frame instanceof Active active) {
+                return active;
+            }
+        }
+        return null;
     }
 
-    private static boolean matches(CallFrame frame, Entity victim, DamageSource source) {
-        return frame != null && victim != null && source != null
-                && victim == frame.markedVictim && source == frame.markedSource;
+    private static Frame peek() {
+        return CALLS.get().peekLast();
+    }
+
+    private static boolean sameTarget(Mark mark, Entity victim, DamageSource source) {
+        return mark != null && victim != null && source != null
+                && victim == mark.victim && source == mark.source;
     }
 
     public abstract static class Hold {
-        private boolean released;
-
         private Hold() {
         }
     }
 
-    private abstract static class CallFrame extends Hold {
-        private final Entity markedVictim;
-        private final DamageSource markedSource;
-        private final float keptAmount;
+    private abstract static class Frame extends Hold {
+        private boolean closed;
 
-        private CallFrame(Entity markedVictim, DamageSource markedSource, float keptAmount) {
-            this.markedVictim = markedVictim;
-            this.markedSource = markedSource;
-            this.keptAmount = keptAmount;
+        private Frame() {
+        }
+
+        final boolean isClosed() {
+            return closed;
+        }
+
+        final void markClosed() {
+            closed = true;
         }
     }
 
-    private static final class Reservation extends CallFrame {
-        private Reservation(Entity markedVictim, DamageSource markedSource, float keptAmount) {
-            super(markedVictim, markedSource, keptAmount);
+    private static final class Mark {
+        private final Entity victim;
+        private final DamageSource source;
+        private final float kept;
+
+        private Mark(Entity victim, DamageSource source, float kept) {
+            this.victim = victim;
+            this.source = source;
+            this.kept = kept;
         }
     }
 
-    private static final class Handoff extends CallFrame {
-        private Handoff(Entity markedVictim, DamageSource markedSource, float keptAmount) {
-            super(markedVictim, markedSource, keptAmount);
+    private static final class Reservation extends Frame {
+        private final Mark mark;
+
+        private Reservation(Entity victim, DamageSource source, float kept) {
+            this.mark = new Mark(victim, source, kept);
         }
     }
 
-    private static final class Armed extends CallFrame {
-        private Armed(Entity markedVictim, DamageSource markedSource, float keptAmount) {
-            super(markedVictim, markedSource, keptAmount);
+    private static final class Handoff extends Frame {
+        private final Mark mark;
+
+        private Handoff(Mark mark) {
+            this.mark = mark;
         }
     }
 
-    private static final class Active extends CallFrame {
-        private final Handoff handoff;
+    private static final class Armed extends Frame {
+        private final Mark mark;
+
+        private Armed(Entity victim, DamageSource source, float kept) {
+            this.mark = new Mark(victim, source, kept);
+        }
+    }
+
+    private static final class Shield extends Frame {
+        private Shield() {
+        }
+    }
+
+    private static final class Active extends Frame {
+        private Mark mark;
         private LivingHurtEvent event;
-        private boolean bound;
 
-        private Active(Entity markedVictim, DamageSource markedSource, float keptAmount, Handoff handoff) {
-            super(markedVictim, markedSource, keptAmount);
-            this.handoff = handoff;
-            this.bound = handoff != null;
+        private Active(Mark mark) {
+            this.mark = mark;
+        }
+
+        private void assign(Entity victim, DamageSource source, float kept) {
+            if (mark != null || victim == null || source == null) {
+                return;
+            }
+            mark = new Mark(victim, source, kept);
         }
     }
+
 }

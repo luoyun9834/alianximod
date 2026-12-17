@@ -16,6 +16,8 @@ import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
 import com.bslx.XueXiMod.status.fire.seed.FireSeedGrant;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
+import com.bslx.XueXiMod.shu.technique.release.deflection.GuardSkipMark;
+import com.bslx.XueXiMod.shu.technique.release.deflection.melee.MeleeDeflection;
 import com.bslx.XueXiMod.shu.technique.release.water.rapids.RapidsRuntime;
 import com.bslx.XueXiMod.shu.technique.release.water.soak.SoakMarkRuntime;
 import net.minecraft.nbt.CompoundTag;
@@ -174,19 +176,29 @@ public final class WeaponEnchant {
                                          float amount, CompoundTag imprint) {
         if (player == null || !(target instanceof LivingEntity living) || imprint == null
                 || !imprint.getBoolean(RAPIDS_KEY)) {
-            return target.hurt(source, amount);
+            return hurtHanded(player, target, source, amount);
         }
         float bonus = RapidsRuntime.beginHit(player, living, amount);
         if (!(bonus > 0.0F)) {
-            return target.hurt(source, amount);
+            return hurtHanded(player, target, source, amount);
         }
         final boolean[] landed = {false};
         float delivered = amount + bonus;
         RapidsRuntime.deliver(living, () -> {
-            landed[0] = target.hurt(source, delivered);
+            landed[0] = hurtHanded(player, target, source, delivered);
             RapidsRuntime.accept(player, landed[0]);
         });
         return landed[0];
+    }
+
+    /** 只在这一次实际 hurt 前交接近战预认领，不包住激流准备。 */
+    private static boolean hurtHanded(ServerPlayer player, Entity target, DamageSource source, float amount) {
+        GuardSkipMark.Hold handed = MeleeDeflection.handoff(player, target);
+        try {
+            return target.hurt(source, amount);
+        } finally {
+            GuardSkipMark.release(handed);
+        }
     }
 
     @SubscribeEvent

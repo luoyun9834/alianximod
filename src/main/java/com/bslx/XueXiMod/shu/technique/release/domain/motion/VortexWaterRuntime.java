@@ -13,6 +13,8 @@ import com.bslx.XueXiMod.shu.technique.release.fire.ElementDamageScope;
 import com.bslx.XueXiMod.shu.technique.release.momentum.MomentumCreditGate;
 import com.bslx.XueXiMod.shu.technique.release.momentum.WaterMomentum;
 import com.bslx.XueXiMod.shu.technique.release.relations.HarmPolicy;
+import com.bslx.XueXiMod.worldinteraction.WorldInsights;
+import com.bslx.XueXiMod.worldinteraction.WorldWater;
 import com.bslx.XueXiMod.player.PlayerShuData;
 import com.bslx.XueXiMod.status.WetnessState;
 import net.minecraft.core.BlockPos;
@@ -50,6 +52,7 @@ public final class VortexWaterRuntime {
     private static final Map<UUID, TargetMemory> TARGETS = new HashMap<>();
     private static final Map<UUID, PendingLanding> LANDINGS = new HashMap<>();
     private static final Set<UUID> DEFLECTED = new HashSet<>();
+    private static final Set<UUID> RESIDUE_FORMED = new HashSet<>();
 
     private VortexWaterRuntime() {
     }
@@ -92,6 +95,9 @@ public final class VortexWaterRuntime {
         if (host == null) {
             return;
         }
+        if (host.instanceId() != null) {
+            RESIDUE_FORMED.remove(host.instanceId());
+        }
         TornadoMemory tornado = TORNADOES.remove(host.instanceId());
         if (tornado == null) {
             return;
@@ -117,7 +123,42 @@ public final class VortexWaterRuntime {
         if (host == null || host.geometry() == null || pressureGrounded(host)) {
             return false;
         }
-        return covers(host, DomainDefinition.MIST_ID) || sourceWater(host);
+        if (covers(host, DomainDefinition.MIST_ID) || sourceWater(host)) {
+            return true;
+        }
+        return host.instanceId() != null && RESIDUE_FORMED.contains(host.instanceId());
+    }
+
+    /** 余泽浅洼单独判断。成卷后由运动宿主消耗，天然水源、桶水和深压仍走原入口。 */
+    public static boolean formsFromResidue(DomainInstance host) {
+        if (host == null || host.geometry() == null || pressureGrounded(host) || formsTornado(host)) {
+            return false;
+        }
+        return residueShallow(host, false);
+    }
+
+    /**
+     * 只有这次确认能成卷时才消耗一格浅洼。成功后立即记成已成卷，供偏转读取。
+     */
+    public static boolean commitResidue(DomainInstance host) {
+        if (host == null || host.instanceId() == null || host.geometry() == null || host.hostLevel() == null) {
+            return false;
+        }
+        if (RESIDUE_FORMED.contains(host.instanceId())) {
+            return true;
+        }
+        if (pressureGrounded(host) || covers(host, DomainDefinition.MIST_ID) || sourceWater(host)) {
+            return false;
+        }
+        if (!residueShallow(host, true)) {
+            return false;
+        }
+        RESIDUE_FORMED.add(host.instanceId());
+        return true;
+    }
+
+    public static void clearTransient() {
+        RESIDUE_FORMED.clear();
     }
 
     /** 大型、Boss 或放不进柱体的目标贴地。普通目标返回假。 */
@@ -408,8 +449,51 @@ public final class VortexWaterRuntime {
                 }
                 BlockPos cell = new BlockPos(blockX, footY, blockZ);
                 if (level.isLoaded(cell) && level.getFluidState(cell).isSource() && level.getFluidState(cell).is(FluidTags.WATER)) {
-                    return true;
+                    if (!WorldWater.produced(level, cell)) {
+                        return true;
+                    }
                 }
+            }
+        }
+        return false;
+    }
+
+    /** 已领悟余泽时，本人浅洼也能成卷。成卷调用传 true，并立刻消耗这一格。 */
+    private static boolean residueShallow(DomainInstance host, boolean consume) {
+        if (host == null || host.hostLevel() == null || host.geometry() == null || host.ownerId() == null) {
+            return false;
+        }
+        ServerLevel level = host.hostLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer owner = server == null ? null : server.getPlayerList().getPlayer(host.ownerId());
+        if (owner == null || !WorldInsights.active(owner, "water_residue")) {
+            return false;
+        }
+        AABB bounds = host.geometry().bounds();
+        double axisX = (bounds.minX + bounds.maxX) * 0.5D;
+        double axisZ = (bounds.minZ + bounds.maxZ) * 0.5D;
+        double radius = SpecialBalance.number(DomainDefinition.VORTEX_ID, BalanceKeys.BODY_RADIUS, DomainDefinition.VORTEX_BODY_RADIUS);
+        int footY = (int) Math.floor(bounds.minY);
+        int firstX = (int) Math.floor(axisX - radius);
+        int lastX = (int) Math.floor(axisX + radius);
+        int firstZ = (int) Math.floor(axisZ - radius);
+        int lastZ = (int) Math.floor(axisZ + radius);
+        for (int blockX = firstX; blockX <= lastX; blockX++) {
+            for (int blockZ = firstZ; blockZ <= lastZ; blockZ++) {
+                double gapX = blockX + 0.5D - axisX;
+                double gapZ = blockZ + 0.5D - axisZ;
+                if (gapX * gapX + gapZ * gapZ > radius * radius) {
+                    continue;
+                }
+                BlockPos waterCell = new BlockPos(blockX, footY, blockZ);
+                if (!level.isLoaded(waterCell)) {
+                    continue;
+                }
+                BlockPos ground = waterCell.below();
+                if (!WorldWater.shallow(level, owner.getUUID(), ground)) {
+                    continue;
+                }
+                return !consume || WorldWater.consumeShallow(level, owner.getUUID(), ground);
             }
         }
         return false;

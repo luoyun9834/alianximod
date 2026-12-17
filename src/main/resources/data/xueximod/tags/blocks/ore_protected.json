@@ -1,0 +1,15 @@
+{
+  "replace": false,
+  "values": [
+    "#xueximod:ore_family_iron",
+    "#xueximod:ore_family_copper",
+    "#xueximod:ore_family_gold",
+    "#xueximod:ore_family_diamond",
+    "#xueximod:ore_family_emerald",
+    "#xueximod:ore_family_ars",
+    {
+      "id": "#forge:ores",
+      "required": false
+    }
+  ]
+}

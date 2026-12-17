@@ -124,7 +124,7 @@ public final class HoldRepeat {
                 if (guidedSpent(player.getUUID(), slot)) {
                     continue;
                 }
-                if (!SkillUsePacket.offer(player, slot, false)) {
+                if (!SkillUsePacket.offerFromHold(player, slot, false)) {
                     slots[slot] = false;
                 }
             }
@@ -289,13 +289,7 @@ public final class HoldRepeat {
         if (skill == null) {
             return false;
         }
-        for (Technique technique : skill.getTechniques()) {
-            ReleaseDefinition definition = ReleaseRegistry.get(technique.getId());
-            if (definition != null && definition.requiresFreshPress()) {
-                return true;
-            }
-        }
-        return false;
+        return CastStepSelector.holdWaits(player, heldItem, slot, skill);
     }
 
     private static void drop(UUID playerId, int slot) {

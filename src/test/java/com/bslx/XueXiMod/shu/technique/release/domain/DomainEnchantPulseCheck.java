@@ -4,7 +4,7 @@ import com.bslx.XueXiMod.shu.ModTechniques;
 import com.bslx.XueXiMod.shu.ShuAttribute;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.TechniqueManager;
-import com.bslx.XueXiMod.shu.technique.EnchantmentDefinitions;
+import com.bslx.XueXiMod.shu.balance.BalanceCatalog;
 import com.bslx.XueXiMod.shu.technique.chain.ChainSegment;
 import com.bslx.XueXiMod.shu.technique.chain.TechniqueChain;
 import com.bslx.XueXiMod.shu.technique.enchant.EnchantmentSnapshot;
@@ -13,7 +13,6 @@ import com.bslx.XueXiMod.skill.Skill;
 import com.bslx.XueXiMod.skill.SkillType;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.UUID;
@@ -31,8 +30,15 @@ public final class DomainEnchantPulseCheck {
 
     public static void main(String[] arguments) throws Exception {
         registerOnce();
+        BalanceCatalog.noteBuiltins(TechniqueManager.getAll());
         prices();
         beats();
+        unsupported();
+        // 保留未封存时的原始报价，再用正式目录复核封存后的默认报价。
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        BalanceCatalog.sealAfterContent();
+        prices();
         unsupported();
         System.out.println("assertions " + assertions + " failures " + failures);
         System.out.println("not run: world entities, mana payment, damage, burning, team filtering, game");
@@ -46,19 +52,6 @@ public final class DomainEnchantPulseCheck {
             return;
         }
         ModTechniques.registerAll();
-        EnchantmentDefinitions.registerAll();
-        declareDamageDefaults();
-    }
-
-    private static void declareDamageDefaults() {
-        for (String techniqueId : new String[] {"magic_ignite", "tide_mark", "vine_mark", "sinking_edge", "keen_mark"}) {
-            if (com.bslx.XueXiMod.shu.balance.BalanceRegistry.isDeclared(techniqueId,
-                    com.bslx.XueXiMod.shu.balance.BalanceKeys.DAMAGE_MULTIPLIER)) {
-                continue;
-            }
-            com.bslx.XueXiMod.shu.balance.BalanceRegistry.declareSpecial(
-                    com.bslx.XueXiMod.shu.balance.TechniqueBalanceSpec.builder(techniqueId).damageMultiplier().build());
-        }
     }
 
     private static void prices() throws Exception {
@@ -105,45 +98,30 @@ public final class DomainEnchantPulseCheck {
     private static void unsupported() throws Exception {
         Skill mixed = skill(ModTechniques.FIRE_FLAME_TRAIL, ModTechniques.MAGIC_IGNITE,
                 TechniqueManager.getById("water_mist"));
-        check(price(mixed) == ModTechniques.MAGIC_IGNITE.manaCost(), "trail does not add to a supported enchant");
-        check(typeIds(mixed).contains(ModTechniques.FIRE_FLAME_TRAIL.getId()),
+        EnchantmentSnapshot carried = namesOnly(mixed);
+        check(DomainEnchantPulse.price(carried) == ModTechniques.MAGIC_IGNITE.manaCost(), "trail does not add to a supported enchant");
+        check(carried.basicTypeIds().contains(ModTechniques.FIRE_FLAME_TRAIL.getId()),
                 "unsupported trail remains listed");
     }
 
-    private static List<String> typeIds(Skill skill) throws Exception {
-        ChainSegment segment = TechniqueChain.split(skill).get(0);
-        Method types = EnchantmentSnapshot.class.getDeclaredMethod("distinctBasicTypeIds", Skill.class, List.class);
-        types.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        List<String> listed = (List<String>) types.invoke(null, skill, segment.enchantIndexes());
-        return listed;
-    }
     private static int price(Skill skill) throws Exception {
         return DomainEnchantPulse.price(namesOnly(skill));
     }
 
     private static EnchantmentSnapshot namesOnly(Skill skill) throws Exception {
-        Constructor<?> constructor = EnchantmentSnapshot.class.getDeclaredConstructors()[0];
-        constructor.setAccessible(true);
-        return (EnchantmentSnapshot) constructor.newInstance(UUID.randomUUID(), 0f, 0, 0, false, 0f, 0, 0, typeIds(skill));
-    }
-
-    private static EnchantmentSnapshot snapshot(Skill skill) throws Exception {
         ChainSegment segment = TechniqueChain.split(skill).get(0);
-        Method read = EnchantmentSnapshot.class.getDeclaredMethod("read", Skill.class, List.class);
-        read.setAccessible(true);
-        Object loaded = read.invoke(null, skill, segment.enchantIndexes());
         Method types = EnchantmentSnapshot.class.getDeclaredMethod("distinctBasicTypeIds", Skill.class, List.class);
         types.setAccessible(true);
         @SuppressWarnings("unchecked")
-        List<String> typeIds = (List<String>) types.invoke(null, skill, segment.enchantIndexes());
-        Constructor<?> constructor = EnchantmentSnapshot.class.getDeclaredConstructors()[0];
+        List<String> listed = (List<String>) types.invoke(null, skill, segment.enchantIndexes());
+        Method embryos = EnchantmentSnapshot.class.getDeclaredMethod("sourceEmbryos", Skill.class, List.class, List.class);
+        embryos.setAccessible(true);
+        Constructor<EnchantmentSnapshot> constructor = EnchantmentSnapshot.class.getDeclaredConstructor(
+                UUID.class, float.class, int.class, int.class, boolean.class, float.class, int.class, int.class,
+                List.class, List.class);
         constructor.setAccessible(true);
-        Class<?> readType = loaded.getClass();
-        return (EnchantmentSnapshot) constructor.newInstance(UUID.randomUUID(), fieldFloat(readType, loaded, "damage"),
-                fieldInt(readType, loaded, "burnSeconds"), fieldInt(readType, loaded, "controlTicks"),
-                fieldBoolean(readType, loaded, "extinguish"), fieldFloat(readType, loaded, "knockback"),
-                fieldInt(readType, loaded, "tideMarks"), fieldInt(readType, loaded, "seedPoints"), typeIds);
+        return constructor.newInstance(UUID.randomUUID(), 0f, 0, 0, false, 0f, 0, 0, listed,
+                embryos.invoke(null, skill, segment.enchantIndexes(), listed));
     }
 
     private static DomainInstance domain(DomainDefinition definition, int startedAt, int life) {
@@ -158,24 +136,6 @@ public final class DomainEnchantPulseCheck {
             embryos.add(ShuAttribute.NONE);
         }
         return new Skill("pulse-check", SkillType.MAGIC, List.of(techniques), embryos);
-    }
-
-    private static int fieldInt(Class<?> type, Object value, String name) throws Exception {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.getInt(value);
-    }
-
-    private static float fieldFloat(Class<?> type, Object value, String name) throws Exception {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.getFloat(value);
-    }
-
-    private static boolean fieldBoolean(Class<?> type, Object value, String name) throws Exception {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.getBoolean(value);
     }
 
     private static void check(boolean passed, String label) {

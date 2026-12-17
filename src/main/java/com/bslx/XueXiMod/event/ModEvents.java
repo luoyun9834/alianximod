@@ -131,6 +131,15 @@ public class ModEvents {
             TrainingDummyRegistry.onEnterSection(event);
         }
 
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public static void onCombatDamage(net.minecraftforge.event.entity.living.LivingDamageEvent event) {
+            if (!(event.getAmount() > 0) || event.getEntity().level().isClientSide()) return;
+            if (event.getSource().getEntity() instanceof net.minecraft.world.entity.LivingEntity attacker) {
+                if (attacker instanceof ServerPlayer player) MagicPool.interruptRest(player);
+                if (event.getEntity() instanceof ServerPlayer player) MagicPool.interruptRest(player);
+            }
+        }
+
         @SubscribeEvent
         public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
             if (event.phase != TickEvent.Phase.END) {

@@ -10,8 +10,10 @@ import com.bslx.XueXiMod.shu.technique.release.ReleaseShape;
 import com.bslx.XueXiMod.shu.technique.release.Trajectory;
 import com.bslx.XueXiMod.shu.technique.release.entity.HostGroupContext;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
+import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import com.bslx.XueXiMod.shu.technique.release.water.ArcBandDraft;
 import com.bslx.XueXiMod.shu.technique.release.payload.ObstacleBodies;
+import com.bslx.XueXiMod.shu.technique.release.momentum.NaturalWaterBorrow;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -19,6 +21,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import java.util.function.Consumer;
 
 /** 所有水系成品共用这一条生成。差别在释放定义上，不在术式编号上。 */
 public final class WaterFormEffect implements TechniqueEffect {
@@ -91,6 +94,13 @@ public final class WaterFormEffect implements TechniqueEffect {
             // 弧带剑形走径向刃片。其它水形态不进这条，也不按术式编号分叉。
             spec.arcDraft = ArcBandDraft.radialBlade(beat, definition.arcBandRadius(), definition.arcBandHalfWidth());
         }
+        Consumer<TechniqueHitEntity> earlierHook = spec.publishedHook;
+        spec.publishedHook = spawned -> {
+            if (earlierHook != null) {
+                earlierHook.accept(spawned);
+            }
+            NaturalWaterBorrow.afterManualCast(player, spawned, technique.getId(), player.getLookAngle());
+        };
         TechniqueHitSpec.spawn(level, player, spec);
     }
 

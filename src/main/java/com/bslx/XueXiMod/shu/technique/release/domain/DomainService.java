@@ -20,6 +20,7 @@ import com.bslx.XueXiMod.shu.technique.release.domain.motion.StillWaterLease;
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.VolumeMotionKind;
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.VolumeMotionRuntime;
 import com.bslx.XueXiMod.shu.technique.release.domain.motion.VortexWaterRuntime;
+import com.bslx.XueXiMod.shu.technique.release.momentum.NaturalWaterBorrow;
 import com.bslx.XueXiMod.shu.technique.release.water.stillness.WaterStillnessDomains;
 import com.bslx.XueXiMod.shu.technique.release.water.stillness.WaterStillnessRuntime;
 import net.minecraft.server.MinecraftServer;
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.IntConsumer;
 
 /**
  * 领域实例的发布和存续服务。同一波先预检再一起发布；到期、主人死亡、下线或跨维就整份关掉，存在期间不扣维护。
@@ -78,7 +80,7 @@ public final class DomainService {
             return false;
         }
         return releaseWave(player, source, definition, copies, snapshot, null, false, claimSuffix, input, boundPlan,
-                null, null, null);
+                null, null, null, null);
     }
 
     /**
@@ -92,7 +94,7 @@ public final class DomainService {
             return false;
         }
         return releaseWave(player, source, definition, copies, snapshot, null, false, claimSuffix, input, boundPlan,
-                load, rootCastId, null);
+                load, rootCastId, null, null);
     }
 
     public static boolean tryWaveLoaded(ServerPlayer player, Technique source, DomainDefinition definition,
@@ -104,7 +106,23 @@ public final class DomainService {
             return false;
         }
         return releaseWave(player, source, definition, copies, snapshot, null, false, claimSuffix, input, boundPlan,
-                load, rootCastId, castContext);
+                load, rootCastId, castContext, null);
+    }
+
+    /**
+     * 手动开域的寿命回调。同一声明在这一刻已经放过时仍返回真，但不会再次回调。
+     * 自动绑定轮继续走没有回调的旧入口。
+     */
+    public static boolean tryWaveLoaded(ServerPlayer player, Technique source, DomainDefinition definition,
+                                        int copies, EnchantmentSnapshot snapshot, ReleaseInput input,
+                                        @Nullable BoundReleasePlan boundPlan, @Nullable String claimSuffix,
+                                        @Nullable ResourceEnchantLoad load, @Nullable UUID rootCastId,
+                                        @Nullable DomainCastContext castContext, @Nullable IntConsumer onPlaced) {
+        if (missingBindingSuffix(boundPlan, claimSuffix)) {
+            return false;
+        }
+        return releaseWave(player, source, definition, copies, snapshot, null, false, claimSuffix, input, boundPlan,
+                load, rootCastId, castContext, onPlaced);
     }
 
     /** 费用已经由父会话预留。feet 不为空时整盒平移到接触点；缺参或几何失败直接返回假，不再退回父会话预留。 */
@@ -130,7 +148,7 @@ public final class DomainService {
             return false;
         }
         return releaseWave(player, source, definition, copies, snapshot, feet, true, claimSuffix, input, boundPlan,
-                null, null, null);
+                null, null, null, null);
     }
 
     /**
@@ -144,7 +162,7 @@ public final class DomainService {
             return false;
         }
         return releaseWave(player, source, definition, copies, snapshot, feet, true, claimSuffix, input, boundPlan,
-                load, rootCastId, null);
+                load, rootCastId, null, null);
     }
 
     public static boolean tryWaveReservedLoaded(ServerPlayer player, Technique source, DomainDefinition definition,
@@ -156,7 +174,20 @@ public final class DomainService {
             return false;
         }
         return releaseWave(player, source, definition, copies, snapshot, feet, true, claimSuffix, input, boundPlan,
-                load, rootCastId, castContext);
+                load, rootCastId, castContext, null);
+    }
+
+    /** 父会话已预留费用的手动开域。回调只在新放入的第一份实例上发生一次。 */
+    public static boolean tryWaveReservedLoaded(ServerPlayer player, Technique source, DomainDefinition definition,
+                                                int copies, EnchantmentSnapshot snapshot, Vec3 feet, String claimSuffix,
+                                                ReleaseInput input, @Nullable BoundReleasePlan boundPlan,
+                                                @Nullable ResourceEnchantLoad load, @Nullable UUID rootCastId,
+                                                @Nullable DomainCastContext castContext, @Nullable IntConsumer onPlaced) {
+        if (missingBindingSuffix(boundPlan, claimSuffix)) {
+            return false;
+        }
+        return releaseWave(player, source, definition, copies, snapshot, feet, true, claimSuffix, input, boundPlan,
+                load, rootCastId, castContext, onPlaced);
     }
 
     private static boolean missingBindingSuffix(@Nullable BoundReleasePlan boundPlan, @Nullable String claimSuffix) {
@@ -167,7 +198,7 @@ public final class DomainService {
                                        EnchantmentSnapshot snapshot, Vec3 feet, boolean reserved, String claimSuffix,
                                        ReleaseInput input, @Nullable BoundReleasePlan boundPlan,
                                        @Nullable ResourceEnchantLoad load, @Nullable UUID rootCastId,
-                                       @Nullable DomainCastContext castContext) {
+                                       @Nullable DomainCastContext castContext, @Nullable IntConsumer onPlaced) {
         if (player == null || source == null || definition == null || !(player.level() instanceof ServerLevel level)) {
             return false;
         }
@@ -258,6 +289,7 @@ public final class DomainService {
             return false;
         }
         int placedOrdinal = 0;
+        boolean reportedPlacement = false;
         for (DomainInstance domain : pending) {
             domain.bindContact(snapshot);
             domain.bindCarriedLoad(load);
@@ -275,6 +307,13 @@ public final class DomainService {
             }
             if (domain.definition().placesStillWater()) {
                 StillWaterLease.fill(domain);
+            }
+            NaturalWaterBorrow.afterManualCast(player, source.getId(), player.getLookAngle());
+            if (!reportedPlacement) {
+                reportedPlacement = true;
+                if (onPlaced != null) {
+                    onPlaced.accept(Math.max(0, domain.expiresAt() - now));
+                }
             }
             if (reserved) {
                 PublicationAttempt.reportPlacedCopy(placedOrdinal);

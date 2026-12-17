@@ -115,11 +115,16 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
     private int guidedNextIndex;
     private long guidedPressToken;
     private boolean guidedCloserBound;
+    private boolean cursorReady;
+    private boolean explicitCancel;
+    private boolean progressClosed;
+    private boolean executionUnlocked;
+    private final CastStepCommit progressCommit;
 
     private CastExecutionSession(ServerPlayer owner, ItemStack carrier, int slot, CastSource castSource, String carrierKey, Skill skill,
                                  List<Technique> techniques, List<ChainSegment> segments, CompiledReleaseStep plan,
                                  float weaponBonus, String signature, int stepCount, CastPlanContext planContext,
-                                 DomainOpening domainOpening) {
+                                 DomainOpening domainOpening, CastStepCommit progressCommit) {
         this.owner = owner;
         this.carrier = carrier;
         this.slot = slot;
@@ -134,6 +139,7 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
         this.stepCount = stepCount;
         this.planContext = planContext;
         this.domainOpening = domainOpening;
+        this.progressCommit = progressCommit;
         this.castLevel = owner.serverLevel();
         this.castEpoch = ChargeGate.epoch(owner.getUUID());
         TrainingDamage.beginCast(this.trainingCastId);
@@ -202,12 +208,20 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
                            List<ChainSegment> segments, CompiledReleaseStep plan, float weaponBonus,
                            String signature, int stepCount, CastPlanContext planContext) {
         return open(owner, carrier, slot, castSource, skill, techniques, segments, plan, weaponBonus, signature, stepCount,
-                planContext, null);
+                planContext, null, null);
     }
 
     static CastTiming open(ServerPlayer owner, ItemStack carrier, int slot, CastSource castSource, Skill skill, List<Technique> techniques,
                            List<ChainSegment> segments, CompiledReleaseStep plan, float weaponBonus,
                            String signature, int stepCount, CastPlanContext planContext, DomainOpening domainOpening) {
+        return open(owner, carrier, slot, castSource, skill, techniques, segments, plan, weaponBonus, signature, stepCount,
+                planContext, domainOpening, null);
+    }
+
+    static CastTiming open(ServerPlayer owner, ItemStack carrier, int slot, CastSource castSource, Skill skill, List<Technique> techniques,
+                           List<ChainSegment> segments, CompiledReleaseStep plan, float weaponBonus,
+                           String signature, int stepCount, CastPlanContext planContext, DomainOpening domainOpening,
+                           CastStepCommit progressCommit) {
         if (plan.members.isEmpty()) {
             owner.sendSystemMessage(Component.literal("§c双重释放后面没有可放的术式，这次没有释放"));
             return CastTiming.rejected();
@@ -217,7 +231,10 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
             return CastTiming.rejected();
         }
         CastExecutionSession session = new CastExecutionSession(owner, carrier, slot, castSource, carrierKey, skill, techniques,
-                segments, plan, weaponBonus, signature, stepCount, planContext, domainOpening);
+                segments, plan, weaponBonus, signature, stepCount, planContext, domainOpening, progressCommit);
+        if (domainOpening != null) {
+            domainOpening.expectDelayedPlacement();
+        }
         OPEN.put(carrierKey, session);
         if (plan.actionLed) {
             return session.startAction();
@@ -330,8 +347,10 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
         if (terminalAlready) {
             return;
         }
+        explicitCancel = true;
         closed = true;
         if (!accepted) {
+            settleCursor();
             dropUnaccepted();
             return;
         }
@@ -394,6 +413,9 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
                     : ReleaseOutcome.committed(anchorTick);
             anchorTick = guidedPlan == null ? first.tick() : guidedPlan.openedTick();
             firstCommitted = guidedPlan != null || first.committed();
+            if (guidedPlan == null && first.committed()) {
+                cursorReady = true;
+            }
             if (!firstCommitted && !first.reason().isEmpty()) {
                 owner.sendSystemMessage(Component.literal("§c" + first.reason()));
             }
@@ -479,6 +501,7 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
             }
             ReleaseOutcome delivered = deliverMember(group, memberIndex);
             if (delivered != null && delivered.committed()) {
+                cursorReady = true;
                 guidedCommitted++;
                 if (guidedPlan != null) {
                     guidedAnchorTick = owner.getServer() == null ? guidedAnchorTick : owner.getServer().getTickCount();
@@ -632,7 +655,8 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
             try {
                 retained = publishReservedCopies(group, memberIndex, copies, () -> DomainWave.openReserved(
                         owner, technique, definition.domain(), copies, snapshot, point,
-                        claimSuffix, chainInput, boundPlan, domainHeld, domainContext));
+                        claimSuffix, chainInput, boundPlan, domainHeld, domainContext,
+                        domainOpening == null ? null : domainOpening::notePlaced));
             } finally {
                 DomainWave.release(domainHeld);
             }
@@ -846,14 +870,13 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
         int cooldown = legalCollision ? plan.fullCooldown : plan.actionCooldown;
         int readyTick = nowTick + Math.max(cooldown, 1);
         CastCooldown.mark(owner, carrier, slot, readyTick);
-        if (stepCount > 0) {
-            ChainProgress.advance(owner, carrier, slot, signature, stepCount);
-        }
+        settleCursor();
+        settleOpening();
         for (Technique technique : proficiencyTechniques(techniques)) {
             SkillUsePacket.recordTechniqueUse(owner, technique, conditionalUsage);
         }
-        CastCooldown.release(carrierKey);
-        OPEN.remove(carrierKey);
+        OPEN.remove(carrierKey, this);
+        unlockExecutionOnce();
         closeHostLedger();
         DebugLog.log("多重释放结算 碰撞=" + legalCollision + " 冷却=" + cooldown + " 重放=" + readyTick);
     }
@@ -874,9 +897,43 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
         if (actionReceipt != null) {
             actionReceipt.refund(owner);
         }
-        CastCooldown.release(carrierKey);
-        OPEN.remove(carrierKey);
+        settleCursor();
+        settleOpening();
+        unlockExecutionOnce();
+        OPEN.remove(carrierKey, this);
         closeHostLedger();
+    }
+
+    private void settleCursor() {
+        if (progressClosed) {
+            return;
+        }
+        progressClosed = true;
+        if (progressCommit == null) {
+            return;
+        }
+        boolean actionReady = guidedPlan == null && plan != null && plan.actionLed && accepted;
+        if (!explicitCancel && (cursorReady || actionReady)) {
+            progressCommit.allowCursor();
+            progressCommit.commitSuccess(owner, carrier);
+            return;
+        }
+        progressCommit.cancel();
+    }
+
+    private void settleOpening() {
+        if (domainOpening != null) {
+            domainOpening.abandonDelayed();
+        }
+    }
+
+    private void unlockExecutionOnce() {
+        if (executionUnlocked) {
+            return;
+        }
+        executionUnlocked = true;
+        releaseGuidedCloser();
+        CastCooldown.release(carrierKey);
     }
 
     private HostCast hostLedger() {
@@ -1014,7 +1071,6 @@ public final class CastExecutionSession implements ActionWindow.Sink, SwordLight
             int shownStyle = guidedPlan == null ? 0 : guidedPlan.style();
             GuidedReleaseVisuals.cancel(owner, guidedPressToken, guidedCommitted, shownCount, shownStyle);
         }
-        releaseGuidedCloser();
         for (Group group : groups) {
             if (group != null && !group.closed) {
                 finishGroup(group);

@@ -219,6 +219,14 @@ public interface ReleaseDefinition {
     }
 
     /**
+     * 独立长冷却。没有声明时返回 null，旧术式不因此改间隔或寿命。
+     * 只有幽冥的登记返回实例。读数发生在调用实例方法时，不发生在注册或封存。
+     */
+    default IndependentCooldown independentCooldown() {
+        return null;
+    }
+
+    /**
      * 显式领域宿主。默认关闭。
      * 正伤害攻击也可以当绑定宿主，不必把基础伤害压成 0，也不必挂上旧的领域定义。
      * 结构编译、运行调度和可绑定攻击资格都只读这个能力。
@@ -518,6 +526,48 @@ public interface ReleaseDefinition {
 
     /** 为真时，碰到实体就爆散并结束。贯穿宿主必须保持关闭。 */
     default boolean burstOnImpact() {
+        return false;
+    }
+
+    /** 火法真实触地后交给热量。默认关闭，不从术式编号推断。 */
+    default boolean worldHeatContact() {
+        return false;
+    }
+
+    /** 金法碰到真实矿面后交给听脉。默认关闭，到期和兜底法线不能打开。 */
+    default boolean worldMineralContact() {
+        return false;
+    }
+
+    /** 土法真实触地后交给塑形。默认关闭，首个实体命中仍不补脚下。 */
+    default boolean worldEarthContact() {
+        return false;
+    }
+
+    /** 三种世界接触任一打开即可进入统一触地入口。 */
+    default boolean declaresWorldContact() {
+        return worldHeatContact() || worldMineralContact() || worldEarthContact();
+    }
+
+    default boolean heatRing() {
+        return false;
+    }
+
+    default boolean heatFocus() {
+        return false;
+    }
+
+    default boolean volumeContact() {
+        return declaresWorldContact() && !heatRing();
+    }
+
+    /** 声明的触地强度。默认一档，不读学习图，也不看施术者的最高阶段。 */
+    default int worldContactTier() {
+        return 1;
+    }
+
+    /** 为真时先沿用既有落点改地，再只认仍有碰撞的承托顶面。 */
+    default boolean worldContactAfterTerrain() {
         return false;
     }
 

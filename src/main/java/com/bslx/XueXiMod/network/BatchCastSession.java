@@ -2,8 +2,6 @@ package com.bslx.XueXiMod.network;
 
 import com.bslx.XueXiMod.carrier.BatchTriggerVisuals;
 import com.bslx.XueXiMod.item.StaffItem;
-import com.bslx.XueXiMod.item.StaffSkills;
-import com.bslx.XueXiMod.player.PlayerBoundSkills;
 import com.bslx.XueXiMod.shu.Technique;
 import com.bslx.XueXiMod.shu.technique.EnchantmentResolution;
 import com.bslx.XueXiMod.shu.technique.chain.ChainScheduler;
@@ -86,16 +84,21 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
     private int guidedAnchorTick = -1;
     private boolean guidedClosed;
     private boolean guidedCloserBound;
-    private int pendingParents;
-    private int pendingChildren;
+    private final GuidedParentLedger parentLedger = new GuidedParentLedger();
     private int openLatches;
     private boolean finished;
     private boolean aborted;
+    private boolean explicitCancel;
+    private boolean parentPublished;
+    private boolean executionReleased;
+    private boolean progressClosed;
+    private final CastStepCommit progressCommit;
 
     private BatchCastSession(ServerPlayer owner, ItemStack carrier, int slot, String carrierKey, String signature,
                              UUID staffPayId, List<Technique> techniques, Skill skill,
                              BatchReleasePlan plan, float weaponBonus, Double attributeBonus, GroupBudget budget,
-                             HostCast hostCast, Vec3 frozenPoint, Vec3 frozenDirection, Vec3 parallelHeading) {
+                             HostCast hostCast, Vec3 frozenPoint, Vec3 frozenDirection, Vec3 parallelHeading,
+                             CastStepCommit progressCommit) {
         this.owner = owner;
         this.carrier = carrier;
         this.slot = slot;
@@ -113,6 +116,7 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         this.frozenPoint = frozenPoint;
         this.frozenDirection = frozenDirection;
         this.parallelHeading = parallelHeading;
+        this.progressCommit = progressCommit;
         TrainingDamage.beginCast(this.rootCastId);
         ChainModifierPlan.GroupBinding guidedBinding = guidedBinding(plan);
         this.guidedPlan = guidedBinding == null
@@ -136,7 +140,8 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
     }
 
     static CastTiming open(ServerPlayer owner, ItemStack carrier, int slot, com.bslx.XueXiMod.skill.Skill skill,
-                           BatchReleasePlan plan, float weaponBonus, Double attributeBonus) {
+                           BatchReleasePlan plan, float weaponBonus, Double attributeBonus,
+                           CastStepCommit progressCommit) {
         Vec3 castLook = owner.getLookAngle();
         Vec3 parallelHeading = horizontalCastHeading(castLook, owner.getYRot());
         Vec3 frozenPoint = null;
@@ -163,15 +168,14 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         HostCast hostCast = HostCast.open(owner.getUUID());
         hostCast.hold();
         UUID staffPayId = StaffItem.holds(carrier) ? StaffItem.payIdentity(carrier) : null;
-        String signature = StaffItem.holds(carrier)
-                ? StaffSkills.signature(carrier)
-                : (skill == null ? "" : ChainSteps.signature(skill));
+        String signature = progressCommit == null
+                ? (skill == null ? "" : ChainSteps.assemblySignature(skill, ChainSteps.progressLane(StaffItem.holds(carrier), false)))
+                : progressCommit.signature();
         BatchCastSession session = new BatchCastSession(owner, carrier, slot, carrierKey, signature, staffPayId,
                 skill.getTechniques(), skill, plan, weaponBonus, attributeBonus, budget, hostCast, frozenPoint, frozenDirection,
-                parallelHeading);
+                parallelHeading, progressCommit);
         RootCastBindings.open(session.rootCastId, owner.getUUID());
         OPEN.put(carrierKey, session);
-        session.pendingParents = plan.parents.size();
         int nowTick = owner.getServer().getTickCount();
         if (session.guidedPlan != null) {
             if (!HoldRepeat.consumeFreshPress(owner.getUUID(), slot)) {
@@ -192,18 +196,42 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
             return CastTiming.rejected();
         }
         for (BatchReleasePlan.ParentBirth birth : plan.parents) {
-            BatchReleasePlan.ParentBirth captured = birth;
             if (session.guidedPlan == null) {
-                ChainScheduler.schedule(owner.getServer(), nowTick + captured.birthDelay,
-                        () -> session.spawnParent(captured));
+                session.scheduleParent(birth, nowTick + birth.birthDelay);
                 continue;
             }
-            if (captured.memberOrdinal == 0 && captured.copyOrdinal == 0) {
-                ChainScheduler.schedule(owner.getServer(), session.guidedDue(captured, nowTick),
-                        () -> session.spawnParent(captured));
+            if (opensGuidedShare(birth)) {
+                session.scheduleParent(birth, session.guidedDue(birth, nowTick));
             }
         }
+        if (session.parentLedger.endOpening()) {
+            session.finishSequentialCopies(false);
+            session.maybeFinish();
+        }
         return CastTiming.deferred(nowTick, plan.fired);
+    }
+
+    /** 开组只排成员序号 0 的首份。列表位置和序号不是同一件事。 */
+    static boolean opensGuidedShare(BatchReleasePlan.ParentBirth birth) {
+        return birth != null && birth.memberOrdinal == 0 && birth.copyOrdinal == 0;
+    }
+
+    /** 下一拍仍用下一成员序号，不改成列表里的下一格。 */
+    static boolean continuesGuidedShare(BatchReleasePlan.ParentBirth birth, int memberOrdinal) {
+        return birth != null && birth.copyOrdinal == 0 && birth.memberOrdinal == memberOrdinal + 1;
+    }
+
+    /** 同一拍的复制份跟首份走，不另算一次引导。 */
+    static boolean copiesGuidedShare(BatchReleasePlan.ParentBirth birth, BatchReleasePlan.ParentBirth committed) {
+        return birth != null && committed != null && birth != committed
+                && birth.memberOrdinal == committed.memberOrdinal && birth.copyOrdinal != 0;
+    }
+
+    private void scheduleParent(BatchReleasePlan.ParentBirth birth, int runAtTick) {
+        if (birth == null || finished || !parentLedger.markScheduled(birth)) {
+            return;
+        }
+        ChainScheduler.schedule(owner.getServer(), runAtTick, () -> spawnParent(birth));
     }
 
     /** 当前引导拍的首份成功后，才排下一拍。复制份沿用这一拍的准星和原有错时。 */
@@ -211,14 +239,12 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         if (guidedPlan == null || guidedPlan.closed() || !guidedPressLive()) {
             return;
         }
-        int nextOrdinal = memberOrdinal + 1;
         int nowTick = owner.getServer() == null ? guidedAnchorTick : owner.getServer().getTickCount();
         for (BatchReleasePlan.ParentBirth birth : plan.parents) {
-            if (birth.memberOrdinal != nextOrdinal || birth.copyOrdinal != 0) {
+            if (!continuesGuidedShare(birth, memberOrdinal)) {
                 continue;
             }
-            BatchReleasePlan.ParentBirth captured = birth;
-            ChainScheduler.schedule(owner.getServer(), guidedDue(captured, nowTick), () -> spawnParent(captured));
+            scheduleParent(birth, guidedDue(birth, nowTick));
         }
     }
 
@@ -229,12 +255,11 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         }
         int nowTick = owner.getServer() == null ? guidedAnchorTick : owner.getServer().getTickCount();
         for (BatchReleasePlan.ParentBirth birth : plan.parents) {
-            if (birth.memberOrdinal != committed.memberOrdinal || birth.copyOrdinal == 0) {
+            if (!copiesGuidedShare(birth, committed)) {
                 continue;
             }
             int stagger = Math.max(0, birth.birthDelay - committed.birthDelay);
-            BatchReleasePlan.ParentBirth captured = birth;
-            ChainScheduler.schedule(owner.getServer(), nowTick + stagger, () -> spawnParent(captured));
+            scheduleParent(birth, nowTick + stagger);
         }
     }
 
@@ -312,6 +337,9 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
     }
 
     private void spawnParent(BatchReleasePlan.ParentBirth birth) {
+        if (finished) {
+            return;
+        }
         boolean armedLatch = false;
         boolean retainLatch = false;
         String latchKey = birth.branchOrdinal + ":" + birth.copyOrdinal;
@@ -335,7 +363,8 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
             }
             HitClock hitClock = new HitClock();
             BirthLayout.Slot slot = layout(birth.copyOrdinal, birth.spreadCount, birth.branchOrdinal, hitClock,
-                    birth.earliestSweep, birth.child == null ? 0.0D : birth.child.radius, false, null, null);
+                    birth.memberOrdinal, birth.earliestSweep, birth.child == null ? 0.0D : birth.child.radius,
+                    false, null, null);
             slot.parentCopyOrdinal = birth.copyOrdinal;
             slot.follow = (verdict, point, direction, target) ->
                     onParentVerdict(birth, hitClock, verdict, point, direction, target);
@@ -359,6 +388,7 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
             BirthLayout.install(slot);
             ReleaseOutcome outcome = spawn(birth.segment, birth.entityLock, birth.dropPath, frozenPoint, frozenDirection);
             if (outcome != null && outcome.committed()) {
+                parentPublished = true;
                 budget.commit(birth.hostPrice);
                 if (birth.retainedPrice > 0) {
                     budget.commit(birth.retainedPrice);
@@ -405,21 +435,22 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
 
     private void onParentVerdict(BatchReleasePlan.ParentBirth birth, HitClock hitClock, HitVerdict verdict,
                                  Vec3 point, Vec3 direction, LivingEntity target) {
-        if (birth.child == null || verdict == null || !verdict.continues()
+        if (finished || birth.child == null || verdict == null || !verdict.continues()
                 || verdict == HitVerdict.PENDING) {
             return;
         }
-        noteSequentialContinuation(birth.segment);
         String latchKey = birth.branchOrdinal + ":" + birth.copyOrdinal;
         if (!continued.add(latchKey)) {
             return;
         }
+        noteSequentialContinuation(birth.segment);
         openLatches = Math.max(0, openLatches - 1);
         ImpactPartition partition = ImpactPartition.excluding(target == null ? null : target.getUUID());
         OcclusionSnapshot snapshot = OcclusionSnapshot.capture(castLevel, point, direction, birth.child.radius, partition);
         int nowTick = owner.getServer().getTickCount();
+        // 首份可同步返回，整批先登记，防止首份提前结算后续错时份。
+        parentLedger.beginChildren(birth.child.ownCopies);
         for (int childOrdinal = 0; childOrdinal < birth.child.ownCopies; childOrdinal++) {
-            pendingChildren += 1;
             int delay = birth.child.stagger ? BatchReleasePlan.STAGGER_GAP * childOrdinal : 0;
             int capturedOrdinal = childOrdinal;
             if (delay <= 0) {
@@ -452,13 +483,16 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
 
     private void spawnChild(BatchReleasePlan.ParentBirth birth, OcclusionSnapshot snapshot, ImpactPartition partition,
                             Vec3 point, Vec3 direction, int childOrdinal) {
+        if (finished) {
+            return;
+        }
         try {
             if (!stillValid() || birth.child == null) {
                 return;
             }
             HitClock hitClock = new HitClock();
             BirthLayout.Slot slot = layout(childOrdinal, birth.child.ownCopies, birth.branchOrdinal, hitClock,
-                    birth.child.earliestSweep, 0.0D, true, snapshot, partition);
+                    birth.memberOrdinal, birth.child.earliestSweep, 0.0D, true, snapshot, partition);
             slot.parentCopyOrdinal = birth.copyOrdinal;
             slot.upwellThisCast = birth.child.upwellPath;
             slot.parallelThisCast = birth.child.parallelPath;
@@ -470,6 +504,7 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
             BirthLayout.install(slot);
             ReleaseOutcome outcome = spawn(birth.child.segment, birth.child.entityLock, birth.child.dropPath, point, direction);
             if (outcome != null && outcome.committed()) {
+                parentPublished = true;
                 budget.commit(birth.child.hostPrice);
                 if (childRetained.add(birth.branchOrdinal) && birth.child.retainedPrice > 0) {
                     budget.commit(birth.child.retainedPrice);
@@ -484,7 +519,7 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
     }
 
     private BirthLayout.Slot layout(int copyOrdinal, int spreadCount, int branchOrdinal, HitClock hitClock,
-                                    boolean earliestSweep, double childRadius, boolean childInstance,
+                                    int memberOrdinal, boolean earliestSweep, double childRadius, boolean childInstance,
                                     OcclusionSnapshot snapshot, ImpactPartition partition) {
         BirthLayout.Slot slot = new BirthLayout.Slot();
         slot.copyOrdinal = copyOrdinal;
@@ -495,6 +530,7 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         slot.rootCastId = rootCastId;
         slot.trainingCastId = rootCastId;
         slot.branchOrdinal = branchOrdinal;
+        slot.memberOrdinal = memberOrdinal;
         slot.childRadius = childRadius;
         slot.childInstance = childInstance;
         slot.occlusion = snapshot;
@@ -660,18 +696,12 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
             return false;
         }
         if (StaffItem.holds(carrier)) {
-            if (staffPayId != null && !staffPayId.equals(StaffItem.payIdentity(hand))) {
+            if (staffPayId != null && !staffPayId.equals(ChainProgress.storedPayId(hand))) {
                 return false;
             }
-            return signature.equals(StaffSkills.signature(hand));
         }
-        if (slot == 0 && com.bslx.XueXiMod.status.wood.peach.PeachZhuozhuoState.readsMixedChain(owner)) {
-            Skill mixed = com.bslx.XueXiMod.status.wood.peach.PeachMixedChain.read(owner);
-            return signature.equals(mixed == null ? "" : ChainSteps.signature(mixed));
-        }
-        Skill boundSkill = PlayerBoundSkills.get(owner, slot);
-        String liveSignature = boundSkill == null ? "" : ChainSteps.signature(boundSkill);
-        return signature.equals(liveSignature);
+        return signature.equals(ChainProgress.liveAssembly(owner, hand, slot, signature))
+                && ChainProgress.sameCarrier(carrier, hand, signature);
     }
 
     private boolean guidedAllows(BatchReleasePlan.ParentBirth birth) {
@@ -681,6 +711,9 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         ChainModifierPlan.GroupBinding binding = guidedBinding(plan);
         if (binding == null || !binding.containsMember(birth.segment.actionIndex())) {
             return true;
+        }
+        if (birth.copyOrdinal > 0) {
+            return guidedPressLive() && !guidedClosed && copyAim(guidedPlan, birth) != null;
         }
         return guidedPressLive() && !guidedPlan.closed() && birth.memberOrdinal == guidedCommitted;
     }
@@ -702,6 +735,9 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
 
     /** 同一引导拍只提交一次准星。复制份和错时后发份继续读这次冻结。 */
     private Vec3 commitGuidedAim(BatchReleasePlan.ParentBirth birth) {
+        if (birth.copyOrdinal > 0) {
+            return copyAim(guidedPlan, birth);
+        }
         if (guidedPlan == null || guidedPlan.closed() || birth.memberOrdinal != guidedCommitted) {
             return null;
         }
@@ -716,12 +752,19 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         return beat.aim();
     }
 
+    static Vec3 copyAim(GuidedReleasePlan plan, BatchReleasePlan.ParentBirth birth) {
+        if (plan == null || birth.copyOrdinal <= 0 || birth.memberOrdinal < 0) {
+            return null;
+        }
+        List<GuidedReleasePlan.Beat> beats = plan.beats();
+        return birth.memberOrdinal < beats.size() ? beats.get(birth.memberOrdinal).aim() : null;
+    }
+
     private void noteParentFinished() {
         if (finished) {
             return;
         }
-        pendingParents = Math.max(0, pendingParents - 1);
-        if (pendingParents == 0) {
+        if (parentLedger.noteFinished()) {
             finishSequentialCopies(false);
         }
         maybeFinish();
@@ -731,10 +774,7 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
         if (finished) {
             return;
         }
-        pendingChildren = Math.max(0, pendingChildren - 1);
-        if (pendingChildren == 0 && pendingParents == 0) {
-            finishSequentialCopies(true);
-        }
+        parentLedger.childFinished();
         maybeFinish();
     }
 
@@ -760,22 +800,19 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
     }
 
     private void maybeFinish() {
-        if (!finished && pendingParents == 0 && pendingChildren == 0 && openLatches == 0) {
+        if (!finished && parentLedger.ready(openLatches)) {
+            finishSequentialCopies(true);
             finish();
         }
     }
 
     private void cancel() {
-        cancelToken.cancel();
-        closeGuidedNow(true);
         if (finished) {
             return;
         }
-        aborted = true;
-        pendingParents = 0;
-        pendingChildren = 0;
-        openLatches = 0;
-        finish();
+        cancelToken.cancel();
+        explicitCancel = true;
+        closeGuidedNow(true);
     }
 
     private void finish() {
@@ -783,22 +820,50 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
             return;
         }
         finished = true;
+        parentLedger.markSettled();
+        settleCursor();
+        budget.settle(owner);
+        if (!aborted && !explicitCancel && GuidedParentLedger.releasesOwnLock(OPEN.get(carrierKey), this)) {
+            int nowTick = owner.getServer() == null ? 0 : owner.getServer().getTickCount();
+            CastCooldown.mark(owner, carrier, slot, nowTick + Math.max(plan.scaledCooldown, 1));
+        }
+        releaseExecutionOnce();
+        hostCast.release();
+        RootCastBindings.release(rootCastId);
+        OPEN.remove(carrierKey, this);
+    }
+
+    private void settleCursor() {
+        if (progressClosed) {
+            return;
+        }
+        progressClosed = true;
+        if (progressCommit == null) {
+            return;
+        }
+        if (GuidedParentLedger.advancesCursor(explicitCancel, aborted, parentPublished, assemblyMatches())) {
+            progressCommit.allowCursor();
+            progressCommit.commitSuccess(owner, carrier);
+            return;
+        }
+        progressCommit.cancel();
+    }
+
+    private void releaseExecutionOnce() {
+        if (executionReleased) {
+            return;
+        }
+        executionReleased = true;
         if (guidedCloserBound) {
             guidedCloserBound = false;
             HoldRepeat.closeGuided(owner.getUUID(), slot, guidedPressToken);
         }
-        budget.settle(owner);
-        if (!aborted) {
-            int nowTick = owner.getServer() == null ? 0 : owner.getServer().getTickCount();
-            CastCooldown.mark(owner, carrier, slot, nowTick + Math.max(plan.scaledCooldown, 1));
+        if (GuidedParentLedger.releasesOwnLock(OPEN.get(carrierKey), this)) {
+            CastCooldown.release(carrierKey);
         }
-        CastCooldown.release(carrierKey);
-        hostCast.release();
-        RootCastBindings.release(rootCastId);
-        OPEN.remove(carrierKey);
     }
 
-    /** 取消、松手或提交失败时停掉还没发出的引导份额，并放开这一次执行锁。 */
+    /** 停掉还没发出的引导份额。执行锁留到收尾，避免在途父份还没结清就放掉。 */
     private void closeGuidedNow() {
         closeGuidedNow(false);
     }
@@ -818,20 +883,48 @@ public final class BatchCastSession implements SwordLightPierce.QuotaSource {
             guidedCloserBound = false;
             HoldRepeat.closeGuided(owner.getUUID(), slot, guidedPressToken);
         }
-        CastCooldown.release(carrierKey);
-        if (finishNow && !finished) {
-            aborted = pendingParents > 0 || pendingChildren > 0 || openLatches > 0 || guidedCommitted == 0;
-            pendingParents = 0;
-            pendingChildren = 0;
-            openLatches = 0;
-            finish();
+        if (finished) {
+            return;
         }
+        if (GuidedParentLedger.stallsCursor(explicitCancel, parentPublished, assemblyMatches())) {
+            aborted = true;
+        }
+        parentLedger.closeScheduling();
+        if (finishNow) {
+            finish();
+            return;
+        }
+        maybeFinish();
     }
 
     /** 输入关闭只匹配登记时的令牌。已发出的宿主攻击不回收。 */
     private void closeFromInput() {
+        if (finished || !guidedCloserBound) {
+            return;
+        }
         guidedCloserBound = false;
+        if (owner != null && HoldRepeat.pressCancelled(owner.getUUID(), slot, guidedPressToken)) {
+            explicitCancel = true;
+        }
         closeGuidedNow(false);
+    }
+
+    /** 换维、换手、装配变化或人已经不在时，不能把这一发写成新的进度。 */
+    private boolean assemblyMatches() {
+        if (owner == null || !owner.isAlive() || owner.isRemoved() || owner.serverLevel() != castLevel) {
+            return false;
+        }
+        ItemStack hand = owner.getMainHandItem();
+        if (hand.getItem() != carrier.getItem()) {
+            return false;
+        }
+        if (StaffItem.holds(carrier)) {
+            if (staffPayId != null && !staffPayId.equals(ChainProgress.storedPayId(hand))) {
+                return false;
+            }
+        }
+        return signature.equals(ChainProgress.liveAssembly(owner, hand, slot, signature))
+                && ChainProgress.sameCarrier(carrier, hand, signature);
     }
 
     private static int fistHeartStyle(List<Technique> techniques, BatchReleasePlan plan) {

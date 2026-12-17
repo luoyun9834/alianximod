@@ -57,6 +57,9 @@ public abstract class ItemInHandSkinMixin {
             MultiBufferSource buffers,
             int packedLight) {
         ItemInHandSkinMixin mixin = (ItemInHandSkinMixin) (Object) layer;
+        if (com.bslx.XueXiMod.client.umbrella.UmbrellaLayer.replaces(entity, stack, arm)) {
+            return;
+        }
         if (SpaceCutItemMount.redirectThirdPerson(
                 mixin.itemInHandRenderer,
                 entity,

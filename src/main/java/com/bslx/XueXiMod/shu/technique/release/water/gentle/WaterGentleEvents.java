@@ -33,10 +33,12 @@ public final class WaterGentleEvents {
         float alreadyKept = GuardSkipMark.keptDamage(defender, event.getSource());
         if (alreadyKept > 0.0F) {
             event.setAmount(alreadyKept);
+            GuardSkipMark.bind(event);
             return;
         }
         if (alreadyKept == 0.0F) {
             event.setCanceled(true);
+            GuardSkipMark.bind(event);
             return;
         }
         IncomingStrikeOffer offer = new IncomingStrikeOffer(defender,
@@ -55,15 +57,18 @@ public final class WaterGentleEvents {
         if (kept > 0.0F) {
             event.setAmount(kept);
         }
+        if (kept >= 0.0F) {
+            GuardSkipMark.bind(event);
+        }
     }
 
-    /** 水环卸伤已经在更早优先级看过这一击。这里只撤当前顶层，外层标记留着。 */
+    /** 这一次事件不再使用承接资格。真实调用帧留到 hurt 返回时回收。 */
     @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
     public static void releaseClaimMark(LivingHurtEvent event) {
         if (event == null) {
             return;
         }
-        GuardSkipMark.releaseCurrent(event.getEntity(), event.getSource());
+        GuardSkipMark.retire(event);
     }
 
     private static IncomingStrikeOffer.Kind kind(net.minecraft.world.entity.Entity direct) {

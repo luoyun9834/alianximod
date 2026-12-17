@@ -19,6 +19,8 @@ import com.bslx.XueXiMod.shu.technique.release.batch.ImpactPartition;
 import com.bslx.XueXiMod.shu.technique.release.batch.OcclusionSnapshot;
 import com.bslx.XueXiMod.shu.technique.release.batch.RootCastBindings;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
+import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
+import com.bslx.XueXiMod.worldinteraction.HeatRing;
 import com.bslx.XueXiMod.status.fire.seed.FireCastContext;
 import com.bslx.XueXiMod.training.TrainingDamage;
 import net.minecraft.server.level.ServerLevel;
@@ -70,7 +72,11 @@ public final class BatchShockRingEffect implements TechniqueEffect {
                 trainingCastId, directDamage);
         BatchCarrierVisual.spawn(serverLevel, point, BatchVisualShape.RING, BatchVisualTexture.SHOCK,
                 ringLife, (float) outerRadius, -1);
-        spawnSilentBody(serverLevel, player, technique, cast, ringLife);
+        TechniqueHitEntity published = spawnSilentBody(serverLevel, player, technique, cast, ringLife);
+        if (published != null) {
+            published.onRingActivation(() ->
+                    HeatRing.sweep(published, serverLevel, point, innerRadius, outerRadius, ringHeight));
+        }
         Consumer<Vec3> trigger = cast.onFirstTrigger();
         if (trigger != null) {
             trigger.accept(point);
@@ -132,7 +138,7 @@ public final class BatchShockRingEffect implements TechniqueEffect {
         return best;
     }
 
-    private static void spawnSilentBody(ServerLevel level, ServerPlayer player, Technique technique,
+    private static TechniqueHitEntity spawnSilentBody(ServerLevel level, ServerPlayer player, Technique technique,
                                         TechniqueCastContext cast, int ringLife) {
         TechniqueHitSpec spec = new TechniqueHitSpec();
         spec.techniqueId = technique.getId();
@@ -151,7 +157,9 @@ public final class BatchShockRingEffect implements TechniqueEffect {
         spec.burstOnImpact = false;
         spec.lockThisCast = cast.lockThisCast();
         spec.dropThisCast = cast.dropThisCast();
-        TechniqueHitSpec.spawn(level, player, spec);
+        List<TechniqueHitEntity> bodies = new java.util.ArrayList<>();
+        spec.publishedHook = bodies::add;
+        return TechniqueHitSpec.spawnReported(level, player, spec).complete() ? bodies.get(0) : null;
     }
 
     private static Vec3 resolvePoint(ServerPlayer player, TechniqueCastContext cast, BirthLayout.Slot slot,

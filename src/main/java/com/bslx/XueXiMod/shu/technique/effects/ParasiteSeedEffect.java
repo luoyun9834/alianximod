@@ -10,17 +10,26 @@ import com.bslx.XueXiMod.shu.technique.TechniqueEffect;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseDefinition;
 import com.bslx.XueXiMod.shu.technique.release.ReleaseRegistry;
 import com.bslx.XueXiMod.shu.technique.release.CastFrame;
+import com.bslx.XueXiMod.shu.technique.release.ReleaseBatch;
 import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneCastGeometry;
+import com.bslx.XueXiMod.shu.technique.release.clone.core.CloneSourceScope;
 import com.bslx.XueXiMod.shu.technique.release.batch.SpecialBalance;
+import com.bslx.XueXiMod.shu.technique.release.batch.BirthLayout;
 import com.bslx.XueXiMod.shu.technique.release.bind.PublicationAttempt;
+import com.bslx.XueXiMod.shu.technique.release.bind.ReleaseExecutionContext;
+import com.bslx.XueXiMod.shu.technique.release.bind.ReleaseInputMode;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitEntity;
 import com.bslx.XueXiMod.shu.technique.release.entity.TechniqueHitSpec;
 import com.bslx.XueXiMod.shu.technique.release.event.ResponseWindowService;
 import com.bslx.XueXiMod.shu.technique.release.firecast.DamagePermission;
 import com.bslx.XueXiMod.network.RoseBriarBloomVisualPacket;
 import com.bslx.XueXiMod.network.ModNetwork;
+import com.bslx.XueXiMod.training.TrainingDamage;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkDamage;
 import com.bslx.XueXiMod.status.wood.vine.VineMarkRuntime;
+import com.bslx.XueXiMod.worldinteraction.WorldWood;
+import com.bslx.XueXiMod.worldinteraction.WoodAttachLayout;
+import com.bslx.XueXiMod.worldinteraction.WorldSources;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -45,6 +54,7 @@ public class ParasiteSeedEffect implements TechniqueEffect {
     private static final ConcurrentHashMap<UUID, ResourceKey<Level>> WINDOW_DIMENSIONS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<UUID, Long> WINDOW_ENDS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<BloomKey, BloomView> BLOOMS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<UUID, boolean[]> LANDING_FEEDBACK = new ConcurrentHashMap<>();
 
     public static void declareBalance() {
         SpecialBalance.publish(SpecialBalance.begin(TECHNIQUE_ID)
@@ -102,6 +112,7 @@ public class ParasiteSeedEffect implements TechniqueEffect {
         LANDINGS.put(windowOwner, fixedLandings);
         TRIGGERED_TARGETS.put(windowOwner, ConcurrentHashMap.newKeySet());
         WINDOW_DIMENSIONS.put(windowOwner, castDimension);
+        LANDING_FEEDBACK.put(windowOwner, new boolean[SEED_COPIES]);
         long startTick = serverLevel.getServer().overworld() == null
                 ? serverLevel.getGameTime()
                 : serverLevel.getServer().overworld().getGameTime();
@@ -115,6 +126,11 @@ public class ParasiteSeedEffect implements TechniqueEffect {
             if (frame != null && frame.origin != null) {
                 spreadOrigin = frame.origin;
             }
+        }
+        Vec3[] attachedOffsets = WorldWood.attachOffsets(
+                serverLevel, player, spreadOrigin, spread, castMember(), shoreTrialAllowed());
+        if (attachedOffsets != null && attachedOffsets.length != SEED_COPIES) {
+            attachedOffsets = null;
         }
         for (int seedIndex = 0; seedIndex < SEED_COPIES; seedIndex++) {
             double angle = seedIndex * Math.PI * 2.0 / SEED_COPIES;
@@ -132,7 +148,9 @@ public class ParasiteSeedEffect implements TechniqueEffect {
             spec.height = seedEdge;
             spec.lifetime = 1;
             spec.visual = 3;
-            spec.localOffset = new Vec3(Math.cos(angle) * spread, 0.0, Math.sin(angle) * spread);
+            spec.localOffset = attachedOffsets == null
+                    ? new Vec3(Math.cos(angle) * spread, 0.0, Math.sin(angle) * spread)
+                    : attachedOffsets[seedIndex];
             spec.start = spreadOrigin;
             spec.publishedHook = entity -> bindSeed(entity, windowOwner, fixedIndex, accepted);
             TechniqueHitSpec.spawnPlanned(serverLevel, player, spec);
@@ -142,6 +160,7 @@ public class ParasiteSeedEffect implements TechniqueEffect {
             TRIGGERED_TARGETS.remove(windowOwner);
             WINDOW_DIMENSIONS.remove(windowOwner);
             WINDOW_ENDS.remove(windowOwner);
+            LANDING_FEEDBACK.remove(windowOwner);
             removeBlooms(windowOwner);
             discardAll(accepted);
             return;
@@ -163,16 +182,75 @@ public class ParasiteSeedEffect implements TechniqueEffect {
         accepted.add(entity);
         entity.roseSeedIndex(seedIndex);
         entity.roseClaimedTargets(TRIGGERED_TARGETS.get(windowId));
-        entity.bindGroundLanding(landing -> rememberLanding(windowId, seedIndex, landing));
+        entity.bindGroundLanding(landing -> {
+            if (rememberLanding(windowId, seedIndex, landing)) {
+                showAttach(entity, windowId, seedIndex, landing);
+            }
+        });
         entity.bindGroundStep(target -> triggerSeed(windowId, entity, target));
     }
 
-    private static void rememberLanding(UUID windowId, int seedIndex, Vec3 landing) {
+    /** 与接触来源相同：训练根优先，其次当前释放根，再按出生槽或帧上的独立序号。 */
+    private static UUID castMember() {
+        BirthLayout.Slot birth = BirthLayout.current();
+        UUID currentCast = TrainingDamage.currentCastId();
+        if (currentCast == null && birth != null) {
+            currentCast = birth.trainingCastId != null ? birth.trainingCastId : birth.rootCastId;
+        }
+        if (currentCast == null) {
+            ReleaseBatch batch = ReleaseBatch.current();
+            if (batch != null) {
+                currentCast = batch.castId();
+            }
+        }
+        CastFrame frame = CastFrame.current();
+        int ordinal = WorldSources.publishedOrdinal(
+                frame == null ? -1 : frame.worldMemberOrdinal,
+                birth == null ? -1 : birth.memberOrdinal,
+                birth != null);
+        return WorldSources.memberKey(currentCast, ordinal);
+    }
+
+    /** 只在这一次施放时读取来源。自动、分身回放和被拒绝的发布都不进入选岸。 */
+    private static boolean shoreTrialAllowed() {
+        CastFrame frame = CastFrame.current();
+        ReleaseExecutionContext context = ReleaseExecutionContext.current();
+        boolean automatic = (frame != null && frame.automaticSource())
+                || (context != null && context.mode() == ReleaseInputMode.DOMAIN_AUTOMATIC);
+        PublicationAttempt attempt = PublicationAttempt.current();
+        return WoodAttachLayout.shoreTrial(automatic, CloneSourceScope.blocksResponse(),
+                attempt != null && !attempt.allowsPublication(), castMember() != null);
+    }
+
+    private static boolean rememberLanding(UUID windowId, int seedIndex, Vec3 landing) {
         Vec3[] landings = LANDINGS.get(windowId);
         if (landings == null || seedIndex < 0 || seedIndex >= landings.length || landings[seedIndex] != null) {
-            return;
+            return false;
+        }
+        if (landing == null) {
+            return false;
         }
         landings[seedIndex] = landing;
+        return true;
+    }
+
+    /** 只在这次真实落地后补一次表现。窗口已清、人已不在原维度，都不再补。 */
+    private static void showAttach(TechniqueHitEntity branch, UUID windowId, int seedIndex, Vec3 landing) {
+        if (!(branch.level() instanceof ServerLevel level) || landing == null) {
+            return;
+        }
+        ResourceKey<Level> dimension = WINDOW_DIMENSIONS.get(windowId);
+        if (dimension == null || WINDOW_ENDS.get(windowId) == null || !dimension.equals(level.dimension())) {
+            return;
+        }
+        ServerPlayer caster = branch.getCaster();
+        if (!casterReady(caster, dimension)) {
+            return;
+        }
+        if (!WoodAttachLayout.claimOnce(LANDING_FEEDBACK.get(windowId), seedIndex)) {
+            return;
+        }
+        WorldWood.showLanding(level, caster, landing);
     }
 
     private static void triggerSeed(UUID windowId, TechniqueHitEntity branch, LivingEntity target) {
@@ -227,6 +305,7 @@ public class ParasiteSeedEffect implements TechniqueEffect {
         TRIGGERED_TARGETS.remove(windowId);
         ResourceKey<Level> savedDimension = WINDOW_DIMENSIONS.remove(windowId);
         Long endTick = WINDOW_ENDS.remove(windowId);
+        LANDING_FEEDBACK.remove(windowId);
         if (!elapsed) {
             removeBlooms(caster, windowId);
         }
